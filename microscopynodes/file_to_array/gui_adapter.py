@@ -31,6 +31,12 @@ def change_scene_selection(self, context):
         _change_path(self, context, keep_scene_selection=True)
 
 
+def change_scene_system(self, context):
+    if not _is_syncing_path(context.scene):
+        _change_path(self, context, keep_scene_selection=True,
+                     axes_order_override=context.scene.MiN_axes_order or None)
+
+
 def _scene_selection():
     scn = bpy.context.scene
     if not scene_source_items(scn, None):
@@ -88,7 +94,7 @@ def change_path(self, context):
     _change_path(self, context)
 
 
-def _change_path(self, context, keep_scene_selection=False):
+def _change_path(self, context, keep_scene_selection=False, axes_order_override=None):
     global _ACTIVE_DATASET_OPTIONS_KEY
     from ..ui.preferences import addon_preferences
 
@@ -130,8 +136,8 @@ def _change_path(self, context, keep_scene_selection=False):
             # Keep source metadata editable even if model validation fails.
             selection = _scene_selection() if isinstance(loader, ZarrLoader) else {}
             metadata = loader.metadata(scn.MiN_input_file, **selection)
-            scn.MiN_axes_order = metadata["axes_order"]
-            options = dataset_options(scn.MiN_input_file, refresh=True)
+            scn.MiN_axes_order = axes_order_override or metadata["axes_order"]
+            options = dataset_options(scn.MiN_input_file, axes_order=axes_order_override, refresh=True)
         except Exception as e:
             print(e)
             log(f"Error loading file: {e}")

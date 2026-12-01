@@ -311,7 +311,10 @@ def test_scene_pickers_switch_channels_frames_and_clear(tmp_path, monkeypatch):
     assert np.asarray(data.affine)[:3, 3] == pytest.approx([12, -8, 4])
     assert data.data.shape == (40, 72, 96)
 
+    scene.MiN_axes_order = "cyzx"
     scene.MiN_scene_system = "images/b#instrument_b"
+    assert scene.MiN_axes_order == "cyzx"
+    assert selected_dataset_model().channels[0].data.source_axes_order == "cyzx"
     scene.MiN_selected_array_option = "0"
     data = selected_dataset_model().channels[0].data
     assert np.diag(data.affine)[:3] == pytest.approx([1, 1, 2])
@@ -328,3 +331,80 @@ def test_scene_pickers_switch_channels_frames_and_clear(tmp_path, monkeypatch):
     load(path / "images" / "a")
     assert not scene_source_items(scene, None)
     assert scene.MiN_enable_ui
+
+
+def test_scene_reordered_axes_with_channel_projection(tmp_path):
+    import clearscale as cs
+    from microscopynodes.file_to_array.zarr import ZarrLoader
+
+    path = write_multiscale(
+        tmp_path / "reordered.zarr" / "image", CZYX_AXES,
+        [level("0", (2, 3, 5, 7), [1, 2, 0.5, 0.25])], version="0.6",
+    )
+    root = zarr.open_group(str(path.parent), mode="a", zarr_format=3)
+    image = cs.OmeZarrGroup.from_group(root["image"]).multiscales[0]
+    scene = cs.Scene.from_shared_coordinate_system(
+        coordinate_system="world",
+        connections=[cs.Scene.Connection(image, cs.AxisRearrangementTo("xyz"), "image")],
+    )
+    root.attrs.update(cs.OmeZarrGroup.from_single(scene).to_attrs(version="0.6"))
+    options = ZarrLoader().native_options(str(path.parent))
+    assert len(options[0].channels) == 2
+    data = options[0].channels[0].data
+    assert data.source_axes_order == "czyx"
+    assert data.data.shape == (3, 5, 7)
+    assert np.diag(data.affine)[:3] == pytest.approx([0.25, 0.5, 2])
+
+
+def test_legacy_zcyx_and_manual_axis_override(tmp_path):
+    from microscopynodes.file_to_array import selected_dataset_model
+
+    axes = [axis('z', unit='micron'), axis('c', 'channel'),
+            axis('y', unit='micron'), axis('x', unit='micron')]
+    path = write_multiscale(tmp_path / 'zcyx.zarr', axes,
+                            [level('s0', (3, 4, 5, 7), [0.17, 1, 0.05, 0.05])])
+    scene = load(path)
+    assert scene.MiN_enable_ui
+    assert scene.MiN_axes_order == 'zcyx'
+    assert len(scene.MiN_channelList) == 4
+    data = selected_dataset_model().channels[0].data
+    assert data.data.shape == (3, 5, 7)
+    assert np.diag(data.affine)[:3] == pytest.approx([0.05, 0.05, 0.17])
+    scene.MiN_axes_order = 'czyx'
+    assert scene.MiN_enable_ui
+    assert len(scene.MiN_channelList) == 3
+    assert selected_dataset_model().channels[0].data.data.shape == (4, 5, 7)
+
+
+def test_incomplete_omero_keeps_labels_and_channel_indices(tmp_path):
+    from microscopynodes.file_to_array.zarr import ZarrLoader
+
+    path = write_multiscale(
+        tmp_path / 'partial_omero.zarr', CZYX_AXES,
+        [level('0', (4, 2, 3, 5), [1, 2, 0.5, 0.5])],
+        omero={'channels': [{'label': 'DAPI'}, {}, {'label': 'Tubulin'}, {'label': None}]},
+    )
+    options = ZarrLoader().native_options(str(path))
+    assert [channel.source_name for channel in options[0].channels] == ['DAPI', None, 'Tubulin', None]
+
+
+def test_valid_06_axis_override_moves_channel_axis(tmp_path):
+    from microscopynodes.file_to_array import selected_dataset_model
+    from microscopynodes.file_to_array.zarr import ZarrLoader, OmeZarrLoadError
+
+    path = write_multiscale(
+        tmp_path / 'override06.zarr', CZYX_AXES,
+        [level('0', (2, 3, 5, 7), [1, 2, 0.5, 0.25])], version='0.6',
+    )
+    original_attrs = dict(zarr.open_group(path, mode='r').attrs)
+    scene = load(path)
+    scene.MiN_axes_order = 'zcyx'
+    assert scene.MiN_enable_ui
+    assert len(scene.MiN_channelList) == 3
+    data = selected_dataset_model().channels[0].data
+    assert data.source_axes_order == 'zcyx'
+    assert data.axes_order == 'zyx'
+    assert data.data.shape == (2, 5, 7)
+    assert dict(zarr.open_group(path, mode='r').attrs) == original_attrs
+    with pytest.raises(OmeZarrLoadError, match='one per array dimension'):
+        ZarrLoader().native_options(str(path), axes_order='zyx')

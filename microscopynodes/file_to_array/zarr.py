@@ -1,4 +1,5 @@
 import importlib.util
+import copy
 import os
 from pathlib import Path
 from urllib.parse import unquote_to_bytes, urljoin
@@ -32,13 +33,21 @@ class ZarrLoader:
     suffixes = ['.zarr']
 
     def native_options(self, input_file, axes_order=None, unit=None, scene_source=None, scene_system=None, **data_kwargs):
-        metadata = self.metadata(input_file, scene_source=scene_source, scene_system=scene_system)
+        metadata = self.metadata(input_file, scene_source=scene_source, scene_system=scene_system,
+                                 axes_order_override=axes_order)
         axes_order = axes_order or metadata["axes_order"]
         unit = unit_value(unit if unit is not None else metadata["unit"])
 
         datasets = []
         for option in metadata["options"]:
             array = self.load_array(option)
+            if (len(axes_order) != array.ndim or len(set(axes_order)) != len(axes_order)
+                    or set(axes_order) - set('tczyx')):
+                raise OmeZarrLoadError(
+                    "Axis order must contain unique t/c/z/y/x entries, one per array dimension."
+                )
+            # Valid 0.6 coordinate systems are parsed as declared. The UI order
+            # overrides how the stored array is interpreted, including slicing C.
             channel_count = array.shape[axes_order.find('c')] if 'c' in axes_order else 1
             data_axes_order = axes_order.replace('c', '')
 
@@ -115,7 +124,7 @@ class ZarrLoader:
             systems.extend((f"{path}#{s['name']}", f"{path}: {s['name']}") for s in image['coordinateSystems'])
         return sources, systems
 
-    def parse_zattrs(self, uri, scene_source=None, scene_system=None):
+    def parse_zattrs(self, uri, scene_source=None, scene_system=None, axes_order_override=None):
         group = self.open_zarr(uri)
         parsed = cs.OmeZarrGroup.from_group(group)
         registration = np.eye(4)
@@ -154,18 +163,23 @@ class ZarrLoader:
             group = group[prefix]
 
         zarrays = {}
+        attrs, source_axes, permutation = _canonical_image_attrs(group.attrs, axes_order_override)
 
         def array_shape(path):
             """Callback to cache zarray handles while from_attrs uses them to obtain array shapes"""
             zarrays[path] = group[path]
-            return zarrays[path].shape
+            shape = zarrays[path].shape
+            if permutation is not None:
+                if len(shape) != len(permutation):
+                    raise OmeZarrLoadError("Axis order must have one entry per array dimension.")
+                return tuple(shape[i] for i in permutation)
+            return shape
 
-        multiscale = _loadable_multiscale(cs.OmeZarrGroup.from_attrs(group.attrs, shape_source=array_shape))
+        multiscale = _loadable_multiscale(cs.OmeZarrGroup.from_attrs(attrs, shape_source=array_shape))
 
-        omero = multiscale.ome.omero
         file_globals = {
-            "ch_names": [channel.label or "" for channel in (omero.channels if omero else ())],
-            "axes_order": "".join(str(axis) for axis in multiscale.axes),
+            "ch_names": _channel_labels(group.attrs),
+            "axes_order": source_axes or "".join(str(axis) for axis in multiscale.axes),
             "unit": target_unit if prefix else _first_space_unit(multiscale),
         }
 
@@ -201,6 +215,59 @@ class ZarrLoader:
         return None
 
 
+def _channel_labels(attrs):
+    # Labels are useful even when incomplete display settings make clearscale
+    # discard OMERO metadata. Keep placeholders so channel indices stay aligned.
+    ome = attrs.get('ome', attrs)
+    omero = ome.get('omero')
+    channels = omero.get('channels') if isinstance(omero, dict) else None
+    if not isinstance(channels, list):
+        return []
+    return [channel.get('label', '') if isinstance(channel, dict)
+            and isinstance(channel.get('label', ''), str) else '' for channel in channels]
+
+
+def _canonical_image_attrs(attrs, axes_order_override):
+    """Present legacy axis metadata in NGFF order to clearscale, without moving pixels.
+
+    Some 0.4 writers store ZCYX. Canonicalize axes, transform vectors, and the
+    shape callback together; retain the actual array order for channel slicing.
+    """
+    attrs = copy.deepcopy(dict(attrs))
+    ome = attrs.get('ome', attrs)
+    images = ome.get('multiscales', [])
+    if not images or 'axes' not in images[0]:
+        return attrs, None, None
+    image = images[0]
+    axes = image['axes']
+    names = axes_order_override or ''.join(a['name'] for a in axes)
+    if len(names) != len(axes) or len(set(names)) != len(names) or set(names) - set('tczyx'):
+        raise OmeZarrLoadError("Found invalid or unsupported OME-Zarr: axis order must contain unique t/c/z/y/x entries, one per array dimension.")
+    if axes_order_override:
+        original_axes = {a['name']: a for a in axes}
+        spatial_unit = next((a.get('unit') for a in axes if a.get('type') == 'space'), None)
+        axes = [dict(name=a, type='time' if a == 't' else 'channel' if a == 'c' else 'space') for a in names]
+        for axis in axes:
+            if axis['type'] == 'space' and spatial_unit:
+                axis['unit'] = spatial_unit
+            elif axis['type'] == 'time' and original_axes.get('t', {}).get('unit'):
+                axis['unit'] = original_axes['t']['unit']
+    permutation = sorted(range(len(names)), key=lambda i: 'tczyx'.index(names[i]))
+    image['axes'] = [axes[i] for i in permutation]
+
+    def reorder(transform):
+        for key in ('scale', 'translation'):
+            if key in transform:
+                transform[key] = [transform[key][i] for i in permutation]
+        for child in transform.get('transformations', []):
+            reorder(child)
+
+    for container in [image, *image.get('datasets', [])]:
+        for transform in container.get('coordinateTransformations', []):
+            reorder(transform)
+    return attrs, names, permutation
+
+
 def _scene_affine(relation, axes):
     """Compose spatial affine relations while preserving source channel data."""
     if isinstance(relation, cs.SpatialRelationSequence):
@@ -209,9 +276,10 @@ def _scene_affine(relation, axes):
             matrix = _scene_affine(part, axes) @ matrix
             axes = part.target_axes(axes)
         return matrix
-    if isinstance(relation, (cs.SameSpace, cs.PermutationTo, cs.ProjectionTo)):
+    if isinstance(relation, (cs.SameSpace, cs.PermutationTo, cs.ProjectionTo, cs.AxisRearrangementTo)):
         if set(axes) & set('xyz') != set(relation.target_axes(axes)) & set('xyz'):
             raise OmeZarrLoadError("Dropping or adding spatial axes is not supported.")
+        # Affines use named XYZ coordinates; array order stays in source_axes_order.
         return np.eye(4)
     if isinstance(relation, cs.Translation):
         matrix = np.eye(4)
