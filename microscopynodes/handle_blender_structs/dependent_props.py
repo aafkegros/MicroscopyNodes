@@ -9,6 +9,7 @@ from ..file_to_array import (
     selected_array_option,
 )
 from ..ui.channel_list import set_channels
+from ..file_to_array.gui_adapter import change_scene_selection, scene_source_items, scene_system_items
 
 
 def poll_holder(self, object):
@@ -71,6 +72,12 @@ def switch_pixel_size(scene, context):
 
 
 def register_scene_props():
+    bpy.types.Scene.MiN_scene_system = EnumProperty(
+        name="Coordinate system", items=scene_system_items, update=change_scene_selection,
+    )
+    bpy.types.Scene.MiN_scene_source = EnumProperty(
+        name="Source", items=scene_source_items, update=change_scene_selection,
+    )
     bpy.types.Scene.MiN_input_file = StringProperty(
         name="",
         description="image path, either to tif file, zarr root folder or zarr URL",
@@ -114,6 +121,8 @@ def register_scene_props():
 def unregister_scene_props():
     for prop in (
         "MiN_input_file",
+        "MiN_scene_system",
+        "MiN_scene_source",
         "MiN_axes_order",
         "MiN_selected_array_option",
         "MiN_channel_nr",

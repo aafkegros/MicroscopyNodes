@@ -276,10 +276,55 @@ def test_zarr_scene_group_points_to_its_images(tmp_path):
             child_group.create_array(key, shape=(16, 16), dtype="uint16", chunks=(16, 16))
 
     scene = load(tmp_path / "scene.zarr")
-    assert not scene.MiN_enable_ui
-    assert "tiles/t1" in scene.MiN_progress_str
+    assert scene.MiN_enable_ui
+    assert scene.MiN_scene_source == "tiles/t1"
+    assert scene.MiN_scene_system == "scene:stage"
+    scene.MiN_scene_source = "tiles/t2"
+    from microscopynodes.file_to_array import selected_dataset_model
+    assert selected_dataset_model().channels[0].data.affine[0][3] == 8.0
 
     scene = load(tmp_path / "scene.zarr" / "tiles" / "t1")
     assert scene.MiN_enable_ui
     assert scene.MiN_axes_order == "yx"
     assert scene.MiN_x_size == 0.5
+
+
+def test_scene_pickers_switch_channels_frames_and_clear(tmp_path, monkeypatch):
+    from scripts.make_registration_scene import main
+    from microscopynodes.file_to_array import selected_dataset_model
+    from microscopynodes.file_to_array.gui_adapter import scene_source_items
+
+    path = tmp_path / "registration.zarr"
+    monkeypatch.setattr("sys.argv", ["make_registration_scene", str(path)])
+    main()
+    scene = load(path)
+    assert scene.MiN_enable_ui
+    assert scene.MiN_axes_order == "zyx"
+    scene.MiN_scene_source = "images/b"
+    assert scene.MiN_enable_ui
+    assert scene.MiN_axes_order == "czyx"
+    assert len(scene.MiN_channelList) == 3
+    scene.MiN_selected_array_option = "0"
+    data = selected_dataset_model().channels[0].data
+    assert data.internal_path == "images/b/0"
+    assert np.diag(data.affine)[:3] == pytest.approx([0.8, 1.25, 2.0])
+    assert np.asarray(data.affine)[:3, 3] == pytest.approx([12, -8, 4])
+    assert data.data.shape == (40, 72, 96)
+
+    scene.MiN_scene_system = "images/b#instrument_b"
+    scene.MiN_selected_array_option = "0"
+    data = selected_dataset_model().channels[0].data
+    assert np.diag(data.affine)[:3] == pytest.approx([1, 1, 2])
+    assert np.asarray(data.affine)[:3, 3] == pytest.approx([0, 0, 0])
+
+    # A cannot invert B's channel projection to recover a channel coordinate.
+    scene.MiN_scene_source = "images/a"
+    assert not scene.MiN_enable_ui
+    assert not scene.MiN_array_options
+    scene.MiN_scene_system = "scene:world"
+    assert scene.MiN_enable_ui
+    assert len(scene.MiN_channelList) == 1
+
+    load(path / "images" / "a")
+    assert not scene_source_items(scene, None)
+    assert scene.MiN_enable_ui

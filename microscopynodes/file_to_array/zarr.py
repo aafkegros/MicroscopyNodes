@@ -31,8 +31,8 @@ class ZarrLoader:
 
     suffixes = ['.zarr']
 
-    def native_options(self, input_file, axes_order=None, unit=None, **data_kwargs):
-        metadata = self.metadata(input_file)
+    def native_options(self, input_file, axes_order=None, unit=None, scene_source=None, scene_system=None, **data_kwargs):
+        metadata = self.metadata(input_file, scene_source=scene_source, scene_system=scene_system)
         axes_order = axes_order or metadata["axes_order"]
         unit = unit_value(unit if unit is not None else metadata["unit"])
 
@@ -68,9 +68,9 @@ class ZarrLoader:
 
         return datasets
 
-    def metadata(self, input_file):
+    def metadata(self, input_file, **selection):
         try:
-            file_globals, options = self.parse_zattrs(input_file)
+            file_globals, options = self.parse_zattrs(input_file, **selection)
         except OmeZarrLoadError as e:
             print(f"Could not load OME-Zarr: {e}")
             log(_shortened(str(e)))
@@ -91,6 +91,7 @@ class ZarrLoader:
         return self.open_zarr(option["store"])[option["path"]]
 
     def open_zarr(self, uri):
+        uri = str(uri)
         if uri.startswith("file:"):
             uri = os.fsdecode(unquote_to_bytes(uri))
         uri = str(uri)
@@ -102,14 +103,61 @@ class ZarrLoader:
                 raise
             raise ModuleNotFoundError(f"Could not import fsspec dependency ({_fsspec_info()})") from e
 
-    def parse_zattrs(self, uri):
+    def scene_choices(self, uri):
         group = self.open_zarr(uri)
+        parsed = cs.OmeZarrGroup.from_group(group)
+        if not parsed.scenes:
+            return [], []
+        sources = list(parsed.scenes[0].unresolved_multiscale_paths)
+        systems = [(f"scene:{s['name']}", s['name']) for s in group.attrs['ome']['scene'].get('coordinateSystems', [])]
+        for path in sources:
+            image = group[path].attrs['ome']['multiscales'][0]
+            systems.extend((f"{path}#{s['name']}", f"{path}: {s['name']}") for s in image['coordinateSystems'])
+        return sources, systems
+
+    def parse_zattrs(self, uri, scene_source=None, scene_system=None):
+        group = self.open_zarr(uri)
+        parsed = cs.OmeZarrGroup.from_group(group)
+        registration = np.eye(4)
+        target_unit = None
+        prefix = ""
+        if parsed.scenes:
+            scene = parsed.scenes[0]
+            images = {p: _loadable_multiscale(cs.OmeZarrGroup.from_group(group[p]))
+                      for p in scene.unresolved_multiscale_paths}
+            if not images:
+                raise OmeZarrLoadError("This scene contains no image sources.")
+            prefix = scene_source or next(iter(images))
+            if prefix not in images:
+                raise OmeZarrLoadError(f"Unknown scene source: {prefix}")
+            scene = scene.with_resolved(images)
+            if scene_system is None:
+                _, systems = self.scene_choices(uri)
+                scene_system = systems[0][0]
+            if scene_system.startswith('scene:'):
+                target = scene_system[len('scene:'):]
+                frames = group.attrs['ome']['scene']['coordinateSystems']
+                target_axes = next(s['axes'] for s in frames if s['name'] == target)
+            else:
+                target_path, name = scene_system.rsplit('#', 1)
+                target = (images[target_path], name)
+                frames = group[target_path].attrs['ome']['multiscales'][0]['coordinateSystems']
+                target_axes = next(s['axes'] for s in frames if s['name'] == name)
+            relation = scene.relation_from(images[prefix], to=target)
+            if relation is None:
+                raise OmeZarrLoadError("No supported transform from this source to the selected coordinate system.")
+            registration = _scene_affine(relation, images[prefix].axes)
+            units = {a.get('unit') for a in target_axes if a.get('type') == 'space'}
+            if len(units) != 1:
+                raise OmeZarrLoadError("Scene coordinate systems must use the same unit for all spatial axes.")
+            target_unit = next(iter(units))
+            group = group[prefix]
 
         zarrays = {}
 
         def array_shape(path):
             """Callback to cache zarray handles while from_attrs uses them to obtain array shapes"""
-            zarrays[path] = zarr.open_array(store=group.store, path=path)
+            zarrays[path] = group[path]
             return zarrays[path].shape
 
         multiscale = _loadable_multiscale(cs.OmeZarrGroup.from_attrs(group.attrs, shape_source=array_shape))
@@ -118,23 +166,25 @@ class ZarrLoader:
         file_globals = {
             "ch_names": [channel.label or "" for channel in (omero.channels if omero else ())],
             "axes_order": "".join(str(axis) for axis in multiscale.axes),
-            "unit": _first_space_unit(multiscale),
+            "unit": target_unit if prefix else _first_space_unit(multiscale),
         }
 
         space_axes = _space_axes(multiscale)
         options = []
         for path, scale in multiscale.items():
-            scale = _in_unit_of_first_axis(scale, space_axes)
+            if not prefix:
+                scale = _in_unit_of_first_axis(scale, space_axes)
             pixel_size = scale.pixel_size
             default_size = pixel_size.get("x", 1.0)
             sizes = [pixel_size.get(axis, default_size) for axis in "xyz"]
             affine = np.diag([*sizes, 1.0])
             affine[:3, 3] = [scale.translation.get(axis, 0.0) for axis in "xyz"]
+            affine = registration @ affine
             zarray = zarrays[path]
             option = {
                 "identifier": len(options),
                 "store": uri,
-                "path": path,
+                "path": f"{prefix}/{path}" if prefix else path,
                 "affine": affine.tolist(),
                 "array": zarray,
                 "shape": zarray.shape,
@@ -149,6 +199,30 @@ class ZarrLoader:
         if ch_ix < len(ch_names) and ch_names[ch_ix]:
             return ch_names[ch_ix]
         return None
+
+
+def _scene_affine(relation, axes):
+    """Compose spatial affine relations while preserving source channel data."""
+    if isinstance(relation, cs.SpatialRelationSequence):
+        matrix = np.eye(4)
+        for part in relation:
+            matrix = _scene_affine(part, axes) @ matrix
+            axes = part.target_axes(axes)
+        return matrix
+    if isinstance(relation, (cs.SameSpace, cs.PermutationTo, cs.ProjectionTo)):
+        if set(axes) & set('xyz') != set(relation.target_axes(axes)) & set('xyz'):
+            raise OmeZarrLoadError("Dropping or adding spatial axes is not supported.")
+        return np.eye(4)
+    if isinstance(relation, cs.Translation):
+        matrix = np.eye(4)
+        matrix[:3, 3] = [relation.get(a, 0.0) for a in 'xyz']
+        return matrix
+    if isinstance(relation, cs.Affine):
+        if any(relation.linear.at(a, b) != 0 for a in relation.axes for b in relation.axes
+               if (a in 'xyz') != (b in 'xyz')):
+            raise OmeZarrLoadError("Transforms mixing spatial and channel/time axes are unsupported.")
+        return np.asarray(relation.with_axes('xyz').to_lists_homogeneous())
+    raise OmeZarrLoadError(f"Unsupported scene transform: {type(relation).__name__}")
 
 
 def _loadable_multiscale(ome_group) -> cs.Multiscale:

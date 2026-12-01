@@ -15,6 +15,31 @@ LOADERS = [
 ]
 _DATASET_OPTIONS_CACHE = {}
 _ACTIVE_DATASET_OPTIONS_KEY = None
+_SCENE_CHOICES = {}
+
+
+def scene_source_items(self, context):
+    return _SCENE_CHOICES.get(self.as_pointer(), ([], []))[0]
+
+
+def scene_system_items(self, context):
+    return _SCENE_CHOICES.get(self.as_pointer(), ([], []))[1]
+
+
+def change_scene_selection(self, context):
+    if not _is_syncing_path(context.scene):
+        _change_path(self, context, keep_scene_selection=True)
+
+
+def _scene_selection():
+    scn = bpy.context.scene
+    if not scene_source_items(scn, None):
+        return {}
+    return dict(scene_source=scn.MiN_scene_source, scene_system=scn.MiN_scene_system)
+
+
+def _options_key(path, axes_order):
+    return (str(path), axes_order, tuple(_scene_selection().values()))
 
 
 def _is_syncing_path(scene):
@@ -32,13 +57,14 @@ def get_loader(path=None):
 
 def dataset_options(path=None, axes_order=None, refresh=False):
     path = str(path or bpy.context.scene.MiN_input_file)
-    cache_key = (path, axes_order)
+    cache_key = _options_key(path, axes_order)
     if not refresh and cache_key in _DATASET_OPTIONS_CACHE:
         return _DATASET_OPTIONS_CACHE[cache_key]
     loader = get_loader(path)
     if loader is None:
         return []
-    options = with_default_rescalings(loader.native_options(path, axes_order=axes_order))
+    selection = _scene_selection() if isinstance(loader, ZarrLoader) else {}
+    options = with_default_rescalings(loader.native_options(path, axes_order=axes_order, **selection))
     _DATASET_OPTIONS_CACHE[cache_key] = options
     return options
 
@@ -59,12 +85,19 @@ def selected_dataset_model():
 
 
 def change_path(self, context):
+    _change_path(self, context)
+
+
+def _change_path(self, context, keep_scene_selection=False):
+    global _ACTIVE_DATASET_OPTIONS_KEY
     from ..ui.preferences import addon_preferences
 
     scn = context.scene
     scn["_MiN_syncing_input_file"] = True
+    _ACTIVE_DATASET_OPTIONS_KEY = None
     try:
         scn.MiN_channel_nr = 0
+        scn.MiN_channelList.clear()
         scn.MiN_enable_ui = False
         scn.property_unset("MiN_x_size")
         scn.property_unset("MiN_y_size")
@@ -76,13 +109,27 @@ def change_path(self, context):
         scn.property_unset("MiN_ch_names")
         scn.MiN_array_options.clear()
         log("")
-        scn.property_unset("MiN_reload")
+        scn.MiN_reload = None
         try:
             loader = get_loader(scn.MiN_input_file)
+            if not keep_scene_selection:
+                _SCENE_CHOICES.pop(scn.as_pointer(), None)
+                scn.property_unset('MiN_scene_source')
+                scn.property_unset('MiN_scene_system')
+                if isinstance(loader, ZarrLoader):
+                    sources, systems = loader.scene_choices(scn.MiN_input_file)
+                    _SCENE_CHOICES[scn.as_pointer()] = (
+                        [(p, p, p) for p in sources],
+                        [(key, label, label) for key, label in systems],
+                    )
+                    if sources and systems:
+                        scn.MiN_scene_source = sources[0]
+                        scn.MiN_scene_system = systems[0][0]
             if loader is None:
                 return
             # Keep source metadata editable even if model validation fails.
-            metadata = loader.metadata(scn.MiN_input_file)
+            selection = _scene_selection() if isinstance(loader, ZarrLoader) else {}
+            metadata = loader.metadata(scn.MiN_input_file, **selection)
             scn.MiN_axes_order = metadata["axes_order"]
             options = dataset_options(scn.MiN_input_file, refresh=True)
         except Exception as e:
@@ -264,5 +311,5 @@ def _selected_option_ix(scene, option_count):
 
 def _set_active_options(path, axes_order, options):
     global _ACTIVE_DATASET_OPTIONS_KEY
-    _ACTIVE_DATASET_OPTIONS_KEY = (str(path), axes_order)
+    _ACTIVE_DATASET_OPTIONS_KEY = _options_key(path, axes_order)
     _DATASET_OPTIONS_CACHE[_ACTIVE_DATASET_OPTIONS_KEY] = options

@@ -3,6 +3,7 @@ import textwrap
 import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
+from ..file_to_array.gui_adapter import scene_source_items
 from .preferences import addon_preferences
 
 def wrapped(text, width, ui_scale):
@@ -34,6 +35,9 @@ class TIFLoadPanel(bpy.types.Panel):
         row = source_col.row(align=True)
         row.prop(bpy.context.scene, 'MiN_input_file', text= '')
         row.operator("microscopynodes.select_path", text="", icon='FILEBROWSER')
+        if scene_source_items(scn, context):
+            source_col.prop(scn, 'MiN_scene_source', text='', icon='FILE_VOLUME')
+            source_col.prop(scn, 'MiN_scene_system', text='', icon='CON_SIZELIKE')
 
         
         
