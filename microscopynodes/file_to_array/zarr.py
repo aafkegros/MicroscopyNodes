@@ -1,4 +1,5 @@
 import importlib.util
+import copy
 import os
 from pathlib import Path
 from urllib.parse import unquote_to_bytes, urljoin
@@ -39,6 +40,9 @@ class ZarrLoader:
         datasets = []
         for option in metadata["options"]:
             array = self.load_array(option)
+            if (len(axes_order) != array.ndim or len(set(axes_order)) != len(axes_order)
+                    or set(axes_order) - set('tczyx')):
+                raise OmeZarrLoadError("Axes must be unique t/c/z/y/x entries, one per array dimension.")
             channel_count = array.shape[axes_order.find('c')] if 'c' in axes_order else 1
             data_axes_order = axes_order.replace('c', '')
 
@@ -104,20 +108,22 @@ class ZarrLoader:
 
     def parse_zattrs(self, uri):
         group = self.open_zarr(uri)
+        attrs, source_axes, permutation = _canonical_legacy_axes(group.attrs)
 
         zarrays = {}
 
         def array_shape(path):
             """Callback to cache zarray handles while from_attrs uses them to obtain array shapes"""
-            zarrays[path] = zarr.open_array(store=group.store, path=path)
-            return zarrays[path].shape
+            zarrays[path] = group[path]
+            shape = zarrays[path].shape
+            return tuple(shape[i] for i in permutation) if permutation else shape
 
-        multiscale = _loadable_multiscale(cs.OmeZarrGroup.from_attrs(group.attrs, shape_source=array_shape))
+        multiscale = _loadable_multiscale(cs.OmeZarrGroup.from_attrs(attrs, shape_source=array_shape))
 
         omero = multiscale.ome.omero
         file_globals = {
-            "ch_names": [channel.label or "" for channel in (omero.channels if omero else ())],
-            "axes_order": "".join(str(axis) for axis in multiscale.axes),
+            "ch_names": [channel.extra.get('label', '') for channel in (omero.channels if omero else ())],
+            "axes_order": source_axes or "".join(str(axis) for axis in multiscale.axes),
             "unit": _first_space_unit(multiscale),
         }
 
@@ -149,6 +155,30 @@ class ZarrLoader:
         if ch_ix < len(ch_names) and ch_names[ch_ix]:
             return ch_names[ch_ix]
         return None
+
+
+def _canonical_legacy_axes(attrs):
+    """Give clearscale canonical metadata/shapes, preserving the stored array order.
+
+    The MiN axes property overrides array interpretation for both versions; it
+    does not rename physical coordinate systems or change their transforms.
+    """
+    attrs = copy.deepcopy(dict(attrs))
+    images = attrs.get('ome', attrs).get('multiscales', [])
+    if not images or 'axes' not in images[0]:
+        return attrs, None, None
+    image = images[0]
+    names = ''.join(a['name'] for a in image['axes'])
+    if len(set(names)) != len(names) or set(names) - set('tczyx'):
+        return attrs, None, None  # Let clearscale report invalid metadata.
+    order = sorted(range(len(names)), key=lambda i: 'tczyx'.index(names[i]))
+    image['axes'] = [image['axes'][i] for i in order]
+    for container in [image, *image.get('datasets', [])]:
+        for transform in container.get('coordinateTransformations', []):
+            for key in ('scale', 'translation'):
+                if key in transform:
+                    transform[key] = [transform[key][i] for i in order]
+    return attrs, names, order
 
 
 def _loadable_multiscale(ome_group) -> cs.Multiscale:
