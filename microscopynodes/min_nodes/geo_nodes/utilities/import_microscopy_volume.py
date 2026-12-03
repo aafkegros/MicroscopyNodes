@@ -127,22 +127,14 @@ def _build_import_microscopy_volume(tree):
         value_001=original_maximum,
     ).o.value
 
-    # Extend the upper bound by one original intensity unit where float
-    # precision permits, keeping the normalized maximum below 1.
-    intensity_increment = g.Math.divide(
-        value=1.0,
-        value_001=original_maximum,
-    ).o.value
-    exclusive_maximum = g.Math.add(
-        value=vdb_maximum,
-        value_001=intensity_increment,
-    ).o.value
+    # Keep the normalized upper bound strictly below 1 so peak voxels are not
+    # clipped when the Alpha Limits ramp's upper handle is at 1.0.
     normalized_grid = g.MapRange(
         value=source_grid.o.grid,
         from_min=vdb_minimum,
-        from_max=exclusive_maximum,
+        from_max=vdb_maximum,
         to_min=0.0,
-        to_max=1.0,
+        to_max=0.9999,
         clamp=True,
     ).o.result
 
