@@ -23,8 +23,9 @@ class Platform:
     pypi_suffix: str
     metadata: str
 
+
 windows_x64 = Platform(pypi_suffix="win_amd64", metadata="windows-x64")
-linux_x64 = Platform(pypi_suffix="manylinux2014_x86_64", metadata="linux-x64")
+linux_x64 = Platform(pypi_suffix="manylinux_2_28_x86_64", metadata="linux-x64")
 macos_arm = Platform(pypi_suffix="macosx_12_0_arm64", metadata="macos-arm64")
 
 EXCLUDED_POETRY_PACKAGES = {"python", "bpy", "numpy"}
@@ -76,7 +77,7 @@ build_platforms = [
 
 def run_python(args: str):
     python = os.path.realpath(sys.executable)
-    subprocess.run([python] + args.split(" "))
+    subprocess.run([python] + args.split(" "), check=True)
 
 
 def remove_whls():
@@ -104,9 +105,12 @@ def download_whls(
         remove_whls()
 
     for platform in platforms:
-        print(required_packages_from_pyproject, f"-m pip download {' '.join(required_packages_from_pyproject)} --dest ./microscopynodes/wheels --only-binary=:all: --python-version={python_version} --platform={platform.pypi_suffix}")
+        platform_args = f"--platform={platform.pypi_suffix}"
+        if platform == linux_x64:
+            platform_args += " --platform=manylinux2014_x86_64"
+        print(required_packages_from_pyproject, f"-m pip download {' '.join(required_packages_from_pyproject)} --dest ./microscopynodes/wheels --only-binary=:all: --python-version={python_version} {platform_args}")
         run_python(
-            f"-m pip download {' '.join(required_packages_from_pyproject)} --dest ./microscopynodes/wheels --only-binary=:all: --python-version={python_version} --platform={platform.pypi_suffix}"
+            f"-m pip download {' '.join(required_packages_from_pyproject)} --dest ./microscopynodes/wheels --only-binary=:all: --python-version={python_version} {platform_args}"
         )
 
 def update_toml_whls(platforms):

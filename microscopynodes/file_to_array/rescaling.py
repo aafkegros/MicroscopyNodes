@@ -8,15 +8,17 @@ DEFAULT_RESCALE_VECTORS = (
     (4, 4, 1),
     (4, 4, 2),
 )
-DEFAULT_TRIGGER_GIB = 1
 
 
 def with_default_rescalings(dataset_models):
     if not dataset_models:
         return []
 
+    from ..ui.preferences import addon_preferences
+
+    trigger_gib = getattr(addon_preferences(), "rescale_trigger_gib", 1.0)
     source_dataset = dataset_models[-1]
-    if _dataset_size_gib(source_dataset) <= DEFAULT_TRIGGER_GIB:
+    if _dataset_size_gib(source_dataset) <= trigger_gib:
         return dataset_models
 
     next_resolution = len(dataset_models)

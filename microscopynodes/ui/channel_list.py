@@ -10,7 +10,7 @@ CMAP_ITEMS = [
     ("PLASMA", "Plasma","bids:plasma", "IPO_LINEAR", 2),
     ("COOLWARM", "Coolwarm","matplotlib:coolwarm", "LINCURVE", 3),
     ("ICEFIRE", "IceFire","seaborn:icefire", "LINCURVE", 4),
-    ("TAB10", "Tab10","seaborn:tab10", "OUTLINER_DATA_POINTCLOUD", 5),
+    ("TAB10", "Tab10","tableau:tab10", "OUTLINER_DATA_POINTCLOUD", 5),
     ("BRIGHT", "Bright","tol:bright", "OUTLINER_DATA_POINTCLOUD", 6),
 ]
 

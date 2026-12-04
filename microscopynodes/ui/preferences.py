@@ -41,6 +41,12 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         max=20,
         default=2,
     )
+    rescale_trigger_gib: bpy.props.FloatProperty(
+        name="Automatic downsampling threshold (GiB)",
+        description="Add downsampled resolution options when the dataset exceeds this size",
+        min=0.0,
+        default=1.0,
+    )
     slice_cube_mode: EnumProperty(
         name="On load slice cube mode",
         items=[
@@ -120,6 +126,7 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         col = layout.column()
         # col.label(text="Transformations upon import:")
         col.prop(self, "surf_resolution")
+        col.prop(self, "rescale_trigger_gib")
         col.prop(self, "invert_color")
         col.prop(self, "always_show_xyz_pixel_sizes")
         row = layout.row()
@@ -140,6 +147,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 always_show_xyz_pixel_sizes=False,
                 n_default_channels=8,
                 extra_channel_slots=2,
+                rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
                 cache_option="TEMPORARY",
                 cache_path=str(Path("~", "microscopynodes_cache").expanduser()),

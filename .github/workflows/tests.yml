@@ -40,5 +40,8 @@ jobs:
       - name: Align numpy with Blender
         run: poetry run pip install --no-deps --force-reinstall numpy==2.3.4
 
+      - name: Check dependency consistency
+        run: poetry run pip check
+
       - name: Run Tests
         run: poetry run pytest --verbose
