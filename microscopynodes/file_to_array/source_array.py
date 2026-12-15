@@ -1,4 +1,6 @@
 import os
+import ssl
+import sys
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
@@ -23,10 +25,18 @@ def _open_zarr_group(uri):
     if uri.startswith("file:"):
         uri = os.fsdecode(unquote_to_bytes(uri))
     store = _s3_store(uri) if uri.startswith("s3://") else uri
-    return zarr.open_group(store, mode="r")
+    return zarr.open_group(store, mode="r", **zarr_options(uri))
 
 
 def _s3_store(uri):
     import s3fs
 
     return s3fs.S3Map(root=uri, s3=s3fs.S3FileSystem(anon=True), check=False)
+
+
+def zarr_options(uri):
+    """Use the macOS trust store when Blender ships without root certificates."""
+    if (sys.platform == "darwin" and str(uri).startswith("https://")
+            and Path("/etc/ssl/cert.pem").is_file()):
+        return {"storage_options": {"ssl": ssl.create_default_context(cafile="/etc/ssl/cert.pem")}}
+    return {}

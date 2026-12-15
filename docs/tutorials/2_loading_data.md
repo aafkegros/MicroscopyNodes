@@ -100,7 +100,7 @@ The panel is ordered as follows:
 2. **On load – Slicing**
     - {{ svg("geometry_nodes") }} **Geometry** adds a **Mask Grid** or **Mask Mesh** node to each loaded data object. This supports arbitrary masks and sparse reloading, but its voxelized boundaries can look stepped.
     - {{ svg("material") }} **Shader** clips the rendered material with the Slice Cube. It gives a clean box boundary but does not mask the underlying data.
-3. **Data Storage** chooses where converted VDB and mesh cache files are written:
+3. **Data Storage** chooses how to load the selected channels.
 
 - Temporary (Default)
   > Puts the data in a temporary file, you can check the temporary path in the [preferences](./preferences.md)
@@ -108,6 +108,47 @@ The panel is ordered as follows:
   > Gives a field to put in a location. 
 - With Project
   > Will create a folder next to the project location. Requires that the project is saved
+
+- In RAM
+  > Streams Dask blocks for volumes and surfaces directly into Blender. No VDB or histogram files are created.
+
+### In RAM
+
+Choose **In RAM** for a fresh import. Leave Reload empty and deselect label masks.
+Select a resolution to define the reference coordinates. The loader chooses
+among the native pyramid levels for the current view. With one native level,
+only the spatial region can change.
+
+* **Pixels per Voxel** targets the projected size of a voxel near the center
+  of the visible blocks. Try 1 for detail or 2 for a faster preview.
+* **RAM Limit (MiB)** sets an estimated streaming budget per dataset. Enabled
+  channels split it equally. A quarter is reserved for recently used blocks.
+  Source blocks and the dense sample box must fit the remainder. Blender,
+  Dask task overhead, generated surfaces and GPU allocations can use additional
+  memory. When no level fits, the preview clears until you zoom in or raise the limit.
+* **Culling** follows the largest 3D viewport in the loading window, the
+  active camera, or the whole dataset with Off. In background mode Viewport
+  uses the whole dataset. Camera uses the render resolution and clip planes.
+  Offscreen data can affect lighting and surfaces, so consider Off for a final render.
+
+The controls apply live to active RAM imports. Moving the view selects
+intersecting source blocks before Dask computes them. Whole chunks are read
+at boundaries. After the initial import, interactive reads run in a separate
+Python process using Blender's bundled interpreter. The last preview stays
+visible while reading. A new block selection waits 150 ms before starting.
+Changing it cancels obsolete reads and discards the worker's cache. Moving
+within the same blocks keeps an active read. No temporary sample files are
+written. Initial loading, background mode and render-time frame changes are
+synchronous. Mesh updates and Geometry Nodes evaluation can still pause the UI.
+Contrast uses
+the first visible data, so later brighter samples may clip.
+
+Each channel uses **Import Multiscale Grid** in the volume and surface trees.
+Its **Source** menu defaults to **VDB** for file imports. The loader sets it
+to **In RAM** for streaming. Changing the menu alone does not start a stream
+or generate a file. Both outputs share the same hidden sample mesh in RAM mode. Keep this object with the holder.
+The stream runs for the current session only. Saving a blend can retain the
+current samples but does not restore streaming. Use file storage for reloads.
 
 The storage choice and default slicing mode persist in the add-on preferences.
 

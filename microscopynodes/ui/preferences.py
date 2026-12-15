@@ -80,10 +80,29 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         items=[
             ("TEMPORARY", "Temporary","See the current temp path in Addon Preferences" ,"", 0),
             ("PATH", "Path", "","", 1),
+            ("IN_RAM", "In RAM", "Stream visible Dask blocks for volumes and surfaces without creating files", "", 3),
             ("WITH_PROJECT", "With Project","", "", 2),
         ], 
-        description= "Data is resaved into vdb files (large 32bit volume files) for volumes and isosurfaces, and smaller abc mesh files for labelmasks. Microscopy Nodes does not clean out the files.",
+        description="Choose file storage or a session-only in-memory preview",
         default='TEMPORARY',
+    )
+
+    ram_pixel_ratio: bpy.props.FloatProperty(
+        name="Pixels per Voxel", default=1.0, min=0.1, soft_max=8.0,
+        description="Target projected size of a voxel. Smaller values request finer levels",
+    )
+    ram_limit_mib: bpy.props.IntProperty(
+        name="RAM Limit (MiB)", default=512, min=1, soft_max=8192,
+        description="Per-dataset streaming budget across channels, excluding Blender and GPU allocations",
+    )
+    ram_view: EnumProperty(
+        name="Culling",
+        items=[
+            ("VIEWPORT", "Viewport", "Follow the largest 3D viewport in this window"),
+            ("CAMERA", "Camera", "Follow the active scene camera"),
+            ("NONE", "Off", "Fit the full volume into the streaming budget"),
+        ],
+        default="VIEWPORT",
     )
 
     channels : bpy.props.CollectionProperty(type=ChannelDescriptor)
@@ -150,6 +169,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
                 cache_option="TEMPORARY",
+                ram_pixel_ratio=1.0, ram_limit_mib=512, ram_view="VIEWPORT",
                 cache_path=str(Path("~", "microscopynodes_cache").expanduser()),
                 channels=[default_channel(ix) for ix in range(8)],
             )

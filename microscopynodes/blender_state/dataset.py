@@ -38,8 +38,8 @@ class Dataset():
                 setattr(self, key.name.lower(), min_obj)
         return
 
-    def set_state(self, dataset_model, update_data=True, update_settings=True):
-        if not dataset_model.local_files_exist and update_data:
+    def set_state(self, dataset_model, update_data=True, update_settings=True, *, stream=None):
+        if stream is None and not dataset_model.local_files_exist and update_data:
             generate_local_files(dataset_model)
         self.scene.resolve_auto_import_scale(dataset_model)
 
@@ -64,11 +64,16 @@ class Dataset():
                 min_obj.set_data(dataset_model)
             if update_settings:
                 min_obj.set_settings(dataset_model)
+            if stream is not None and min_key == min_keys.HOLDER:
+                self.scene.update_dataset_scale(self, dataset_model)
+                stream.prepare(self.holder.object)
 
         if update_settings:
             self.ensure_links_of_objects(dataset_model)
             self.scene.update_dataset_scale(self, dataset_model)
-        if self.holder is not None:
+        if stream is not None:
+            stream.attach(self)
+        elif self.holder is not None:
             bpy.context.scene.MiN_reload = self.holder.object
         return
 

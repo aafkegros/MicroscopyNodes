@@ -7,6 +7,7 @@ import clearscale as cs
 import numpy as np
 import zarr
 
+from .source_array import zarr_options
 from ..data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel
 from ..handle_blender_structs.progress_handling import log
 from ..handle_blender_structs.units import unit_value
@@ -96,7 +97,7 @@ class ZarrLoader:
         uri = str(uri)
         store = _s3_store(uri) if uri.startswith("s3://") else uri
         try:
-            return zarr.open_group(store, mode='r')
+            return zarr.open_group(store, mode='r', **zarr_options(uri))
         except ModuleNotFoundError as e:
             if "fsspec" not in str(e):
                 raise
@@ -109,7 +110,7 @@ class ZarrLoader:
 
         def array_shape(path):
             """Callback to cache zarray handles while from_attrs uses them to obtain array shapes"""
-            zarrays[path] = zarr.open_array(store=group.store, path=path)
+            zarrays[path] = zarr.open_array(store=group.store, path=path, mode="r")
             return zarrays[path].shape
 
         multiscale = _loadable_multiscale(cs.OmeZarrGroup.from_attrs(group.attrs, shape_source=array_shape))
@@ -139,8 +140,6 @@ class ZarrLoader:
                 "array": zarray,
                 "shape": zarray.shape,
             }
-            if np.issubdtype(zarray.dtype, np.floating):
-                log("Floating point arrays cannot be loaded lazily, will use a lot of RAM")
             options.append(option)
 
         return file_globals, options

@@ -263,55 +263,59 @@ class VolumeIO(DataIO):
             except Exception as e:
                 print(e, " in reading histogram, skipping chunk")
                 hist += np.zeros(NR_HIST_BINS)
-        if not np.any(hist):
-            return {
-                "range": (hist_min, hist_max),
-                "vdb_min": hist_min,
-                "vdb_max": hist_max,
-                "zero": (0.0 - hist_min) / (hist_max - hist_min),
-                "histogram": np.zeros(NR_HIST_BINS),
-                "threshold": 0,
-                "threshold_upper": 1.0,
-                "data_max": data_max,
-            }
+        return volume_metadata(hist, hist_min, hist_max, data_max)
 
-        r0, r1 = get_leading_trailing_zero_float(hist)
-        cropped = hist[int(r0 * NR_HIST_BINS): int(r1 * NR_HIST_BINS)]
-        vdb_min = lerp(hist_min, hist_max, r0)
-        vdb_max = lerp(hist_min, hist_max, r1)
-        zero = (0.0 - vdb_min) / (vdb_max - vdb_min) if vdb_max != vdb_min else 0.0
-        nonzero_bins = np.flatnonzero(cropped > 0)
-        if len(nonzero_bins) ==1:
-            return {
-                "range": (vdb_min, vdb_max),
-                "vdb_min": vdb_min,
-                "vdb_max": vdb_max,
-                "zero": zero,
-                "histogram": cropped,
-                "threshold": 0.01,
-                "threshold_upper": 0.1,
-                "data_max": data_max,
-            }
 
-        threshold = threshold_isodata(hist=cropped)
+def volume_metadata(hist, hist_min, hist_max, data_max):
+    if not np.any(hist):
+        return {
+            "range": (hist_min, hist_max),
+            "vdb_min": hist_min,
+            "vdb_max": hist_max,
+            "zero": (0.0 - hist_min) / (hist_max - hist_min),
+            "histogram": np.zeros(NR_HIST_BINS),
+            "threshold": 0,
+            "threshold_upper": 1.0,
+            "data_max": data_max,
+        }
 
-        cs = np.cumsum(cropped)
-        threshold_upper = max(threshold + 2, np.searchsorted(cs, np.percentile(cs, 70)))
-
-        if threshold < 30:
-            threshold = 1
-            threshold_upper = len(cropped)
-
+    r0, r1 = get_leading_trailing_zero_float(hist)
+    cropped = hist[int(r0 * NR_HIST_BINS): int(r1 * NR_HIST_BINS)]
+    vdb_min = lerp(hist_min, hist_max, r0)
+    vdb_max = lerp(hist_min, hist_max, r1)
+    zero = (0.0 - vdb_min) / (vdb_max - vdb_min) if vdb_max != vdb_min else 0.0
+    nonzero_bins = np.flatnonzero(cropped > 0)
+    if len(nonzero_bins) ==1:
         return {
             "range": (vdb_min, vdb_max),
             "vdb_min": vdb_min,
             "vdb_max": vdb_max,
             "zero": zero,
             "histogram": cropped,
-            "threshold": threshold / len(cropped),
-            "threshold_upper": threshold_upper / len(cropped),
+            "threshold": 0.01,
+            "threshold_upper": 0.1,
             "data_max": data_max,
         }
+
+    threshold = threshold_isodata(hist=cropped)
+
+    cs = np.cumsum(cropped)
+    threshold_upper = max(threshold + 2, np.searchsorted(cs, np.percentile(cs, 70)))
+
+    if threshold < 30:
+        threshold = 1
+        threshold_upper = len(cropped)
+
+    return {
+        "range": (vdb_min, vdb_max),
+        "vdb_min": vdb_min,
+        "vdb_max": vdb_max,
+        "zero": zero,
+        "histogram": cropped,
+        "threshold": threshold / len(cropped),
+        "threshold_upper": threshold_upper / len(cropped),
+        "data_max": data_max,
+    }
 
 
 def threshold_isodata(image=None, nbins=256, return_all=False, hist=None):

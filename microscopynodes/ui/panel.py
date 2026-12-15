@@ -176,7 +176,17 @@ class TIFLoadPanel(bpy.types.Panel):
         row.prop(addon_preferences(context), 'cache_option', text="", icon="NONE", emboss=True)
         row.enabled = data_inputs_enabled
 
-        if addon_preferences().cache_option == 'PATH':
+        prefs = addon_preferences(context)
+        if prefs.cache_option == "IN_RAM":
+            settings = box.column(align=True)
+            settings.prop(prefs, "ram_pixel_ratio")
+            settings.prop(prefs, "ram_limit_mib")
+            settings.prop(prefs, "ram_view")
+            if reload_object_is_valid:
+                box.label(text="Clear Reload to start a new RAM import", icon="INFO")
+            if any(ch.labelmask for ch in scn.MiN_channelList):
+                box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
+        if prefs.cache_option == 'PATH':
             row = box.row()
             row.prop(addon_preferences(context), 'cache_path', text="")
             row.enabled = data_inputs_enabled

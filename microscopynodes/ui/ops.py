@@ -5,6 +5,7 @@ from ..io.local_file_process import LocalFileProcess
 from ..io.generate import generate_local_files
 from ..blender_state import Scene, Dataset
 from .gui_to_data_model import parse_blender_ui
+from .preferences import addon_preferences
 from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
 from ..handle_blender_structs.progress_handling import clear_progress
 from ..data_model import channel_name_error
@@ -41,8 +42,24 @@ def select_post_load_object(context, dataset, previous_active_obj):
             continue
 
 
+def load_in_ram(context, model):
+    from ..blender_state.in_memory import StreamingDataset
+    from ..file_to_array import dataset_options
+
+    scene = context.scene
+    levels = dataset_options(scene.MiN_input_file, scene.MiN_axes_order)
+    stream = StreamingDataset(context, model, levels)
+    previous = context.active_object
+    dataset = Dataset(scene=Scene.from_blender_ui(context))
+    clear_progress()
+    dataset.set_state(model, stream=stream)
+    select_post_load_object(context, dataset, previous)
+    scene.MiN_overwrite_render_settings = False
+    return {"FINISHED"}
+
+
 class TifLoadOperator(bpy.types.Operator):
-    """ Load a microscopy dataset. Resaves your data into vdb (volume) and abc (mask) formats into Cache Folder"""
+    """ Load a microscopy dataset using the selected storage mode"""
     bl_idname ="microscopynodes.load"
     bl_label = "Load"
 
@@ -133,6 +150,8 @@ class TifLoadOperator(bpy.types.Operator):
         wm = context.window_manager
         try:
             self.dataset_model = parse_blender_ui()
+            if addon_preferences(context).cache_option == "IN_RAM":
+                return load_in_ram(context, self.dataset_model)
             self.prev_active_obj = context.active_object
             package_name = __package__.rsplit(".ui", 1)[0]
             self.local_file_process = LocalFileProcess(
@@ -185,7 +204,9 @@ class TifLoadBackgroundOperator(bpy.types.Operator):
     def execute(self, context):
         try:
             dataset_model = parse_blender_ui()
-        except ValueError as error:
+            if addon_preferences(context).cache_option == "IN_RAM":
+                return load_in_ram(context, dataset_model)
+        except (ValueError, RuntimeError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
         generate_local_files(dataset_model)

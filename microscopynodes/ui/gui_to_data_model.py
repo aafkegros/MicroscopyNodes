@@ -17,6 +17,8 @@ def parse_blender_ui():
         scn.MiN_update_data = True
         scn.MiN_update_settings = True
 
+    if addon_preferences().cache_option == "IN_RAM" and scn.MiN_reload is not None:
+        raise ValueError("Clear Reload before starting an In RAM import")
     channels = parse_channellist()
     name = Path(scn.MiN_input_file).name
 
@@ -69,6 +71,8 @@ def parse_channellist() -> List[ChannelModel]:
 
 
 def get_cache_dir():
+    if addon_preferences().cache_option == "IN_RAM":
+        return ""
     if addon_preferences().cache_option == 'TEMPORARY':
         path = tempfile.gettempdir()
     if addon_preferences().cache_option == 'PATH':

@@ -1,0 +1,296 @@
+"""Live, session-only streams for MicroscopyNodes volume and surface objects."""
+import time
+
+import bpy
+import numpy as np
+import databpy as db
+from mathutils import Matrix
+
+from ..handle_blender_structs.keyframe_handling import holder_frame_socket
+from ..io.multiscale import BlockCache, Frustum, Level, ViewBudgetExceeded, plan_view
+from ..io.preview_process import PreviewProcess
+from ..io.volume import NR_HIST_BINS, volume_metadata
+from ..ui.preferences import addon_preferences
+
+
+def camera_filter(scene, depsgraph, grid_to_world, halo=0):
+    """Conservative frustum test on voxel boxes, expanded for interpolation."""
+    if scene.camera is None:
+        raise ValueError("Camera culling needs an active scene camera")
+    cam = scene.camera.evaluated_get(depsgraph)
+    if cam.data.type not in {"PERSP", "ORTHO"}:
+        raise ValueError("Use a perspective or orthographic camera for culling")
+    render = scene.render
+    projection = cam.calc_matrix_camera(
+        depsgraph, x=render.resolution_x, y=render.resolution_y,
+        scale_x=render.pixel_aspect_x, scale_y=render.pixel_aspect_y,
+    )
+    pixels = tuple(max(1, n * render.resolution_percentage // 100)
+                   for n in (render.resolution_x, render.resolution_y))
+    return Frustum(projection @ cam.matrix_world.normalized().inverted() @ grid_to_world,
+                   pixels, halo)
+
+
+def viewport_filter(window, grid_to_world, halo=0):
+    """Use the largest 3D View in this window, even when called from a Text Editor."""
+    areas = [a for a in window.screen.areas if a.type == "VIEW_3D"]
+    if not areas:
+        return None
+    area = max(areas, key=lambda a: a.width * a.height)
+    space = area.spaces.active
+    views = space.region_quadviews or [space.region_3d]
+    view = views[-1]  # The navigable perspective pane in quad view.
+    if view is None:
+        return None
+    region = [r for r in area.regions if r.type == "WINDOW"][-1]
+    return Frustum(view.perspective_matrix @ grid_to_world, (region.width, region.height), halo)
+
+
+class ChannelStream:
+    """One sample buffer and one chunk cache, even when both outputs are enabled."""
+
+    def __init__(self, channel, options):
+        self.channel = channel
+        data = channel.data
+        reference = next(item for item in options
+                         if item.dataset_resolution == data.dataset_resolution)
+        self.levels = [Level.from_channel(item, reference) for item in options
+                       if item.min_rescale_xyz == (1., 1., 1.)]
+        self.levels.sort(key=lambda level: np.prod(level.step))
+        self.pending = None
+        self.samples = None
+        self.nodes = []
+        self.key = None
+        self.last_view = None
+        self.scale = None
+        self.error = None
+
+    def refresh(self, view, offset, budget, ratio, *, interactive=False):
+        data = self.channel.data
+        frame = min(data.frame_start + offset, data.frame_end)
+        state = (frame, budget, ratio, view.pixels if view else None,
+                 view.clip.tobytes() if view else None)
+        if state == self.last_view and (interactive or self.pending is None):
+            return
+        try:
+            plan = plan_view(self.levels, view, budget, ratio)
+            self.error = None
+        except ViewBudgetExceeded as exc:
+            self.error = str(exc)
+            plan = None
+        key = (frame, plan.level.name, plan.blocks) if plan else ()
+        self.last_view = state
+        if self.key == key:
+            self.pending = None
+            return
+        if interactive and plan:
+            # Small pans within the same blocks do not invalidate useful work.
+            if self.pending is None or self.pending[:2] != (key, budget):
+                self.pending = (key, budget, plan)
+                self.ready_at = time.monotonic() + 0.15
+            return
+        self.pending = None
+        values = plan.read(frame, BlockCache(), 0) if plan else None
+        self.apply(key, plan, values)
+
+    def apply(self, key, plan, values):
+        if plan:
+            self.step = plan.level.step
+            self.origin = tuple(np.asarray(plan.lo) * self.step + plan.level.offset)
+        else:
+            values = np.zeros((1, 1, 1), dtype="f4")
+            self.step = (1., 1., 1.)
+            self.origin = (0., 0., 0.)
+
+        np.nan_to_num(values, copy=False, nan=0., posinf=0., neginf=0.)
+        # Keep a stable intensity mapping across pans, frames and level changes.
+        if self.scale is None:
+            peak = max(abs(float(values.min())), abs(float(values.max())))
+            if peak:
+                self.scale = peak
+                values /= peak
+            lower = -1. if values.min() < 0 else 0.
+            hist = np.histogram(values, bins=NR_HIST_BINS, range=(lower, 1.))[0]
+            hist[int(-lower * NR_HIST_BINS / (1. - lower))] = 0
+            meta = volume_metadata(hist, lower, 1., self.scale or 1.)
+            if not np.any(hist):
+                # Empty views still have a zero-intensity bin for the shader curve.
+                meta["histogram"][0] = values.size
+            for kind in ("volume", "surface"):
+                if getattr(self.channel.viz, kind):
+                    artifact = getattr(self.channel.generated, kind)
+                    artifact.constructors = [{"Source": "In RAM"}]
+                    artifact.metadata = meta.copy()
+            for node in self.nodes:
+                node.inputs["VDB Minimum"].default_value = meta["vdb_min"]
+                node.inputs["VDB Maximum"].default_value = meta["vdb_max"]
+                node.inputs["Original Maximum"].default_value = meta["data_max"]
+        else:
+            values /= self.scale
+        if self.samples is None:
+            self.samples = db.create_mesh_object(
+                name="MiN Samples " + self.channel.name, collection=bpy.context.scene.collection)
+            self.samples.hide_render = True
+            self.samples.hide_set(True)
+        mesh = self.samples.data
+        if len(mesh.vertices) != values.size:
+            mesh.clear_geometry()
+            mesh.vertices.add(values.size)
+        db.store_named_attribute(self.samples, values.ravel(order="F"), "intensity",
+                                 atype="FLOAT", domain="POINT")
+        self.shape = values.shape
+        self.apply_inputs()
+        self.key = key
+
+    def apply_inputs(self):
+        for node in self.nodes:
+            node.inputs["Samples"].default_value = self.samples
+            node.inputs["Grid Origin"].default_value = self.origin
+            node.inputs["Voxel Size"].default_value = self.step
+            for axis, n in zip("XYZ", self.shape):
+                node.inputs["Size " + axis].default_value = n
+
+
+class StreamingDataset:
+    def __init__(self, context, model, options):
+        self.scene, self.window = context.scene, context.window
+        self.reader = PreviewProcess()
+        self.last_budget = None
+        self.channels = []
+        if any(ch.viz.labelmask for ch in model.channels):
+            raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
+        for ch in model.channels:
+            if ch.viz.volume or ch.viz.surface:
+                choices = [option.channels[ch.data.ix].data for option in options]
+                self.channels.append(ChannelStream(ch, choices))
+        if not self.channels:
+            raise ValueError("Enable a volume or surface for In RAM")
+
+    def prepare(self, holder):
+        self.holder = holder
+        bpy.context.view_layer.update()
+        self.refresh(interactive=False)
+
+    def attach(self, dataset):
+        for channel in self.channels:
+            channel.samples.parent = self.holder
+            for kind in ("volume", "surface"):
+                if getattr(channel.channel.viz, kind):
+                    tree = getattr(dataset, kind).node_group
+                    channel.nodes.append(tree.nodes["IMPORT_" + channel.channel.identifier])
+            channel.apply_inputs()
+        _streams.append(self)
+        if not bpy.app.background and not bpy.app.timers.is_registered(_poll):
+            bpy.app.timers.register(_poll, first_interval=0.05)
+        if _frame_changed not in bpy.app.handlers.frame_change_post:
+            bpy.app.handlers.frame_change_post.append(_frame_changed)
+        if stop_streams not in bpy.app.handlers.load_pre:
+            bpy.app.handlers.load_pre.append(stop_streams)
+
+    def pump(self):
+        reader = self.reader
+        reader.reap()
+        if reader.active is not None:
+            channel, request = reader.active
+            if channel.pending is not request:
+                reader.cancel()
+            else:
+                values = reader.poll()
+                if values is None:
+                    return
+                key, _, plan = request
+                channel.pending = None
+                channel.apply(key, plan, values)
+        for channel in self.channels:
+            if channel.pending is not None and time.monotonic() >= channel.ready_at:
+                key, budget, plan = channel.pending
+                reader.start((channel, channel.pending), plan, key[0], budget // 4)
+                return
+
+    def close(self):
+        self.reader.close()
+
+    def refresh(self, *, interactive):
+        if not interactive and self.reader.active is not None:
+            self.reader.cancel()
+        prefs = addon_preferences()
+        deps = bpy.context.evaluated_depsgraph_get()
+        holder = self.holder.evaluated_get(deps)
+        _, frame = holder_frame_socket(holder)
+        budget = (prefs.ram_limit_mib << 20) // len(self.channels)
+        if self.last_budget is not None and budget < self.last_budget:
+            # Release the worker's old cache even if the visible blocks stay the same.
+            self.reader.cancel()
+        self.last_budget = budget
+        for channel in self.channels:
+            matrix = holder.matrix_world @ Matrix(channel.channel.data.affine)
+            view = None
+            if prefs.ram_view == "CAMERA":
+                view = camera_filter(self.scene, deps, matrix)
+            elif prefs.ram_view == "VIEWPORT" and not bpy.app.background:
+                view = viewport_filter(self.window, matrix)
+                if view is None:
+                    if channel.key is None:
+                        raise ValueError("Open a 3D viewport or choose Camera or Off for culling")
+                    channel.pending = channel.last_view = None
+                    continue
+            channel.refresh(view, int(frame.value), budget, prefs.ram_pixel_ratio,
+                            interactive=interactive)
+        if interactive:
+            self.pump()
+        error = next((c.error for c in self.channels if c.error), None)
+        loading = any(c.pending is not None for c in self.channels)
+        message = f"In RAM: {error}" if error else ("In RAM: loading…" if loading else "")
+        current = self.scene.MiN_progress_str
+        if current != message and (not current or current.startswith("In RAM:")):
+            self.scene.MiN_progress_str = message
+
+
+_streams = []
+
+
+def _poll():
+    if not bpy.app.is_job_running("RENDER"):
+        _refresh_scene(bpy.context.scene)
+    if _streams:
+        return 0.015 if any(s.reader.active is not None for s in _streams) else 0.08
+    return None
+
+
+def _frame_changed(scene, *_):
+    _refresh_scene(scene)
+
+
+def _refresh_scene(scene):
+    for stream in list(_streams):
+        try:
+            if stream.scene != scene:
+                continue
+            if (stream.holder.name not in scene.objects or
+                    (stream.window and stream.window not in list(bpy.context.window_manager.windows))):
+                stream.close()
+                _streams.remove(stream)
+                continue
+            stream.refresh(interactive=not bpy.app.background and not bpy.app.is_job_running("RENDER"))
+        except ReferenceError:
+            stream.close()
+            _streams.remove(stream)
+        except Exception as error:
+            stream.reader.cancel()
+            for channel in stream.channels:
+                if channel.pending is not None:
+                    channel.pending = None
+                    channel.error = str(error)
+            scene.MiN_progress_str = f"In RAM: {error}"
+
+
+def stop_streams(*_):
+    for stream in _streams:
+        stream.close()
+    _streams.clear()
+    if bpy.app.timers.is_registered(_poll):
+        bpy.app.timers.unregister(_poll)
+    for handlers, callback in ((bpy.app.handlers.frame_change_post, _frame_changed),
+                               (bpy.app.handlers.load_pre, stop_streams)):
+        if callback in handlers:
+            handlers.remove(callback)

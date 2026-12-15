@@ -6,14 +6,17 @@ from nodebpy.types import (
     InputFloat,
     InputInteger,
     InputMatrix,
+    InputMenu,
+    InputVector,
     InputObject,
     InputString,
 )
 
+from .import_multiscale_grid import sample_volume
 from ..nodeHolderBundleInputs import HolderBundleInputs
 
 
-GROUP_NAME = "Import Microscopy Volume"
+GROUP_NAME = "Import Multiscale Grid"
 
 
 class ImportMicroscopyVolume(CustomGeometryGroup):
@@ -36,10 +39,24 @@ class ImportMicroscopyVolume(CustomGeometryGroup):
         channel_ix: InputInteger = 0,
         original_path: InputString = "",
         channel_affine_matrix: InputMatrix = None,
+        source: InputMenu = "VDB",
+        samples: InputObject = None,
+        size_x: InputInteger = 1,
+        size_y: InputInteger = 1,
+        size_z: InputInteger = 1,
+        grid_origin: InputVector = (0., 0., 0.),
+        voxel_size: InputVector = (1., 1., 1.),
     ):
         super().__init__(
             Holder=holder,
+            Source=source,
+            Samples=samples,
             **{
+                "Size X": size_x,
+                "Size Y": size_y,
+                "Size Z": size_z,
+                "Grid Origin": grid_origin,
+                "Voxel Size": voxel_size,
                 "Grid Name": grid_name,
                 "Normalized": normalized,
                 "VDB Minimum": vdb_minimum,
@@ -67,6 +84,7 @@ def _build_import_microscopy_volume(tree):
     tree.tree.is_modifier = True
     tree.tree.show_modifier_manage_panel = True
 
+    source = tree.inputs.menu("Source", default_value="VDB")
     holder = tree.inputs.object("Holder")
     grid_name = tree.inputs.string("Grid Name", default_value="data")
     normalized = tree.inputs.boolean("Normalized", default_value=True)
@@ -92,6 +110,11 @@ def _build_import_microscopy_volume(tree):
     tree.inputs.string("original_path")
     channel_affine_matrix = tree.inputs.matrix("Channel Affine Matrix")
 
+    samples = tree.inputs.object("Samples")
+    size = [tree.inputs.integer("Size " + axis, 1, min_value=1) for axis in "XYZ"]
+    origin = tree.inputs.vector("Grid Origin", default_value=(0., 0., 0.))
+    step = tree.inputs.vector("Voxel Size", default_value=(1., 1., 1.))
+
     volume_output = tree.outputs.geometry("Volume")
     grid_output = tree.outputs.float("Grid", structure_type="GRID")
 
@@ -107,7 +130,16 @@ def _build_import_microscopy_volume(tree):
             "t": frame,
         },
     ).o.string
-    imported_volume = g.ImportVDB(path=path).o.volume
+    # Switch before reading the grid so the unused source stays unevaluated.
+    in_ram = g.MenuSwitch.boolean(menu=source, items={"VDB": False, "In RAM": True}).o.output
+    sampled, local = sample_volume(samples, size, origin, step, grid_name)
+    imported_volume = g.Switch.geometry(
+        switch=in_ram, false=g.ImportVDB(path=path).o.volume, true=sampled,
+    ).o.output
+    transform = g.Switch.matrix(
+        switch=in_ram, false=channel_affine_matrix,
+        true=g.MultiplyMatrices(channel_affine_matrix, local).o.matrix,
+    ).o.output
 
     source_grid = g.GetNamedGrid.float(
         volume=imported_volume,
@@ -161,7 +193,7 @@ def _build_import_microscopy_volume(tree):
     )
     transformed_grid = g.SetGridTransform.float(
         grid=output_grid.o.grid,
-        transform=channel_affine_matrix,
+        transform=transform,
     ).o.grid
 
     fake_topology = g.CubeGridTopology(
