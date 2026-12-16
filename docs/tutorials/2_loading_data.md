@@ -134,19 +134,35 @@ only the spatial region can change.
 The controls apply live to active RAM imports. Moving the view selects
 intersecting source blocks before Dask computes them. Whole chunks are read
 at boundaries. After the initial import, interactive reads run in a separate
-Python process using Blender's bundled interpreter. The last preview stays
-visible while reading. A new block selection waits 150 ms before starting.
-Changing it cancels obsolete reads and discards the worker's cache. Moving
-within the same blocks keeps an active read. No temporary sample files are
+Python process using Blender's bundled interpreter. Dask schedules missing
+blocks across channels together, up to 32 blocks per batch. For HTTP and S3
+sources, up to 16 tasks can run at once across all selected channels, even
+when only one channel is enabled. Local reads use up to four tasks.
+The worker transfers the
+changed channels in one shared memory buffer. The holder updates once when
+the whole batch is ready. A cancelled or failed read discards the batch,
+so no partial channel update appears. The last preview stays visible while
+reading. Fully cached selections skip the 40 ms settling delay. During
+navigation Blender checks for changes every 10 ms, subject to its event loop.
+Moving within the same blocks keeps an active read. Changing the selection
+discards the old result and stops further work between Dask batches. A read
+already in progress can finish and populate the cache. If the worker has
+not acknowledged cancellation after one second, Blender stops it and starts
+a fresh worker when needed. No temporary sample files are
 written. Initial loading, background mode and render-time frame changes are
 synchronous. Mesh updates and Geometry Nodes evaluation can still pause the UI.
-Contrast uses
-the first visible data, so later brighter samples may clip.
+Contrast uses the first visible data, so later brighter samples may clip.
 
 Each channel uses **Import Multiscale Grid** in the volume and surface trees.
 Its **Source** menu defaults to **VDB** for file imports. The loader sets it
 to **In RAM** for streaming. Changing the menu alone does not start a stream
-or generate a file. Both outputs share the same hidden sample mesh in RAM mode. Keep this object with the holder.
+or generate a file. In RAM mode, the holder stores three consecutive
+float32 intensities per vertex in XYZ order. Each channel starts at a new
+vertex and shares this buffer between its volume and surface. The holder
+passes the samples through its Geometry Nodes bundle and displays one point
+at the origin so intensities do not affect viewport framing. Keep the
+holder modifier enabled and avoid Edit Mode on the holder. Its underlying
+vertices are data and change as you navigate.
 The stream runs for the current session only. Saving a blend can retain the
 current samples but does not restore streaming. Use file storage for reloads.
 

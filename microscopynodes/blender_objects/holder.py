@@ -1,6 +1,6 @@
 import bpy
 import numpy as np
-from databpy import create_object
+from databpy import create_object, vec3
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import CustomGeometryGroup
 from nodebpy.types import InputFloat, InputGeometry, InputInteger, InputVector
@@ -31,6 +31,7 @@ class Holder(MiNObject):
     min_type = min_keys.HOLDER
     DATASET_INTERMEDIATE_BBOX = "_MiN_dataset_intermediate_bbox"
     DATASET_INPUT_SCALE = "_MiN_dataset_input_scale"
+    PACKED = "_MiN_packed_samples"
     SCENE_IMPORT_OFFSET = "_MiN_scene_import_offset"
     SCENE_IMPORT_TRANSFORM_ATTRIBUTE = "scene import transform"
 
@@ -43,6 +44,10 @@ class Holder(MiNObject):
         self.object.name = self.min_type.name.lower()
         self.ensure_gn()
         return self.object
+
+    def enable_packed_samples(self):
+        self.object[self.PACKED] = True
+        self.gn_mod.node_group = holder_node_group(packed=True)
 
     def set_data(self, dataset_model):
         self.object[self.DATASET_INTERMEDIATE_BBOX] = tuple(
@@ -69,10 +74,11 @@ class Holder(MiNObject):
         scene_import_transform = np.asarray(scene_model.import_transform, dtype=float)
 
         self.object[self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE] = tuple(scene_import_transform)
-        self.store_named_attribute(
-            np.asarray([scene_import_transform], dtype=float),
-            self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE,
-        )
+        if not self.object.get(self.PACKED):
+            self.store_named_attribute(
+                vec3(scene_import_transform),
+                self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE,
+            )
         previous_scene_import_offset = np.asarray(
             self.object.get(self.SCENE_IMPORT_OFFSET, (0.0, 0.0, 0.0)),
             dtype=float,
@@ -140,21 +146,20 @@ class HolderBundle(CustomGeometryGroup):
         _build_holder_bundle(tree)
 
 
-def _build_holder_bundle(tree):
+def _build_holder_bundle(tree, packed=False):
     tree.tree.show_modifier_manage_panel = True
 
     inputs = _new_holder_inputs(tree)
     geometry = tree.outputs.geometry("Geometry")
 
-    _build_holder_bundle_from_inputs(tree, inputs, geometry)
+    _build_holder_bundle_from_inputs(tree, inputs, geometry, packed)
 
 
 def _new_holder_inputs(tree):
-    frame = tree.inputs.integer("Frame", 0)
-
+    # The modifier receives the holder mesh only through its first input.
     return {
         "Geometry": tree.inputs.geometry("Geometry"),
-        "Frame": frame,
+        "Frame": tree.inputs.integer("Frame", 0),
         "Dataset BBox Min": tree.inputs.vector("Dataset BBox Min", hide_in_modifier=True),
         "Dataset BBox Max": tree.inputs.vector("Dataset BBox Max", hide_in_modifier=True),
         "Dataset Input Scale": tree.inputs.float("Dataset Input Scale", default_value=1.0, hide_in_modifier=True),
@@ -164,7 +169,7 @@ def _new_holder_inputs(tree):
     }
 
 
-def _build_holder_bundle_from_inputs(tree, inputs, geometry):
+def _build_holder_bundle_from_inputs(tree, inputs, geometry, packed):
 
     extents = g.VectorMath.subtract(
         vector=inputs["Dataset BBox Max"],
@@ -193,38 +198,53 @@ def _build_holder_bundle_from_inputs(tree, inputs, geometry):
         combine.node.bundle_items.new(socket_type, name)
         tree.tree.links.new(bundle_values[name].socket, combine.node.inputs[name])
 
+    visible = inputs["Geometry"]
+    if packed:
+        # Keep intensity coordinates out of the evaluated bounds and viewport.
+        combine.node.bundle_items.new("GEOMETRY", "Packed Samples")
+        tree.tree.links.new(inputs["Geometry"].socket, combine.node.inputs["Packed Samples"])
+        visible = g.MeshLine(count=1).o.mesh
+
     g.SetGeometryBundle(
-        geometry=inputs["Geometry"],
+        geometry=visible,
         bundle=combine.o.bundle,
     ).o.geometry >> geometry
 
 
-def holder_node_group():
-    node_group = bpy.data.node_groups.get(HOLDER_NODE_GROUP_NAME)
+def holder_node_group(*, packed=False):
+    name = HOLDER_NODE_GROUP_NAME + (" (Packed)" if packed else "")
+    node_group = bpy.data.node_groups.get(name)
     if node_group is not None and node_group.get("builder") == HOLDER_NODE_GROUP_BUILDER:
+        # Keep socket identifiers (including animated Frame) in existing files.
+        inputs = [s for s in node_group.interface.items_tree
+                  if s.item_type == "SOCKET" and s.in_out == "INPUT"]
+        if inputs and inputs[0].name == "Frame":
+            geometry = next(s for s in inputs if s.name == "Geometry")
+            node_group.interface.move(geometry, 0)
         return node_group
     if node_group is not None:
         bpy.data.node_groups.remove(node_group, do_unlink=True)
 
-    with TreeBuilder.geometry(HOLDER_NODE_GROUP_NAME, arrange="simple") as tree:
-        _build_holder_outer_group(tree)
+    with TreeBuilder.geometry(name, arrange="simple") as tree:
+        _build_holder_outer_group(tree, packed)
 
     tree.tree["builder"] = HOLDER_NODE_GROUP_BUILDER
     return tree.tree
 
 
-def holder_internal_node_group():
-    node_group = bpy.data.node_groups.get(HOLDER_INTERNAL_NODE_GROUP_NAME)
+def holder_internal_node_group(*, packed=False):
+    name = HOLDER_INTERNAL_NODE_GROUP_NAME + (" (Packed)" if packed else "")
+    node_group = bpy.data.node_groups.get(name)
     if node_group is not None:
         return node_group
 
-    with TreeBuilder.geometry(HOLDER_INTERNAL_NODE_GROUP_NAME, arrange="simple") as tree:
-        _build_holder_bundle(tree)
+    with TreeBuilder.geometry(name, arrange="simple") as tree:
+        _build_holder_bundle(tree, packed)
 
     return tree.tree
 
 
-def _build_holder_outer_group(tree):
+def _build_holder_outer_group(tree, packed):
     tree.tree.show_modifier_manage_panel = True
 
     inputs = _new_holder_inputs(tree)
@@ -237,7 +257,7 @@ def _build_holder_outer_group(tree):
     holder_internal = tree.tree.nodes.new("GeometryNodeGroup")
     holder_internal.name = "Holder"
     holder_internal.label = "Holder"
-    holder_internal.node_tree = holder_internal_node_group()
+    holder_internal.node_tree = holder_internal_node_group(packed=packed)
     holder_internal.location = (0, 0)
     holder_internal.width = 220
     holder_internal.hide = True

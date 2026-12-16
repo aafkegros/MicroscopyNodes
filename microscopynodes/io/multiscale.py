@@ -1,5 +1,5 @@
 """Plan a Blender preview from pyramid metadata before reading any samples."""
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from math import prod
 
@@ -99,39 +99,62 @@ class Plan:
     blocks: tuple
     pixels: float
 
-    def read(self, frame, cache, cache_bytes, *, workers=1):
-        """Submit only visible blocks, keeping Dask tasks off Blender's RNA API."""
-        level = self.level
+    def read(self, frame, cache, cache_bytes, *, workers=1, cancelled=None):
+        """Single-plan entry point used by synchronous imports and renders."""
         values = np.zeros(tuple(b-a for a, b in zip(self.lo, self.hi)), dtype="f4", order="F")
-        cache.trim(cache_bytes)
-        missing = []
+        if read_plans([(self, frame, cache, cache_bytes, values)],
+                      workers=workers, cancelled=cancelled):
+            return values
+        return None
 
-        def copy(index, block):
-            start = [edge[i] for edge, i in zip(level.edges, index)]
-            dst = tuple(slice(a-o, a-o+n) for a, o, n in zip(start, self.lo, block.shape))
-            values[dst] = block
+    def copy_block(self, values, index, block):
+        start = [edge[i] for edge, i in zip(self.level.edges, index)]
+        dst = tuple(slice(a-o, a-o+n) for a, o, n in zip(start, self.lo, block.shape))
+        values[dst] = block
 
-        for index in self.blocks:
-            key = (level.name, frame, index)
+
+def read_plans(reads, *, workers=1, cancelled=None):
+    """Fill zeroed XYZ buffers with visible blocks, interleaving misses across channels."""
+    pending = deque()
+    for plan, frame, cache, limit, values in reads:
+        if cancelled and cancelled():
+            return False
+        cache.trim(limit)
+        missing = deque()
+        for index in plan.blocks:
+            key = (plan.level.name, frame, index)
             if key in cache.items:
                 cache.items.move_to_end(key)
-                copy(index, cache.items[key])
+                plan.copy_block(values, index, cache.items[key])
             else:
-                missing.append((index, key))
+                missing.append(key)
         if missing:
-            xyz = level.array[frame]
-            for i in range(0, len(missing), 32):
-                batch = missing[i:i+32]
-                tasks = [xyz.blocks[index] for index, _ in batch]
-                if workers == 1:
-                    results = dask.compute(*tasks, scheduler="synchronous")
-                else:
-                    results = dask.compute(*tasks, scheduler="threads", num_workers=workers)
-                for (index, key), raw in zip(batch, results):
-                    block = np.array(raw, dtype="f4", copy=True)
-                    copy(index, block)
-                    cache.store(key, block, cache_bytes)
-        return values
+            pending.append((plan.level.array[frame], missing, plan, cache, limit, values))
+
+    # Bound total tasks across all channels so cancellation and memory use
+    # do not scale with the number of enabled channels.
+    while pending:
+        if cancelled and cancelled():
+            return False
+        tasks, targets = [], []
+        while pending and len(tasks) < 32:
+            item = pending.popleft()
+            xyz, missing, plan, cache, limit, values = item
+            key = missing.popleft()
+            tasks.append(xyz.blocks[key[2]])
+            targets.append((plan, cache, limit, values, key))
+            if missing:
+                pending.append(item)
+        if workers == 1:
+            results = dask.compute(*tasks, scheduler="synchronous")
+        else:
+            results = dask.compute(*tasks, scheduler="threads", num_workers=workers)
+        for (plan, cache, limit, values, key), raw in zip(targets, results):
+            block = np.array(raw, dtype="f4", copy=True)
+            plan.copy_block(values, key[2], block)
+            cache.store(key, block, limit)
+        del results
+    return True
 
 
 def _candidate(level, view, budget):
@@ -157,8 +180,8 @@ def _candidate(level, view, budget):
             continue
         blocks.append(tuple(map(int, first)))
         lower, upper = np.minimum(lower, a), np.maximum(upper, b)
-        # Allow 1/4 for cache. Estimate samples, mesh attributes and staging;
-        # charge full source chunks even when only one time/channel is used.
+        # Allow 1/4 for cache. Estimate packed positions, previous samples,
+        # transfer and staging. Charge full chunks even for one time/channel.
         dense_bytes = prod(map(int, upper-lower)) * 24
         if dense_bytes + len(blocks)*level.block_bytes > budget * 3 // 4:
             raise ViewBudgetExceeded(level.name)

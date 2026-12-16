@@ -40,7 +40,7 @@ class ImportMicroscopyVolume(CustomGeometryGroup):
         original_path: InputString = "",
         channel_affine_matrix: InputMatrix = None,
         source: InputMenu = "VDB",
-        samples: InputObject = None,
+        vertex_offset: InputInteger = 0,
         size_x: InputInteger = 1,
         size_y: InputInteger = 1,
         size_z: InputInteger = 1,
@@ -50,8 +50,9 @@ class ImportMicroscopyVolume(CustomGeometryGroup):
         super().__init__(
             Holder=holder,
             Source=source,
-            Samples=samples,
+
             **{
+                "Vertex Offset": vertex_offset,
                 "Size X": size_x,
                 "Size Y": size_y,
                 "Size Z": size_z,
@@ -110,7 +111,7 @@ def _build_import_microscopy_volume(tree):
     tree.inputs.string("original_path")
     channel_affine_matrix = tree.inputs.matrix("Channel Affine Matrix")
 
-    samples = tree.inputs.object("Samples")
+    vertex_offset = tree.inputs.integer("Vertex Offset", 0, min_value=0)
     size = [tree.inputs.integer("Size " + axis, 1, min_value=1) for axis in "XYZ"]
     origin = tree.inputs.vector("Grid Origin", default_value=(0., 0., 0.))
     step = tree.inputs.vector("Voxel Size", default_value=(1., 1., 1.))
@@ -132,7 +133,7 @@ def _build_import_microscopy_volume(tree):
     ).o.string
     # Switch before reading the grid so the unused source stays unevaluated.
     in_ram = g.MenuSwitch.boolean(menu=source, items={"VDB": False, "In RAM": True}).o.output
-    sampled, local = sample_volume(samples, size, origin, step, grid_name)
+    sampled, local = sample_volume(holder, vertex_offset, size, origin, step, grid_name)
     imported_volume = g.Switch.geometry(
         switch=in_ram, false=g.ImportVDB(path=path).o.volume, true=sampled,
     ).o.output
@@ -237,7 +238,10 @@ def _build_import_microscopy_volume(tree):
 def import_microscopy_volume_node_group():
     node_group = bpy.data.node_groups.get(GROUP_NAME)
     if node_group is not None:
-        return node_group
+        if "Vertex Offset" in node_group.interface.items_tree:
+            return node_group
+        # Older previews still reference their original sample layout.
+        node_group.name = GROUP_NAME + " (legacy samples)"
 
     with TreeBuilder.geometry(GROUP_NAME, arrange="simple") as tree:
         _build_import_microscopy_volume(tree)

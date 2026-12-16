@@ -58,7 +58,8 @@ class ChannelStream:
                        if item.min_rescale_xyz == (1., 1., 1.)]
         self.levels.sort(key=lambda level: np.prod(level.step))
         self.pending = None
-        self.samples = None
+        self.vertex_offset = 0
+        self.values = None
         self.nodes = []
         self.key = None
         self.last_view = None
@@ -83,11 +84,11 @@ class ChannelStream:
         if self.key == key:
             self.pending = None
             return
-        if interactive and plan:
+        if interactive:
             # Small pans within the same blocks do not invalidate useful work.
             if self.pending is None or self.pending[:2] != (key, budget):
                 self.pending = (key, budget, plan)
-                self.ready_at = time.monotonic() + 0.15
+                self.ready_at = time.monotonic() + 0.04 if plan else 0.
             return
         self.pending = None
         values = plan.read(frame, BlockCache(), 0) if plan else None
@@ -127,24 +128,13 @@ class ChannelStream:
                 node.inputs["Original Maximum"].default_value = meta["data_max"]
         else:
             values /= self.scale
-        if self.samples is None:
-            self.samples = db.create_mesh_object(
-                name="MiN Samples " + self.channel.name, collection=bpy.context.scene.collection)
-            self.samples.hide_render = True
-            self.samples.hide_set(True)
-        mesh = self.samples.data
-        if len(mesh.vertices) != values.size:
-            mesh.clear_geometry()
-            mesh.vertices.add(values.size)
-        db.store_named_attribute(self.samples, values.ravel(order="F"), "intensity",
-                                 atype="FLOAT", domain="POINT")
+        self.values = values.ravel(order="F")
         self.shape = values.shape
-        self.apply_inputs()
         self.key = key
 
     def apply_inputs(self):
         for node in self.nodes:
-            node.inputs["Samples"].default_value = self.samples
+            node.inputs["Vertex Offset"].default_value = self.vertex_offset
             node.inputs["Grid Origin"].default_value = self.origin
             node.inputs["Voxel Size"].default_value = self.step
             for axis, n in zip("XYZ", self.shape):
@@ -156,6 +146,7 @@ class StreamingDataset:
         self.scene, self.window = context.scene, context.window
         self.reader = PreviewProcess()
         self.last_budget = None
+        self.fast_until = 0.
         self.channels = []
         if any(ch.viz.labelmask for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
@@ -173,7 +164,6 @@ class StreamingDataset:
 
     def attach(self, dataset):
         for channel in self.channels:
-            channel.samples.parent = self.holder
             for kind in ("volume", "surface"):
                 if getattr(channel.channel.viz, kind):
                     tree = getattr(dataset, kind).node_group
@@ -187,25 +177,74 @@ class StreamingDataset:
         if stop_streams not in bpy.app.handlers.load_pre:
             bpy.app.handlers.load_pre.append(stop_streams)
 
+    def store_samples(self):
+        """Pack three X-fastest samples per vertex, aligning each channel to XYZ."""
+        if not any(channel.values is not None for channel in self.channels):
+            return
+        mesh = self.holder.data
+        sizes = [int(np.prod(channel.shape)) for channel in self.channels]
+        count = sum((n + 2) // 3 for n in sizes)
+        if count != len(mesh.vertices):
+            if mesh.edges or mesh.polygons or mesh.shape_keys or any(
+                    not attr.name.startswith(".") and attr.name not in {"position", "sharp_face"}
+                    for attr in mesh.attributes):
+                raise ValueError("Cannot resize a stream holder with custom geometry or attributes")
+
+        # A partial async update can shift every subsequent channel. Read the
+        # previous positions once before changing offsets or resizing the mesh.
+        previous = None
+        packed = np.zeros((count, 3), dtype="f4")
+        offset = 0
+        for channel, size in zip(self.channels, sizes):
+            end = offset + (size + 2) // 3
+            if channel.values is None:
+                if previous is None:
+                    previous = db.named_attribute(self.holder, "position")
+                start = channel.vertex_offset
+                packed[offset:end] = previous[start:start + end - offset]
+            else:
+                packed[offset:end].reshape(-1)[:size] = channel.values
+            channel.vertex_offset = offset
+            offset = end
+
+        if count < len(mesh.vertices):
+            mesh.clear_geometry()
+        if count > len(mesh.vertices):
+            mesh.vertices.add(count - len(mesh.vertices))
+        db.store_named_attribute(self.holder, packed, "position", atype="FLOAT_VECTOR", domain="POINT")
+        for channel in self.channels:
+            channel.values = None
+            channel.apply_inputs()
+
     def pump(self):
+        """Commit a complete view once. Never mix old and new channel results."""
         reader = self.reader
         reader.reap()
+        batch = [(c, c.pending) for c in self.channels if c.pending is not None]
         if reader.active is not None:
-            channel, request = reader.active
-            if channel.pending is not request:
-                reader.cancel()
-            else:
-                values = reader.poll()
-                if values is None:
-                    return
-                key, _, plan = request
-                channel.pending = None
-                channel.apply(key, plan, values)
-        for channel in self.channels:
-            if channel.pending is not None and time.monotonic() >= channel.ready_at:
-                key, budget, plan = channel.pending
-                reader.start((channel, channel.pending), plan, key[0], budget // 4)
-                return
+            # Compare request identities, including channels returning to the
+            # displayed view. Poll only after checking for a superseding pan.
+            if len(batch) != len(reader.active) or any(
+                    channel.pending is not request for channel, request in reader.active):
+                reader.supersede()
+        available = reader.drain()
+        if not batch:
+            return
+
+        reads = [(plan, key[0], budget // 4)
+                 for _, (key, budget, plan) in batch if plan is not None]
+        if reads and reader.active is None:
+            if available:
+                reader.start(batch, reads, ready_at=max(c.ready_at for c, _ in batch))
+            return
+        results = reader.poll() if reads else []
+        if results is None:
+            return
+        samples = iter(results)
+        for channel, (key, _, plan) in batch:
+            channel.apply(key, plan, next(samples) if plan is not None else None)
+            channel.pending = None
+        self.store_samples()
 
     def close(self):
         self.reader.close()
@@ -234,10 +273,15 @@ class StreamingDataset:
                         raise ValueError("Open a 3D viewport or choose Camera or Off for culling")
                     channel.pending = channel.last_view = None
                     continue
+            previous_view = channel.last_view
             channel.refresh(view, int(frame.value), budget, prefs.ram_pixel_ratio,
                             interactive=interactive)
+            if interactive and previous_view != channel.last_view:
+                self.fast_until = time.monotonic() + .5
         if interactive:
             self.pump()
+        else:
+            self.store_samples()
         error = next((c.error for c in self.channels if c.error), None)
         loading = any(c.pending is not None for c in self.channels)
         message = f"In RAM: {error}" if error else ("In RAM: loading…" if loading else "")
@@ -253,7 +297,10 @@ def _poll():
     if not bpy.app.is_job_running("RENDER"):
         _refresh_scene(bpy.context.scene)
     if _streams:
-        return 0.015 if any(s.reader.active is not None for s in _streams) else 0.08
+        now = time.monotonic()
+        if any(s.fast_until > now or s.reader.buffer is not None for s in _streams):
+            return .01
+        return .04
     return None
 
 

@@ -59,6 +59,8 @@ class Dataset():
             initialize = min_obj is None
             if min_obj is None:
                 min_obj = MinObjectFactory(min_key)
+                if stream is not None and min_key == min_keys.HOLDER:
+                    min_obj.enable_packed_samples()
                 setattr(self, min_key.name.lower(), min_obj)
             if update_data or initialize:
                 min_obj.set_data(dataset_model)
