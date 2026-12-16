@@ -44,10 +44,10 @@ class TIFLoadPanel(bpy.types.Panel):
             if option.is_rescaled and scn.MiN_selected_array_option != DYNAMIC:
                 row.prop(scn, "MiN_pixel_sizes_are_rescaled", icon="FIXED_SIZE", icon_only=True)
 
-        storage = prefs.cache_option if scn.MiN_enable_ui and option is not None else None
+        storage = scn.MiN_cache_option if scn.MiN_enable_ui and option is not None else None
         if storage:
             row = source_col.row(align=True)
-            row.prop(prefs, "cache_option", text="")
+            row.prop(scn, "MiN_cache_option", text="")
 
         source_col.enabled = data_inputs_enabled
         
@@ -101,7 +101,10 @@ class TIFLoadPanel(bpy.types.Panel):
         row.label(text="", icon='FILE_REFRESH')
         row.prop(bpy.context.scene, 'MiN_reload', icon="OUTLINER_OB_MESH")
         if reload_object_is_valid:
-            row.prop(bpy.context.scene, 'MiN_load_with_mask', icon="HIDE_OFF")
+            if storage and storage != "IN_RAM":
+                mask = row.row(align=True)
+                mask.enabled = data_inputs_enabled
+                mask.prop(scn, 'MiN_load_with_mask', icon="HIDE_OFF")
             row.prop(bpy.context.scene, 'MiN_update_data', icon="FILE")
             row.prop(bpy.context.scene, 'MiN_update_settings', icon="MATERIAL_DATA")
         row.enabled = scn.MiN_enable_ui
@@ -181,13 +184,11 @@ class TIFLoadPanel(bpy.types.Panel):
                 settings.prop(prefs, "ram_pixel_ratio")
             settings.prop(prefs, "ram_limit_mib")
             settings.prop(prefs, "ram_view")
-            if reload_object_is_valid:
-                box.label(text="Clear Reload to start a new RAM import", icon="INFO")
-            if any(ch.labelmask for ch in scn.MiN_channelList):
+            if data_inputs_enabled and any(ch.labelmask for ch in scn.MiN_channelList):
                 box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
         if storage == 'PATH':
             row = box.row()
-            row.prop(prefs, 'cache_path', text="")
+            row.prop(scn, 'MiN_cache_path', text="")
             row.enabled = data_inputs_enabled
         if storage == 'WITH_PROJECT' and bpy.path.abspath('//') == '':
             row = box.row()

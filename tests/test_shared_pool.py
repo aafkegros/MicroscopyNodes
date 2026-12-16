@@ -1,0 +1,98 @@
+import time
+
+import bpy
+import numpy as np
+import pytest
+import tifffile
+
+from microscopynodes.blender_state.in_memory import (
+    _budgets, _pool, _refresh_scene, _streams, stop_streams,
+)
+from microscopynodes.ui.preferences import addon_preferences
+
+
+def test_dataset_shares_split_by_channel(monkeypatch):
+    class Stream:
+        def __init__(self, count):
+            self.channels = range(count)
+
+    monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 8)
+    one, two = Stream(1), Stream(2)
+    assert _budgets([one, two]) == {one: 4 << 20, two: 2 << 20}
+
+
+def load_files(scene, tmp_path):
+    for i in range(10):
+        path = tmp_path / f"stack{i}.tif"
+        data = np.empty((3, 16, 64, 64), dtype="u1")
+        data[0], data[1], data[2] = 100, i + 1, i + 51
+        tifffile.imwrite(path, data, metadata={"axes": "TZYX"}, photometric="minisblack")
+        scene.MiN_reload = None
+        scene.MiN_input_file = str(path)
+        for ch in scene.MiN_channelList:
+            ch.volume = True
+            ch.surface = ch.labelmask = False
+        assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+
+
+def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
+    scene = bpy.context.scene
+    prefs = addon_preferences()
+    monkeypatch.setattr(scene, "MiN_cache_option", "IN_RAM")
+    monkeypatch.setattr(prefs, "ram_view", "NONE")
+    monkeypatch.setattr(prefs, "ram_limit_mib", 10)
+    scene.frame_set(0)
+    try:
+        load_files(scene, tmp_path)
+        assert len(_streams) == 10
+        assert all(s.last_budget == 1 << 20 for s in _streams)
+        assert all(s.channels[0].shape == (32, 32, 8) for s in _streams)
+        assert len({id(s.reader) for s in _streams}) == 1
+
+        def request(stream, frame):
+            channel, = stream.channels
+            channel.refresh(None, frame, stream.last_budget, 1., interactive=True)
+            channel.ready_at = 0.
+            stream.pump()
+
+        for stream in _streams:
+            request(stream, 1)
+        process = _pool.reader.process
+        assert _pool.owner is _streams[0] and len(_pool.waiting) == 9
+        request(_streams[1], 2)
+        assert _pool.owner is _streams[0]
+        request(_streams[0], 2)
+        assert list(_pool.waiting)[-1] is _streams[0]
+        deadline = time.monotonic() + 30
+        while any(s.channels[0].pending for s in _streams):
+            assert time.monotonic() < deadline
+            for stream in _streams:
+                stream.pump()
+            time.sleep(.002)
+        for i, stream in enumerate(_streams):
+            channel, = stream.channels
+            assert channel.key[0] == (2 if i < 2 else 1)
+            assert stream.holder.data.vertices[0].co.x == pytest.approx((i + (51 if i < 2 else 1)) / 100)
+        assert _pool.reader.buffer is None
+        # Replacing one file must invalidate its old cache without taking
+        # a second share or terminating the other nine files' reader.
+        old = _streams[-1]
+        assert scene.MiN_reload == old.holder
+        scene.MiN_update_data = True
+        assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+        assert len(_streams) == 10 and old.registration not in _pool.limits
+        assert _streams[-1].holder == old.holder
+        assert all(s.last_budget == 1 << 20 for s in _streams)
+        removed = _streams[0]
+        bpy.data.objects.remove(removed.holder, do_unlink=True)
+        _refresh_scene(scene)
+        assert len(_streams) == 9 and removed.registration not in _pool.limits
+        assert all(s.last_budget == (10 << 20) // 9 for s in _streams)
+        prefs.ram_limit_mib = 45
+        _refresh_scene(scene)
+        assert all(s.channels[0].shape == (64, 64, 16) for s in _streams)
+        assert _pool.reader.process is process
+    finally:
+        stop_streams()
+        scene.MiN_reload = None
+    assert process.poll() is not None

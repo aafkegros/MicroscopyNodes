@@ -1,4 +1,5 @@
 """Live, session-only streams for MicroscopyNodes volume and surface objects."""
+from itertools import count
 import time
 
 import bpy
@@ -6,10 +7,12 @@ import numpy as np
 import databpy as db
 from mathutils import Matrix
 
-from ..file_to_array.arrayoptions import DYNAMIC
+from ..file_to_array import dataset_options
 from ..handle_blender_structs.keyframe_handling import holder_frame_socket
-from ..io.multiscale import BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view
-from ..io.preview_process import PreviewProcess
+from ..io.multiscale import (
+    BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
+)
+from ..io.preview_process import PreviewPool
 from ..io.volume import NR_HIST_BINS, volume_metadata
 from ..ui.preferences import addon_preferences
 
@@ -140,7 +143,9 @@ class ChannelStream:
                 if getattr(self.channel.viz, kind):
                     artifact = getattr(self.channel.generated, kind)
                     artifact.constructors = [{"Source": "In RAM", "Scale Mode": self.mode,
-                                              "scale": self.channel.data.dataset_resolution}]
+                                              "scale": self.channel.data.dataset_resolution,
+                                              "channel_ix": self.channel.data.ix,
+                                              "original_path": self.channel.data.source}]
                     artifact.metadata = meta.copy()
             for node in self.nodes:
                 node.inputs["VDB Minimum"].default_value = meta["vdb_min"]
@@ -162,26 +167,32 @@ class ChannelStream:
 
 
 class StreamingDataset:
-    def __init__(self, context, model, options):
+    def __init__(self, context, model):
         self.scene, self.window = context.scene, context.window
-        self.reader = PreviewProcess()
+        self.registration = next(_registrations)
+        self.reader = _pool.reader
         self.last_budget = None
         self.fast_until = 0.
         self.channels = []
         if any(ch.viz.labelmask for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
-        dynamic = self.scene.MiN_selected_array_option == DYNAMIC
+        source = model.channels[0].data
+        options = dataset_options(source.source, source.source_axes_order or source.axes_order)
         for ch in model.channels:
             if ch.viz.volume or ch.viz.surface:
                 choices = [option.channels[ch.data.ix].data for option in options]
-                self.channels.append(ChannelStream(ch, choices, dynamic))
+                self.channels.append(ChannelStream(ch, choices, model.dynamic_scale))
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
     def prepare(self, holder):
         self.holder = holder
         bpy.context.view_layer.update()
-        self.refresh(interactive=False)
+        # Read before committing to the mesh so a failed read leaves the
+        # current holder and reader intact.
+        # Include the new dataset once, even when replacing an existing holder.
+        others = [s for s in _streams if s.holder != holder]
+        self.refresh(interactive=False, store=False, budget=_budgets([*others, self])[self])
 
     def attach(self, dataset):
         for channel in self.channels:
@@ -189,10 +200,10 @@ class StreamingDataset:
                 if getattr(channel.channel.viz, kind):
                     tree = getattr(dataset, kind).node_group
                     node = tree.nodes["IMPORT_" + channel.channel.identifier]
-                    node.inputs["Scale Mode"].hide = False
                     channel.nodes.append(node)
             channel.apply_inputs()
         _streams.append(self)
+        _refresh_scene(self.scene, budget_only=True)
         if not bpy.app.background and not bpy.app.timers.is_registered(_poll):
             bpy.app.timers.register(_poll, first_interval=0.05)
         if _frame_changed not in bpy.app.handlers.frame_change_post:
@@ -242,27 +253,37 @@ class StreamingDataset:
     def pump(self):
         """Commit a complete view once. Never mix old and new channel results."""
         reader = self.reader
-        reader.reap()
+        _pool.tick()
         batch = [(c, c.pending) for c in self.channels if c.pending is not None]
-        if reader.active is not None:
-            # Compare request identities, including channels returning to the
-            # displayed view. Poll only after checking for a superseding pan.
+        if _pool.owner is self and reader.active is not None:
+            # Superseding a view returns this dataset to the back of the queue.
             if len(batch) != len(reader.active) or any(
                     channel.pending is not request for channel, request in reader.active):
-                reader.supersede()
-        available = reader.drain()
+                _pool.release(self)
         if not batch:
+            _pool.release(self)
             return
 
         reads = [(plan, key[0], budget // 4)
                  for _, (key, budget, plan) in batch if plan is not None]
-        if reads and reader.active is None:
-            if available:
-                reader.start(batch, reads, ready_at=max(c.ready_at for c, _ in batch))
-            return
-        results = reader.poll() if reads else []
-        if results is None:
-            return
+        if not reads:
+            _pool.release(self)
+            results = []
+        else:
+            if not _pool.acquire(self):
+                return
+            try:
+                if reader.active is None:
+                    reader.start(batch, reads, ready_at=max(c.ready_at for c, _ in batch),
+                                 dataset=self.registration)
+                    return
+                results = reader.poll()
+                if results is None:
+                    return
+            except Exception:
+                _pool.release(self)
+                raise
+            _pool.release(self)
         samples = iter(results)
         for channel, (key, _, plan) in batch:
             channel.apply(key, plan, next(samples) if plan is not None else None)
@@ -270,19 +291,19 @@ class StreamingDataset:
         self.store_samples()
 
     def close(self):
-        self.reader.close()
+        _pool.release(self)
+        if not _streams:
+            _pool.close()
 
-    def refresh(self, *, interactive):
-        if not interactive and self.reader.active is not None:
-            self.reader.cancel()
+    def refresh(self, *, interactive, store=True, budget=None):
+        if not interactive:
+            _pool.release(self)
         prefs = addon_preferences()
         deps = bpy.context.evaluated_depsgraph_get()
         holder = self.holder.evaluated_get(deps)
         _, frame = holder_frame_socket(holder)
-        budget = (prefs.ram_limit_mib << 20) // len(self.channels)
-        if self.last_budget is not None and budget < self.last_budget:
-            # Release the worker's old cache even if the visible blocks stay the same.
-            self.reader.cancel()
+        if budget is None:
+            budget = _budgets(_streams if self in _streams else [self])[self]
         self.last_budget = budget
         for channel in self.channels:
             matrix = holder.matrix_world @ Matrix(channel.channel.data.affine)
@@ -303,17 +324,25 @@ class StreamingDataset:
                 self.fast_until = time.monotonic() + .5
         if interactive:
             self.pump()
-        else:
+        elif store:
             self.store_samples()
-        error = next((c.error for c in self.channels if c.error), None)
-        loading = any(c.pending is not None for c in self.channels)
-        message = f"In RAM: {error}" if error else ("In RAM: loading…" if loading else "")
-        current = self.scene.MiN_progress_str
-        if current != message and (not current or current.startswith("In RAM:")):
-            self.scene.MiN_progress_str = message
 
 
 _streams = []
+_registrations = count(1)
+_pool = PreviewPool()
+
+
+def _budgets(streams):
+    """Split the shared limit by dataset, then by enabled channel."""
+    share = (addon_preferences().ram_limit_mib << 20) // max(1, len(streams))
+    return {stream: share // len(stream.channels) for stream in streams}
+
+
+def _rebalance():
+    budgets = _budgets(_streams)
+    _pool.configure({s.registration: budget // 4 for s, budget in budgets.items()})
+    return budgets
 
 
 def _poll():
@@ -321,7 +350,7 @@ def _poll():
         _refresh_scene(bpy.context.scene)
     if _streams:
         now = time.monotonic()
-        if any(s.fast_until > now or s.reader.buffer is not None for s in _streams):
+        if _pool.reader.buffer is not None or _pool.waiting or any(s.fast_until > now for s in _streams):
             return .01
         return .04
     return None
@@ -331,33 +360,66 @@ def _frame_changed(scene, *_):
     _refresh_scene(scene)
 
 
-def _refresh_scene(scene):
+def _refresh_scene(scene, *, budget_only=False):
     for stream in list(_streams):
         try:
-            if stream.scene != scene:
+            if (stream.scene.objects.get(stream.holder.name) == stream.holder and
+                    (not stream.window or stream.window in bpy.context.window_manager.windows[:])):
                 continue
-            if (stream.holder.name not in scene.objects or
-                    (stream.window and stream.window not in list(bpy.context.window_manager.windows))):
-                stream.close()
-                _streams.remove(stream)
-                continue
-            stream.refresh(interactive=not bpy.app.background and not bpy.app.is_job_running("RENDER"))
         except ReferenceError:
-            stream.close()
+            pass
+        _streams.remove(stream)
+        stream.close()
+
+    budgets = _rebalance()
+    # A previous scene's queued work must not hold up the current viewport.
+    for stream in _streams:
+        if stream.scene != scene:
+            _pool.release(stream)
+    failure = None
+    for stream in list(_streams):
+        if stream.scene != scene or (budget_only and stream.last_budget == budgets[stream]):
+            continue
+        try:
+            stream.refresh(interactive=not bpy.app.background and not bpy.app.is_job_running("RENDER"),
+                           budget=budgets[stream])
+        except ReferenceError:
             _streams.remove(stream)
+            stream.close()
         except Exception as error:
-            stream.reader.cancel()
+            _pool.release(stream)
             for channel in stream.channels:
                 if channel.pending is not None:
                     channel.pending = None
                     channel.error = str(error)
-            scene.MiN_progress_str = f"In RAM: {error}"
+            failure = str(error)
+
+    channels = [c for s in _streams if s.scene == scene for c in s.channels]
+    error = failure or next((c.error for c in channels if c.error), None)
+    loading = any(c.pending is not None for c in channels)
+    message = f"In RAM: {error}" if error else ("In RAM: loading…" if loading else "")
+    current = scene.MiN_progress_str
+    if current != message and (not current or current.startswith("In RAM:")):
+        scene.MiN_progress_str = message
+
+
+def detach_stream(holder, *, replacing=False):
+    """Stop only this holder's reader, including any unfinished batch."""
+    for stream in list(_streams):
+        if stream.holder == holder:
+            _streams.remove(stream)
+            stream.close()
+    if not _streams:
+        stop_streams()
+    elif not replacing:
+        _refresh_scene(bpy.context.scene, budget_only=True)
 
 
 def stop_streams(*_):
     for stream in _streams:
         stream.close()
     _streams.clear()
+    _pool.close()
     if bpy.app.timers.is_registered(_poll):
         bpy.app.timers.unregister(_poll)
     for handlers, callback in ((bpy.app.handlers.frame_change_post, _frame_changed),

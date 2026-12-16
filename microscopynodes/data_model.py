@@ -307,6 +307,10 @@ class DatasetModel(BaseModel):
     channels: Annotated[List[ChannelModel], Field(min_length=1)]
 
     name: str | None = None
+    cache_option: Literal["IN_RAM", "TEMPORARY", "PATH", "WITH_PROJECT"] = "IN_RAM"
+    # User-selected root. ChannelModel.cache_path includes the dataset hash.
+    cache_path: str = ""
+    dynamic_scale: bool = False
     slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER"
 
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
@@ -318,7 +322,8 @@ class DatasetModel(BaseModel):
         for channel in self.channels:
             for min_type in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
                 if getattr(channel.viz, min_type.name.lower(), False):
-                    if not channel.files_for(min_type).constructors:
+                    constructors = channel.files_for(min_type).constructors
+                    if not constructors or "template_str" not in constructors[0]:
                         return False
         return True
 

@@ -69,8 +69,12 @@ coarse scales. Smaller previews may still require decoding every visible chunk.
 
 * **Pixels per Voxel** targets the projected size of a voxel near the center
   of the visible blocks. Try 1 for detail or 2 for a faster preview.
-* **RAM Limit (MiB)** sets an estimated streaming budget per dataset. Enabled
-  channels split it equally. A quarter is reserved for recently used blocks.
+* **Shared RAM Limit (MiB)** sets one estimated streaming budget for all
+  RAM imports. Each dataset gets
+  an equal share, split equally among its enabled channels. For example, ten
+  datasets get about 51.2 MiB each at the default 512 MiB.
+  Adding or removing a dataset adjusts the shares automatically. A quarter
+  of each share is reserved for recently used blocks.
   The reader reduces the Dask batch size so that the dense sample buffers and
   the full source chunks being decoded fit the remaining estimate. Blender,
   Dask task overhead, generated surfaces and GPU allocations can use additional
@@ -82,8 +86,10 @@ coarse scales. Smaller previews may still require decoding every visible chunk.
 
 The RAM controls apply live to active RAM imports. Moving the view selects
 intersecting source blocks before Dask computes them. Whole chunks are read
-at boundaries. After the initial import, interactive reads run in a separate
-Python process using Blender's bundled interpreter. Dask schedules missing
+at boundaries. After the initial import, all datasets queue interactive reads
+in one shared Python process using Blender's bundled interpreter. Each
+dataset keeps only its latest requested view. A superseded read goes to
+the back of the queue. Dask schedules missing
 blocks across channels together, up to 32 blocks per batch. For HTTP and S3
 sources, up to 16 tasks can run at once across all selected channels, even
 when only one channel is enabled. Local reads use up to four tasks.
@@ -116,9 +122,15 @@ at the origin so intensities do not affect viewport framing. Keep the
 holder modifier enabled and avoid Edit Mode on the holder. Its underlying
 vertices are data and change as you navigate.
 The stream runs for the current session only. Saving a blend can retain the
-current samples but does not restore streaming. Use file storage for reloads.
+current samples. After reopening, select **Cache in RAM**, enable **Update data**
+and press **Reload** to reconnect to the source.
 
-The storage choice and default slicing mode persist in the add-on preferences.
+Selecting a holder in the Reload field fills in its last loaded source,
+scale, storage mode and custom cache directory. If the source changes,
+Blender reads its metadata again. To replace the source, select the holder
+first, then edit the source field and reload with **Update data** enabled.
+A settings-only reload preserves the saved import choices.
+The RAM controls and default slicing mode remain shared across datasets.
 
 ## 3. Check metadata
 
@@ -213,13 +225,26 @@ Next, use [Adjust color, contrast, and opacity](./visualization.md) to make the 
 
 ## 8. Reload data or settings
 
-Point the {{ svg("file_refresh") }} Reload field to an existing Microscopy Nodes holder to update it instead of creating a new hierarchy.
+After a load, the {{ svg("file_refresh") }} Reload field points to the dataset
+holder. Changing the source path keeps that target. Clear **Reload** before
+loading a separate dataset, or choose another holder to update it in place.
 
 ![Reload holder with Reload only visible, Update data, and Update settings enabled](<../figures/reload buttons.png>)
 
-- {{ svg("file") }} **Update data** replaces the underlying data, scale, or selected time range.
+- {{ svg("file") }} **Update data** replaces the source, scale, storage, or selected time range.
+  Switch between **Dynamic Data Scale** and a fixed scale in **Cache in RAM**.
+  Selecting a file cache switches to a fixed scale. Check the scale before
+  reloading. The existing volume and surface objects keep their import nodes.
 - {{ svg("material") }} **Update settings** reapplies channel representations, colors, emission choices, and other loading settings.
 
-Turn off **Update settings** when replacing a small working scale with final high-resolution data while retaining shader edits. Turn off **Update data** when only the channel configuration needs to change.
+Turn off **Update settings** when replacing a small working scale with final high-resolution data while retaining shader edits. Turn off **Update data** to change the appearance or visibility of existing channels
+without generating files or replacing the live reader. Enable **Update data** to
+load additional channels or create a new representation.
+
+**Reload Only Visible** is available when **Update data** is enabled and
+the destination is a file cache. It uses the volume’s geometry mask to
+restrict the exported data. **Cache in RAM** ignores this option and
+continues to follow the current culling settings. RAM storage supports
+volumes and surfaces. Choose a file cache for label masks.
 
 For regional high-resolution loading, continue with [Large datasets and sparse reloading](./large_data.md).

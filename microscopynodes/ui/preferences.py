@@ -1,6 +1,5 @@
 import bpy
-from bpy.props import StringProperty, BoolProperty, EnumProperty
-from pathlib import Path
+from bpy.props import BoolProperty, EnumProperty
 import tempfile
 from types import SimpleNamespace
 
@@ -68,40 +67,13 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         default="SHADER",
     )
 
-    
-    cache_path: StringProperty(
-        description = 'Only used if cache option is PATH',
-        options = {'TEXTEDIT_UPDATE'},
-        default = str(Path('~', '.microscopynodes').expanduser()),
-        subtype = 'DIR_PATH',
-    )
-    def change_storage(self, context):
-        from ..file_to_array.arrayoptions import default_scale
-
-        scene = context.scene
-        if scene and getattr(scene, "MiN_array_options", None):
-            scene.MiN_selected_array_option = default_scale(scene, self)
-
-    cache_option: bpy.props.EnumProperty(
-        name = "Data storage",
-        items=[
-            ("IN_RAM", "Cache in RAM", "Stream visible Dask blocks for volumes and surfaces without creating files", "CON_TRANSFORM_CACHE", 3),
-            ("TEMPORARY", "Cache in temporary files", "See the temporary folder in Add-on Preferences", "FILE_HIDDEN", 0),
-            ("PATH", "Cache at Path", "Choose where to store the cache files", "FILE_NEW", 1),
-            ("WITH_PROJECT", "Cache with Blender project", "Store the cache beside the saved .blend file", "FILE_NEW", 2),
-        ],
-        description="Choose file storage or a session-only in-memory preview",
-        default='IN_RAM',
-        update=change_storage,
-    )
-
     ram_pixel_ratio: bpy.props.FloatProperty(
         name="Pixels per Voxel", default=1.0, min=0.1, soft_max=8.0,
         description="Target projected size of a voxel. Smaller values request finer levels",
     )
     ram_limit_mib: bpy.props.IntProperty(
-        name="RAM Limit (MiB)", default=512, min=1, soft_max=8192,
-        description="Per-dataset streaming budget across channels, excluding Blender and GPU allocations",
+        name="Shared RAM Limit (MiB)", default=512, min=1, soft_max=8192,
+        description="Shared streaming budget across all RAM datasets and their channels, excluding Blender and GPU allocations",
     )
     ram_view: EnumProperty(
         name="Culling",
@@ -140,8 +112,6 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
     def draw(self, context):
         layout = self.layout
         row = layout.row()
-        row.prop(self, 'cache_path', text='Data storage "Path" default:')
-        row = layout.row()
         row.label(text='Data storage "Temporary" default:')
         row.label(text=tempfile.gettempdir())
         col = layout.column(align=True)
@@ -176,9 +146,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 extra_channel_slots=2,
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
-                cache_option="IN_RAM",
                 ram_pixel_ratio=1.0, ram_limit_mib=512, ram_view="VIEWPORT",
-                cache_path=str(Path("~", "microscopynodes_cache").expanduser()),
                 channels=[default_channel(ix) for ix in range(8)],
             )
         return DEFAULT_PREFERENCES

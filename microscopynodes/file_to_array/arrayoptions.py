@@ -66,8 +66,8 @@ class ArrayOption(bpy.types.PropertyGroup):
 DYNAMIC = "DYNAMIC"
 
 
-def default_scale(scene, prefs):
-    if prefs.cache_option == "IN_RAM":
+def default_scale(scene):
+    if scene.MiN_cache_option == "IN_RAM":
         return DYNAMIC
     return str(len(scene.MiN_array_options) - 1)
 
@@ -87,12 +87,10 @@ def selected_array_option():
 
 
 def get_array_options(scene, context):
-    from ..ui.preferences import addon_preferences
-
     if not scene.MiN_array_options:
         return [('0', '', '', '', 0)]
     items = []
-    if addon_preferences(context).cache_option == "IN_RAM":
+    if scene.MiN_cache_option == "IN_RAM":
         items.append((DYNAMIC, "Dynamic Data Scale", "Choose a level using the view and RAM limit", "VIEW_PERSPECTIVE", -1))
     # Keep stored numeric IDs stable when Dynamic is hidden.
     return items + [

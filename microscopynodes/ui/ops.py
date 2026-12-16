@@ -2,11 +2,8 @@ import bpy
 from bpy.types import Operator
 from ..data_model import DatasetModel
 from ..io.local_file_process import LocalFileProcess
-from ..io.generate import generate_local_files
 from ..blender_state import Scene, Dataset
 from .gui_to_data_model import parse_blender_ui
-from .preferences import addon_preferences
-from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
 from ..handle_blender_structs.progress_handling import clear_progress
 from ..data_model import channel_name_error
 
@@ -42,20 +39,24 @@ def select_post_load_object(context, dataset, previous_active_obj):
             continue
 
 
-def load_in_ram(context, model):
-    from ..blender_state.in_memory import StreamingDataset
-    from ..file_to_array import dataset_options
-
-    scene = context.scene
-    levels = dataset_options(scene.MiN_input_file, scene.MiN_axes_order)
-    stream = StreamingDataset(context, model, levels)
-    previous = context.active_object
-    dataset = Dataset(scene=Scene.from_blender_ui(context))
+def apply_import(context, model, previous, *, holder, update_data, update_settings):
+    if not update_data and not update_settings:
+        return {'FINISHED'}
+    scene = Scene.from_blender_ui(context) if update_settings else Scene(context.scene)
+    dataset = Dataset(holder=holder, scene=scene)
+    if holder is not None and dataset.holder is None:
+        raise ValueError("The reload holder is no longer available")
     clear_progress()
-    dataset.set_state(model, stream=stream)
+    dataset.set_state(model, update_data, update_settings)
     select_post_load_object(context, dataset, previous)
-    scene.MiN_overwrite_render_settings = False
-    return {"FINISHED"}
+    if update_settings:
+        context.scene.MiN_overwrite_render_settings = False
+    return {'FINISHED'}
+
+
+def import_options(scene):
+    return dict(holder=scene.MiN_reload, update_data=scene.MiN_update_data,
+                update_settings=scene.MiN_update_settings)
 
 
 class TifLoadOperator(bpy.types.Operator):
@@ -103,18 +104,7 @@ class TifLoadOperator(bpy.types.Operator):
     def _finish(self, context):
         self.dataset_model = self.local_file_process.result()
         self._cleanup(context)
-        Scene.from_blender_ui(context)
-        ensure_valid_reload_object(context.scene)
-        dataset = Dataset(holder=context.scene.MiN_reload)
-        dataset.set_state(
-            self.dataset_model,
-            update_data=context.scene.MiN_update_data,
-            update_settings=context.scene.MiN_update_settings,
-        )
-        select_post_load_object(context, dataset, self.prev_active_obj)
-        context.scene.MiN_overwrite_render_settings = False
-        clear_progress()
-        return {'FINISHED'}
+        return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
 
     def modal(self, context, event):
         if context.window_manager.MiN_cancel_load_requested:
@@ -150,9 +140,11 @@ class TifLoadOperator(bpy.types.Operator):
         wm = context.window_manager
         try:
             self.dataset_model = parse_blender_ui()
-            if addon_preferences(context).cache_option == "IN_RAM":
-                return load_in_ram(context, self.dataset_model)
+            # A modal export can finish after the panel selection changed.
+            self.import_settings = import_options(context.scene)
             self.prev_active_obj = context.active_object
+            if not self.import_settings["update_data"] or self.dataset_model.cache_option == "IN_RAM":
+                return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
             package_name = __package__.rsplit(".ui", 1)[0]
             self.local_file_process = LocalFileProcess(
                 self.dataset_model,
@@ -204,24 +196,11 @@ class TifLoadBackgroundOperator(bpy.types.Operator):
     def execute(self, context):
         try:
             dataset_model = parse_blender_ui()
-            if addon_preferences(context).cache_option == "IN_RAM":
-                return load_in_ram(context, dataset_model)
+            return apply_import(context, dataset_model, context.active_object,
+                                **import_options(context.scene))
         except (ValueError, RuntimeError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
-        generate_local_files(dataset_model)
-        Scene.from_blender_ui(context)
-        ensure_valid_reload_object(context.scene)
-        dataset = Dataset(holder=context.scene.MiN_reload)
-        dataset.set_state(
-            dataset_model,
-            update_data=context.scene.MiN_update_data,
-            update_settings=context.scene.MiN_update_settings,
-        )
-        select_post_load_object(context, dataset, context.active_object)
-        context.scene.MiN_overwrite_render_settings = False
-        clear_progress()
-        return {'FINISHED'}
 
 
 class ArrayOptionSelectOperator(bpy.types.Operator):

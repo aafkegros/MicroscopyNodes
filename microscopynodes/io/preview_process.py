@@ -1,4 +1,4 @@
-"""One persistent reader per dataset. Only the Blender timer calls this client."""
+"""One persistent Dask reader shared by the RAM previews. Only the Blender timer calls this client."""
 import atexit
 import json
 from math import prod
@@ -21,6 +21,7 @@ class PreviewProcess:
         self.retired = []
         self.discard_until = None
         self.buffer = None
+        self.request = None
 
     def _launch(self):
         version = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -35,7 +36,28 @@ class PreviewProcess:
         os.set_blocking(self.process.stdin.fileno(), False)
         os.set_blocking(self.process.stdout.fileno(), False)
 
-    def start(self, owner, reads, *, ready_at=0.):
+    def configure(self, limits):
+        """Trim caches and drop closed datasets, even if no more reads arrive.
+
+        Control lines have no reply. Queue after any partially written job
+        so a full pipe never blocks the Blender timer.
+        """
+        if self.process is None or self.process.poll() is not None:
+            return
+        command = json.dumps({"limits": limits}).encode() + b"\n"
+        self.request = memoryview(bytes(self.request or b"") + command)
+        self.flush_controls()
+
+    def flush_controls(self):
+        if self.request:
+            try:
+                self._send()
+            except OSError:
+                # The worker may have exited between poll and write. A pending
+                # view will open a fresh pipe on the next pump.
+                self.cancel()
+
+    def start(self, owner, reads, *, ready_at=0., dataset=0):
         """Allocate one result buffer for the entire view. Only Blender unlinks it."""
         if self.buffer is not None:
             raise RuntimeError("Preview reader already busy")
@@ -58,9 +80,9 @@ class PreviewProcess:
         self.buffer.buf[size] = 0
         atexit.register(self._release)
         try:
-            batch = {"buffer": self.buffer.name, "jobs": jobs,
+            batch = {"dataset": dataset, "buffer": self.buffer.name, "jobs": jobs,
                      "ready_at": ready_at, "cancel_offset": size}
-            self.request = memoryview(json.dumps(batch).encode() + b"\n")
+            self.request = memoryview(bytes(self.request or b"") + json.dumps(batch).encode() + b"\n")
             self.header = bytearray()
             self.active = owner
             self._send()
@@ -87,7 +109,10 @@ class PreviewProcess:
         return results
 
     def _send(self):
-        count = self.process.stdin.write(self.request)
+        try:
+            count = self.process.stdin.write(self.request)
+        except BlockingIOError:
+            return
         if count:
             self.request = self.request[count:]
 
@@ -164,3 +189,47 @@ class PreviewProcess:
         for proc in self.retired:
             proc.wait(timeout=2)
         self.retired.clear()
+
+
+class PreviewPool:
+    """FIFO access to a single worker. Queued views own no shared memory."""
+
+    def __init__(self):
+        self.reader = PreviewProcess()
+        self.waiting = {}
+        self.owner = None
+        self.limits = {}
+
+    def configure(self, limits):
+        if limits != self.limits:
+            self.limits = limits
+            self.reader.configure(limits)
+
+    def acquire(self, client):
+        if self.owner is client:
+            return True
+        self.waiting[client] = None
+        if self.owner is not None or next(iter(self.waiting)) is not client:
+            return False
+        if not self.reader.drain():
+            return False
+        del self.waiting[client]
+        self.owner = client
+        return True
+
+    def release(self, client):
+        self.waiting.pop(client, None)
+        if self.owner is client:
+            self.reader.supersede()
+            self.owner = None
+
+    def tick(self):
+        self.reader.reap()
+        if self.owner is None and self.reader.drain():
+            self.reader.flush_controls()
+
+    def close(self):
+        self.waiting.clear()
+        self.owner = None
+        self.limits = {}
+        self.reader.close()

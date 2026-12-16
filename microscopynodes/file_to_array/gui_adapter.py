@@ -59,6 +59,11 @@ def change_path(self, context):
     from ..ui.preferences import addon_preferences
 
     scn = context.scene
+    # Keep an explicit reload target while changing the source. Clearing the
+    # path or the Reload field starts an independent import.
+    if not scn.MiN_input_file.strip():
+        scn.property_unset("MiN_reload")
+    previous = {ch.ix: ch.to_channelviz() for ch in scn.MiN_channelList} if scn.MiN_reload else {}
     scn["_MiN_syncing_input_file"] = True
     try:
         scn.MiN_channel_nr = 0
@@ -73,7 +78,6 @@ def change_path(self, context):
         scn.property_unset("MiN_ch_names")
         scn.MiN_array_options.clear()
         log("")
-        scn.property_unset("MiN_reload")
         try:
             loader = get_loader(scn.MiN_input_file)
             if loader is None:
@@ -90,8 +94,12 @@ def change_path(self, context):
             return
 
         apply_import_defaults(options, addon_preferences(context))
+        for model in options:
+            for channel in model.channels:
+                if channel.data.ix in previous:
+                    channel.viz = previous[channel.data.ix].model_copy(update={"name": channel.viz.name})
         _fill_array_options(options, scn)
-        scn.MiN_selected_array_option = default_scale(scn, addon_preferences(context))
+        scn.MiN_selected_array_option = default_scale(scn)
         _set_active_options(scn.MiN_input_file, _source_axes_order(options[-1]), options)
         _apply_dataset_to_scene(options[-1], scn)
         scn.MiN_enable_ui = True

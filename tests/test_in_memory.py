@@ -58,7 +58,7 @@ def test_level_selection_and_budget():
 def test_ram_import(monkeypatch, volume, surface):
     scene = bpy.context.scene
     prefs = addon_preferences()
-    old = prefs.cache_option, prefs.ram_view, prefs.ram_pixel_ratio
+    old = scene.MiN_cache_option, prefs.ram_view, prefs.ram_pixel_ratio
     scene.MiN_reload = None
     scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
     assert scene.MiN_enable_ui
@@ -72,7 +72,7 @@ def test_ram_import(monkeypatch, volume, surface):
 
     monkeypatch.setattr("microscopynodes.ui.ops.LocalFileProcess", no_export)
     monkeypatch.setattr("microscopynodes.io.volume.VolumeIO.export_ch", no_export)
-    prefs.cache_option = "IN_RAM"
+    scene.MiN_cache_option = "IN_RAM"
     prefs.ram_view = "NONE"
     try:
         assert bpy.ops.microscopynodes.load() == {"FINISHED"}
@@ -96,10 +96,10 @@ def test_ram_import(monkeypatch, volume, surface):
         for frame in (2, 4, 0):
             scene.frame_set(frame)
             assert stream.key[0] == frame
-        assert scene.MiN_reload is None
+        assert scene.MiN_reload == session.holder
     finally:
         stop_streams()
-        prefs.cache_option, prefs.ram_view, prefs.ram_pixel_ratio = old
+        scene.MiN_cache_option, prefs.ram_view, prefs.ram_pixel_ratio = old
 
 
 def test_channel_time_axis_order_and_level_translation():
@@ -167,7 +167,6 @@ def test_switch_grid_source(tmp_path):
 def test_async_preview_replaces_pending_reads():
     import time
     from microscopynodes.blender_state.in_memory import StreamingDataset
-    from microscopynodes.file_to_array import dataset_options
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
     scene = bpy.context.scene
@@ -175,9 +174,8 @@ def test_async_preview_replaces_pending_reads():
     for ch in scene.MiN_channelList:
         ch.volume = ch.surface = ch.ix == 1
         ch.labelmask = False
-    options = dataset_options(scene.MiN_input_file, scene.MiN_axes_order)
     model = parse_blender_ui()
-    stream = StreamingDataset(bpy.context, model, options)
+    stream = StreamingDataset(bpy.context, model)
     channel, = stream.channels
     from microscopynodes.blender_objects.holder import Holder
     holder = Holder()
@@ -254,13 +252,13 @@ def test_holder_keeps_other_channels_and_transform_on_resize():
 
     scene = bpy.context.scene
     prefs = addon_preferences()
-    old = prefs.cache_option, prefs.ram_view
+    old = scene.MiN_cache_option, prefs.ram_view
     scene.MiN_reload = None
     scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
     for ch in scene.MiN_channelList:
         ch.volume = ch.surface = ch.ix < 2
         ch.labelmask = False
-    prefs.cache_option, prefs.ram_view = "IN_RAM", "NONE"
+    scene.MiN_cache_option, prefs.ram_view = "IN_RAM", "NONE"
     try:
         assert bpy.ops.microscopynodes.load() == {"FINISHED"}
         session = _streams[-1]
@@ -296,7 +294,7 @@ def test_holder_keeps_other_channels_and_transform_on_resize():
         assert len(surface.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices) > 0
     finally:
         stop_streams()
-        prefs.cache_option, prefs.ram_view = old
+        scene.MiN_cache_option, prefs.ram_view = old
 
 
 def assert_segment_released(name):
@@ -312,13 +310,13 @@ def test_shared_preview_commits_one_complete_batch(monkeypatch):
 
     scene = bpy.context.scene
     prefs = addon_preferences()
-    old = prefs.cache_option, prefs.ram_view
+    old = scene.MiN_cache_option, prefs.ram_view
     scene.MiN_reload = None
     scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
     for ch in scene.MiN_channelList:
         ch.volume = ch.surface = ch.ix < 2
         ch.labelmask = False
-    prefs.cache_option, prefs.ram_view = "IN_RAM", "NONE"
+    scene.MiN_cache_option, prefs.ram_view = "IN_RAM", "NONE"
     try:
         assert bpy.ops.microscopynodes.load() == {"FINISHED"}
         session = _streams[-1]
@@ -386,7 +384,7 @@ def test_shared_preview_commits_one_complete_batch(monkeypatch):
         np.testing.assert_array_equal(db.named_attribute(session.holder, "position"), displayed)
     finally:
         stop_streams()
-        prefs.cache_option, prefs.ram_view = old
+        scene.MiN_cache_option, prefs.ram_view = old
 
 
 def test_stalled_cancellation_releases_buffer():
@@ -486,27 +484,21 @@ def test_single_channel_zarr_without_channel_axis(tmp_path):
 
 def test_scale_menu_and_live_mode_switch():
     from microscopynodes.file_to_array import get_array_options, selected_array_option
-    from microscopynodes.ui.preferences import MicroscopyNodesPreferences
 
     scene = bpy.context.scene
     prefs = addon_preferences()
-    old = prefs.cache_option, prefs.ram_view
+    old = scene.MiN_cache_option, prefs.ram_view
     try:
-        prefs.cache_option, prefs.ram_view = "IN_RAM", "NONE"
+        scene.MiN_cache_option, prefs.ram_view = "IN_RAM", "NONE"
         scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
         assert scene.MiN_selected_array_option == "DYNAMIC"
         assert selected_array_option().identifier == 2
         assert get_array_options(scene, bpy.context)[0][:2] == ("DYNAMIC", "Dynamic Data Scale")
         for storage in ("TEMPORARY", "PATH", "WITH_PROJECT"):
-            prefs.cache_option = storage
-            # The test runner's fallback preferences have no RNA update callbacks.
-            if not isinstance(prefs, bpy.types.AddonPreferences):
-                MicroscopyNodesPreferences.change_storage(prefs, bpy.context)
+            scene.MiN_cache_option = storage
             assert scene.MiN_selected_array_option == "2"
             assert [item[0] for item in get_array_options(scene, bpy.context)] == ["0", "1", "2"]
-            prefs.cache_option = "IN_RAM"
-            if not isinstance(prefs, bpy.types.AddonPreferences):
-                MicroscopyNodesPreferences.change_storage(prefs, bpy.context)
+            scene.MiN_cache_option = "IN_RAM"
             assert scene.MiN_selected_array_option == "DYNAMIC"
 
         scene.MiN_selected_array_option = "1"
@@ -530,7 +522,7 @@ def test_scale_menu_and_live_mode_switch():
         assert stream.key[1] == "s1" and stream.shape == (3, 3, 3)
     finally:
         stop_streams()
-        prefs.cache_option, prefs.ram_view = old
+        scene.MiN_cache_option, prefs.ram_view = old
 
 
 def test_generated_scale_worker_matches_initial_read():

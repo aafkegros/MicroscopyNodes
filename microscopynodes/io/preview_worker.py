@@ -34,11 +34,19 @@ def main():
     from multiscale import BlockCache, Level, Plan, as_txyz, read_plans
     from source_array import open_source_array
 
-    sources = {}
-    levels = {}
-    caches = {}
+    # Each registration has its own identity, even after reloading the same
+    # path. Never reuse sample blocks or Dask graphs across registrations.
+    datasets = {}
 
-    def prepare(job):
+    def configure(limits):
+        for dataset in list(datasets):
+            if str(dataset) not in limits:
+                del datasets[dataset]
+                continue
+            for cache in datasets[dataset][2].values():
+                cache.trim(limits[str(dataset)])
+
+    def prepare(job, sources, levels, caches):
         channel = job["channel"]
         name = job["name"]
         source = job["source"], job["path"]
@@ -61,6 +69,7 @@ def main():
         def cancelled():
             return buffer.buf[batch["cancel_offset"]] != 0
 
+        sources, levels, caches = datasets.setdefault(batch["dataset"], ({}, {}, {}))
         jobs = batch["jobs"]
         for item in caches.values():
             item.trim(jobs[0]["limit"])
@@ -77,7 +86,7 @@ def main():
         for job in jobs:
             if cancelled():
                 return
-            plan, frame, cache, limit = prepare(job)
+            plan, frame, cache, limit = prepare(job, sources, levels, caches)
             shape = tuple(b-a for a, b in zip(plan.lo, plan.hi))
             values = np.ndarray(shape, dtype="f4", buffer=buffer.buf, offset=offset, order="F")
             reads.append((plan, frame, cache, limit, values))
@@ -89,6 +98,9 @@ def main():
     for line in sys.stdin.buffer:
         try:
             batch = json.loads(line)
+            if "limits" in batch:
+                configure(batch["limits"])
+                continue
             buffer = SharedMemory(name=batch["buffer"], track=False)
             try:
                 transfer(batch, buffer)

@@ -6,7 +6,7 @@ from nodebpy.builder import CustomGeometryGroup
 from nodebpy.types import InputFloat, InputGeometry, InputInteger, InputVector
 
 from .base import MiNObject
-from ..handle_blender_structs.keyframe_handling import ensure_dataset_frame_animation
+from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds, ensure_dataset_frame_animation
 from ..handle_blender_structs.node_handling import set_modifier_input
 from ..handle_blender_structs.min_keys import min_keys
 
@@ -45,9 +45,37 @@ class Holder(MiNObject):
         self.ensure_gn()
         return self.object
 
-    def enable_packed_samples(self):
-        self.object[self.PACKED] = True
-        self.gn_mod.node_group = holder_node_group(packed=True)
+    def store_reload_settings(self, model):
+        data = model.channels[0].data
+        self.object["_MiN_cache_option"] = model.cache_option
+        self.object["_MiN_cache_path"] = model.cache_path
+        self.object["_MiN_source"] = data.source
+        self.object["_MiN_scale"] = "DYNAMIC" if model.dynamic_scale else str(data.dataset_resolution)
+
+    def enable_packed_samples(self, enabled=True):
+        if bool(self.object.get(self.PACKED)) == enabled:
+            return
+        mesh = self.object.data
+        transform = self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE
+        if (mesh.users > 1 or mesh.edges or mesh.polygons or mesh.shape_keys or
+                (enabled and len(mesh.vertices) != 1) or any(
+                    not attr.name.startswith(".") and attr.name not in {"position", "sharp_face", transform}
+                    for attr in mesh.attributes)):
+            raise ValueError("Cannot switch storage on a shared or customized holder mesh")
+
+        if enabled:
+            # The disk holder stores one transform vector on its single point.
+            # The packed holder keeps it on the object, independent of sample count.
+            if transform in mesh.attributes:
+                mesh.attributes.remove(mesh.attributes[transform])
+            self.object[self.PACKED] = True
+        else:
+            mesh.clear_geometry()
+            mesh.vertices.add(1)
+            mesh.vertices[0].co = (0., 0., 0.)
+            del self.object[self.PACKED]
+            self.store_named_attribute(vec3(self.object[transform]), transform)
+        self.gn_mod.node_group = holder_node_group(packed=enabled)
 
     def set_data(self, dataset_model):
         self.object[self.DATASET_INTERMEDIATE_BBOX] = tuple(
@@ -58,11 +86,14 @@ class Holder(MiNObject):
         set_modifier_input(self.gn_mod, "Dataset BBox Min", mins)
         set_modifier_input(self.gn_mod, "Dataset BBox Max", maxs)
 
-    def set_settings(self, dataset_model):
         self.object[self.DATASET_INPUT_SCALE] = float(dataset_model.channels[0].data.unit)
-        self.ensure_gn()
-        ensure_dataset_frame_animation(self.object, dataset_model)
         set_modifier_input(self.gn_mod, "Dataset Input Scale", self.object[self.DATASET_INPUT_SCALE])
+        frame_range = dataset_frame_bounds(dataset_model)
+        if tuple(self.object.get("_MiN_frame_range", ())) != frame_range:
+            ensure_dataset_frame_animation(self.object, dataset_model)
+            self.object["_MiN_frame_range"] = frame_range
+
+    def set_settings(self, dataset_model):
         self.object.hide_render = True
         self.object.display_type = 'WIRE'
         self.object.name = dataset_model.name

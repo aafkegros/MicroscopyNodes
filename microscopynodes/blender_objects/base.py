@@ -181,20 +181,45 @@ class ChannelObject(MiNObject):
         self.dataset_name = dataset_model.name
         self.slice_cube_mode = dataset_model.slice_cube_mode
         self.set_channel_capacity(dataset_model)
-        for ch in dataset_model.channels:
-            if not getattr(ch.viz, self.min_type.name.lower(), False):
+        enabled = {ch.identifier for ch in dataset_model.channels
+                   if getattr(ch.viz, self.min_type.name.lower(), False)}
+        # Offsets are rebuilt when channels change. An omitted channel must
+        # never display another channel's data from a recycled buffer slot.
+        for node in self.node_group.nodes:
+            if not node.name.startswith("IMPORT_ch_id"):
                 continue
-            self.update_ch_data(ch)
+            identifier = node.name.removeprefix("IMPORT_")
+            if identifier not in enabled:
+                node["_MiN_unloaded"] = True
+                for socket in self.node_group.interface.items_tree:
+                    if getattr(socket, "default_attribute_name", "") == f"[{identifier}_SWITCH_]":
+                        set_modifier_input_socket(self.gn_mod, socket, False)
+                        break
+        for ch in dataset_model.channels:
+            if ch.identifier in enabled:
+                self.update_ch_data(ch)
 
     def update_ch_data(self, ch):
         file_constructors = ch.files_for(self.min_type).constructors
         if not file_constructors:
             return
-        if not self.ch_present(ch):
+        new = not self.ch_present(ch)
+        if new:
             self.add_ch_to_gn(ch)
             self.init_channel_shader(self.add_material(ch), ch)
         importnode = self.node_group.nodes[f"IMPORT_{ch.identifier}"]
-        self.update_import_node(importnode, file_constructors, ch)  
+        if new or importnode.get("_MiN_unloaded"):
+            importnode.pop("_MiN_unloaded", None)
+            socket = get_socket(self.node_group, ch, min_type="SWITCH")
+            set_modifier_input_socket(self.gn_mod, socket, True)
+        if "Source" in importnode.inputs:
+            # File constructors historically rely on defaults of new nodes.
+            # Reset both menus when reusing an existing RAM import node.
+            options = {"Source": "VDB", "Scale Mode": "Static Scale", **file_constructors[0]}
+            file_constructors = [options]
+            if "Scale Mode" in importnode.inputs:
+                importnode.inputs["Scale Mode"].hide = options["Source"] != "In RAM"
+        self.update_import_node(importnode, file_constructors, ch)
         return
 
     def set_settings(self, dataset_model):
@@ -211,7 +236,7 @@ class ChannelObject(MiNObject):
 
 
     def update_ch_settings(self, ch):
-        if not self.ch_present(ch): 
+        if not self.ch_present(ch) or self.node_group.nodes[f"IMPORT_{ch.identifier}"].get("_MiN_unloaded"):
             return
 
         self.update_channel_bundle_name(ch)
@@ -246,7 +271,7 @@ class ChannelObject(MiNObject):
                         val = "/"
                 except ValueError:
                     pass
-            if import_node.inputs.get(key).type == "STRING":
+            if import_node.inputs.get(key).type in {"STRING", "MENU"}:
                 import_node.inputs.get(key).default_value = str(val)
                 continue
             try:

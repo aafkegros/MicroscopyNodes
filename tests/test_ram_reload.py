@@ -1,0 +1,304 @@
+from pathlib import Path
+
+import bpy
+import numpy as np
+import pytest
+
+from microscopynodes.blender_state import Dataset
+from microscopynodes.blender_state.in_memory import _streams, stop_streams
+from microscopynodes.ui.preferences import addon_preferences
+
+
+@pytest.fixture
+def reload_scene(tmp_path):
+    scene = bpy.context.scene
+    prefs = addon_preferences()
+    old = scene.MiN_cache_option, scene.MiN_cache_path, prefs.ram_view
+    scene.MiN_reload = None
+    scene.MiN_load_with_mask = False
+    scene.MiN_cache_option, scene.MiN_cache_path, prefs.ram_view = "IN_RAM", str(tmp_path), "NONE"
+    scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
+    for ch in scene.MiN_channelList:
+        ch.volume = ch.surface = ch.ix == 0
+        ch.labelmask = False
+    try:
+        yield scene, prefs
+    finally:
+        stop_streams()
+        scene.MiN_reload = None
+        scene.MiN_update_data = scene.MiN_update_settings = True
+        scene.MiN_cache_option, scene.MiN_cache_path, prefs.ram_view = old
+
+
+def nodes_for(holder):
+    dataset = Dataset(holder=holder)
+    return [obj.node_group.nodes["IMPORT_ch_id0"] for obj in (dataset.volume, dataset.surface)]
+
+
+@pytest.mark.parametrize("settings", [False, True])
+def test_reload_roundtrip(reload_scene, settings):
+    scene, prefs = reload_scene
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    holder = scene.MiN_reload
+    children = set(holder.children)
+    nodes = nodes_for(holder)
+    assert len(_streams) == 1
+    scene.MiN_update_settings = settings
+    holder.rotation_euler.z = .4
+    old = _streams[0]
+    channel, = old.channels
+    channel.refresh(None, 3, 64 << 20, 1., interactive=True)
+    old.pump()
+    process = old.reader.process
+    assert process is not None
+    scene.MiN_selected_array_option = "1"
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    assert process.poll() is not None
+    assert len(_streams) == 1 and _streams[0] is not old
+    assert _streams[0].channels[0].key[1] == "s1"
+    assert len(holder.data.vertices) == 9
+    for node in nodes:
+        assert node.inputs["Scale Mode"].default_value == "Static Scale"
+        assert node.inputs["scale"].default_value == 1
+    for storage in ("PATH", "TEMPORARY", "IN_RAM"):
+        scene.MiN_cache_option = storage
+        scene.MiN_selected_array_option = "DYNAMIC" if storage == "IN_RAM" else "0"
+        assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+        assert scene.MiN_reload == holder and set(holder.children) == children
+        assert nodes_for(holder) == nodes
+        ram = storage == "IN_RAM"
+        assert bool(holder.get("_MiN_packed_samples")) == ram
+        assert len(_streams) == int(ram)
+        assert len(holder.data.vertices) == (42 if ram else 1)
+        assert ("scene import transform" in holder.data.attributes) != ram
+        for node in nodes:
+            assert node.inputs["Holder"].default_value == holder
+            assert node.inputs["Source"].default_value == ("In RAM" if ram else "VDB")
+            assert node.inputs["Scale Mode"].default_value == ("Multiscale" if ram else "Static Scale")
+            assert node.inputs["Scale Mode"].hide != ram
+            if storage == "PATH":
+                assert node.inputs["cache_dir"].default_value == scene.MiN_cache_path
+            if storage == "TEMPORARY":
+                assert node.inputs["cache_dir"].default_value != scene.MiN_cache_path
+        scene.frame_set(2)
+        if ram:
+            assert _streams[0].channels[0].key[:2] == (2, "s0")
+        if not settings:
+            assert holder.rotation_euler.z == pytest.approx(.4)
+        deps = bpy.context.evaluated_depsgraph_get()
+        dataset = Dataset(holder=holder)
+        assert len(dataset.surface.object.evaluated_get(deps).data.vertices) > 0
+        assert min(dataset.volume.object.evaluated_get(deps).dimensions) > 0
+
+
+@pytest.mark.parametrize("start", ["PATH", "IN_RAM"])
+def test_settings_only_keeps_data(reload_scene, monkeypatch, start):
+    scene, prefs = reload_scene
+    scene.MiN_cache_option = start
+    scene.MiN_selected_array_option = "1"
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    holder = scene.MiN_reload
+    streams = list(_streams)
+    nodes = nodes_for(holder)
+    before = [tuple(n.inputs[k].default_value for k in ("Scale Mode", "Source", "scale", "cache_dir"))
+              for n in nodes]
+    positions = np.array([v.co[:] for v in holder.data.vertices])
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A settings reload must not request or generate new data")
+
+    monkeypatch.setattr("microscopynodes.ui.ops.LocalFileProcess", unexpected)
+    monkeypatch.setattr("microscopynodes.blender_state.dataset.generate_local_files", unexpected)
+    monkeypatch.setattr("microscopynodes.blender_state.in_memory.StreamingDataset.__init__", unexpected)
+    monkeypatch.setattr("microscopynodes.ui.gui_to_data_model.get_cache_dir", unexpected)
+    scene.MiN_update_data = False
+    scene.MiN_cache_option = "WITH_PROJECT" if start == "IN_RAM" else "IN_RAM"
+    scene.MiN_selected_array_option = "0" if start == "IN_RAM" else "DYNAMIC"
+    ch = scene.MiN_channelList[0]
+    ch.emission = not ch.emission
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    assert _streams == streams and scene.MiN_reload == holder
+    assert before == [tuple(n.inputs[k].default_value for k in ("Scale Mode", "Source", "scale", "cache_dir"))
+                      for n in nodes]
+    np.testing.assert_array_equal(positions, [v.co[:] for v in holder.data.vertices])
+    mat = Dataset(holder=holder).volume.object.data.materials[0]
+    shader = mat.node_tree.nodes["[microscopy_shading_ch_id0]"]
+    assert shader.inputs["Emission / Scattering"].default_value == float(not ch.emission)
+
+
+def test_reload_channels_and_two_holders(reload_scene):
+    scene, prefs = reload_scene
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    first = scene.MiN_reload
+    scene.MiN_reload = None
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    second = scene.MiN_reload
+    assert first != second
+    other = _streams[-1]
+    scene.MiN_reload = first
+    scene.MiN_update_settings = False
+    scene.MiN_channelList[0].volume = scene.MiN_channelList[0].surface = False
+    scene.MiN_channelList[1].surface = True
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    assert len(_streams) == 2 and other in _streams
+    new = next(stream for stream in _streams if stream.holder == first)
+    ch, = new.channels
+    assert ch.channel.data.ix == 1
+    assert ch.nodes[0].inputs["Holder"].default_value == first
+    assert all(n.get("_MiN_unloaded") for n in nodes_for(first))
+    scene.MiN_cache_option = "PATH"
+    scene.MiN_selected_array_option = "1"
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    assert _streams == [other]
+    scene.frame_set(2)
+    assert other.channels[0].key[:2] == (2, "s0")
+
+
+def test_failed_replacement_preserves_current_reader(reload_scene, monkeypatch):
+    scene, _ = reload_scene
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    old, = _streams
+    scene.MiN_selected_array_option = "1"
+
+    def fail(*args):
+        raise ValueError("simulated source failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("microscopynodes.io.multiscale.Plan.read", fail)
+        with pytest.raises(RuntimeError, match="simulated source failure"):
+            bpy.ops.microscopynodes.load()
+    assert _streams == [old]
+    assert len(old.holder.data.vertices) == 42
+    scene.frame_set(3)
+    assert old.channels[0].key[:2] == (3, "s0")
+
+
+def test_reload_new_path_and_new_representation(reload_scene, tmp_path):
+    import tifffile
+
+    scene, prefs = reload_scene
+    scene.MiN_channelList[0].surface = False
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    holder = scene.MiN_reload
+    scene.MiN_update_settings = False
+    path = tmp_path / "replacement.tif"
+    tifffile.imwrite(path, np.arange(6*7*8, dtype="u2").reshape(6, 7, 8),
+                     photometric="minisblack", metadata={"axes": "ZYX"})
+    scene.MiN_input_file = str(path)
+    assert scene.MiN_reload == holder
+    scene.MiN_channelList[0].surface = True
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    assert scene.MiN_reload == holder
+    assert Dataset(holder=holder).surface.object.parent == holder
+    assert len(_streams) == 1 and _streams[0].channels[0].shape == (8, 7, 6)
+    for node in nodes_for(holder):
+        assert node.inputs["original_path"].default_value == str(path)
+        assert node.inputs["Holder"].default_value == holder
+
+
+def test_visible_reload_only_for_file_cache(reload_scene, monkeypatch):
+    from microscopynodes.blender_objects.volume import VolumeObject
+    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+
+    scene, prefs = reload_scene
+    scene.MiN_cache_option = "PATH"
+    scene.MiN_selected_array_option = "1"
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    scene.MiN_load_with_mask = True
+    try:
+        model = parse_blender_ui()
+        assert model.channels[0].data.mask.any()
+        assert model.channels[0].force_remaking_files
+
+        # A checked file-cache option can remain set while hidden in RAM mode.
+        scene.MiN_cache_option = "IN_RAM"
+        scene.MiN_selected_array_option = "DYNAMIC"
+        monkeypatch.setattr(VolumeObject, "infer_visibility",
+                            lambda self: pytest.fail("RAM reload requested a mask"))
+        assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+        current, = _streams
+        assert current.channels[0].shape == (5, 5, 5)
+    finally:
+        scene.MiN_load_with_mask = False
+
+
+def test_storage_follows_reload_holder(reload_scene, tmp_path):
+    from microscopynodes.file_to_array import rescale_dataset
+    from microscopynodes.data_model import DatasetModel
+    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+
+    scene, prefs = reload_scene
+    assert not hasattr(prefs, "cache_option") and not hasattr(prefs, "cache_path")
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    ram = scene.MiN_reload
+    scene.MiN_reload = None
+    scene.MiN_cache_option = "PATH"
+    scene.MiN_cache_path = str(tmp_path)
+    model = DatasetModel.model_validate_json(parse_blender_ui().model_dump_json())
+    assert model.cache_option == "PATH" and model.cache_path == str(tmp_path)
+    model.channels[0].generated.volume.constructors = [{"template_str": "old.vdb"}]
+    resized = rescale_dataset(model, (2, 2, 1))
+    assert not resized.channels[0].generated.volume.constructors
+    assert (resized.cache_option, resized.cache_path) == ("PATH", str(tmp_path))
+    assert Path(model.channels[0].cache_path).parent == tmp_path
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    disk = scene.MiN_reload
+    assert disk != ram
+    scene.MiN_cache_path = str(tmp_path / "uncommitted")
+    scene.MiN_cache_option = "TEMPORARY"
+    scene.MiN_update_data = False
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    scene.MiN_reload = ram
+    assert scene.MiN_cache_option == "IN_RAM"
+    assert scene.MiN_selected_array_option == "DYNAMIC"
+    scene.MiN_reload = disk
+    assert scene.MiN_cache_option == "PATH"
+    assert scene.MiN_cache_path == str(tmp_path)
+    assert scene.MiN_selected_array_option == "2"
+    scene.MiN_update_data = True
+    scene.MiN_cache_option = "TEMPORARY"
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    scene.MiN_reload = ram
+    scene.MiN_reload = disk
+    assert scene.MiN_cache_option == "TEMPORARY"
+
+
+@pytest.mark.parametrize("scale, expected", [("DYNAMIC", "s0"), ("1", "s1")])
+def test_dataset_builds_reader_from_model(reload_scene, monkeypatch, scale, expected):
+    from microscopynodes.data_model import DatasetModel
+    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+
+    scene, _ = reload_scene
+    scene.MiN_selected_array_option = scale
+    model = DatasetModel.model_validate_json(parse_blender_ui().model_dump_json())
+    # A caller can apply a saved model after the panel has moved on.
+    scene.MiN_cache_option = "TEMPORARY"
+    scene.MiN_input_file = ""
+    monkeypatch.setattr("microscopynodes.blender_state.dataset.generate_local_files",
+                        lambda model: pytest.fail("RAM model requested file generation"))
+    dataset = Dataset(dataset_model=model)
+    assert not model.local_files_exist
+    stream, = _streams
+    assert stream.holder == dataset.holder.object
+    assert stream.channels[0].key[1] == expected
+    assert stream.channels[0].mode == ("Multiscale" if scale == "DYNAMIC" else "Static Scale")
+
+
+def test_reselect_holder_fills_source_and_static_scale(reload_scene, tmp_path):
+    import tifffile
+
+    scene, _ = reload_scene
+    source = scene.MiN_input_file
+    scene.MiN_selected_array_option = "1"
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    holder = scene.MiN_reload
+    scene.MiN_reload = None
+    scene.MiN_cache_option = "TEMPORARY"
+    path = tmp_path / "other.tif"
+    tifffile.imwrite(path, np.ones((5, 6, 7), dtype="u1"), photometric="minisblack")
+    scene.MiN_input_file = str(path)
+    scene.MiN_reload = holder
+    assert scene.MiN_input_file == source
+    assert scene.MiN_cache_option == "IN_RAM"
+    assert scene.MiN_selected_array_option == "1"
+    assert len(_streams) == 1 and _streams[0].holder == holder

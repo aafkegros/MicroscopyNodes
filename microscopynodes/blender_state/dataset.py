@@ -38,8 +38,21 @@ class Dataset():
                 setattr(self, key.name.lower(), min_obj)
         return
 
-    def set_state(self, dataset_model, update_data=True, update_settings=True, *, stream=None):
-        if stream is None and not dataset_model.local_files_exist and update_data:
+    def set_state(self, dataset_model, update_data=True, update_settings=True):
+        if self.holder is not None and not update_data:
+            if update_settings:
+                for obj in (self.volume, self.surface, self.labelmask):
+                    if obj is not None:
+                        obj.set_settings(dataset_model)
+                self.ensure_links_of_objects(dataset_model)
+                self.holder.set_scene(self.scene.scene_model)
+            return
+
+        stream = None
+        if dataset_model.cache_option == "IN_RAM":
+            from .in_memory import StreamingDataset
+            stream = StreamingDataset(bpy.context, dataset_model)
+        elif not dataset_model.local_files_exist:
             generate_local_files(dataset_model)
         self.scene.resolve_auto_import_scale(dataset_model)
 
@@ -59,24 +72,41 @@ class Dataset():
             initialize = min_obj is None
             if min_obj is None:
                 min_obj = MinObjectFactory(min_key)
-                if stream is not None and min_key == min_keys.HOLDER:
-                    min_obj.enable_packed_samples()
                 setattr(self, min_key.name.lower(), min_obj)
-            if update_data or initialize:
-                min_obj.set_data(dataset_model)
-            if update_settings:
+            min_obj.set_data(dataset_model)
+            if update_settings or initialize:
                 min_obj.set_settings(dataset_model)
-            if stream is not None and min_key == min_keys.HOLDER:
-                self.scene.update_dataset_scale(self, dataset_model)
-                stream.prepare(self.holder.object)
+            if min_key == min_keys.HOLDER:
+                if update_settings or initialize:
+                    self.scene.update_dataset_scale(self, dataset_model)
+                if stream is not None:
+                    stream.prepare(min_obj.object)
+                min_obj.enable_packed_samples(stream is not None)
+                if stream is not None:
+                    stream.store_samples()
+                if not initialize:
+                    from .in_memory import detach_stream
+                    detach_stream(min_obj.object, replacing=stream is not None)
+            elif not update_settings:
+                # New representations still need their data links on data-only reloads.
+                if initialize:
+                    min_obj.object.parent = self.holder.object
+                    min_obj.object.matrix_parent_inverse.identity()
+                if min_key in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
+                    min_obj.set_holder(self.holder.object)
+                    if self.slicecube is not None:
+                        for ch in dataset_model.channels:
+                            slicer = min_obj.node_group.nodes.get("SLICE_CUBE_" + ch.identifier)
+                            if slicer and slicer.inputs["Object"].default_value is None:
+                                slicer.inputs["Object"].default_value = self.slicecube.object
 
         if update_settings:
             self.ensure_links_of_objects(dataset_model)
-            self.scene.update_dataset_scale(self, dataset_model)
         if stream is not None:
             stream.attach(self)
-        elif self.holder is not None:
-            bpy.context.scene.MiN_reload = self.holder.object
+        # Commit only after the data update succeeds, including modal exports.
+        self.holder.store_reload_settings(dataset_model)
+        bpy.context.scene.MiN_reload = self.holder.object
         return
 
     def ensure_links_of_objects(self, dataset_model):

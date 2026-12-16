@@ -71,8 +71,8 @@ def prep_load(arrtype=None):
     bpy.context.scene.MiN_import_loc = "XY_CENTER"
     prefs.surf_resolution = "0"
     prefs.invert_color = False
-    prefs.cache_option = "TEMPORARY"
-    prefs.cache_path = str(test_folder)
+    bpy.context.scene.MiN_cache_option = "TEMPORARY"
+    bpy.context.scene.MiN_cache_path = str(test_folder)
     if len(prefs.channels) == 0:
         prefs.set_channels(bpy.context)
 

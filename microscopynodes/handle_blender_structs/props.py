@@ -137,7 +137,7 @@ def register_scene_props():
 
     bpy.types.Scene.MiN_update_data = BoolProperty(
         name = "",
-        description = "Reload the data from local files if they exist, or make new local files",
+        description = "Replace data, resolution and storage on this holder, including RAM streams",
         default = True,
     )
 

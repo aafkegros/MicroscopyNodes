@@ -90,7 +90,8 @@ class LabelmaskObject(MeshChannelObject):
             if idnode is not None:
                 idnode.attribute_type = 'INSTANCER'
             if remap is not None and color_lut is not None:
-                remap.inputs.get('# Objects').default_value = metadata['max']
+                if 'max' in metadata:
+                    remap.inputs.get('# Objects').default_value = metadata['max']
                 remap.inputs.get('Revolving Colormap').default_value = (color_lut.color_ramp.interpolation == 'CONSTANT')
                 remap.inputs.get('# Colors').default_value = max(len(color_lut.color_ramp.elements), 5)
             princ = mat.node_tree.nodes.get(f"[{ch.identifier}] principled")
