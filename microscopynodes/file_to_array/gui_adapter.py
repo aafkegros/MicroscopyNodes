@@ -94,8 +94,9 @@ def change_path(self, context):
                     channel.viz = previous[channel.data.ix].model_copy(update={"name": channel.viz.name})
         _fill_array_options(options, scn)
         scn.MiN_selected_array_option = default_scale(scn)
-        _set_active_options(scn.MiN_input_file, _source_axes_order(options[-1]), options)
-        _apply_dataset_to_scene(options[-1], scn)
+        selected = options[selected_index(scn, len(options))]
+        _set_active_options(scn.MiN_input_file, _source_axes_order(selected), options)
+        _apply_dataset_to_scene(selected, scn)
         scn.MiN_enable_ui = True
     finally:
         scn["_MiN_syncing_input_file"] = False
@@ -208,17 +209,14 @@ def apply_import_defaults(dataset_models, preferences):
 def _apply_dataset_to_scene(dataset_model, scene, axes_order_override=None):
     channel_data = dataset_model.channels[0].data
     axes_order = axes_order_override or _source_axes_order(dataset_model)
-    affine = channel_data.affine_matrix
+    selected = selected_array_option()
 
     scene["_MiN_channel_axis_ix"] = _channel_axis_ix(axes_order)
     scene.MiN_axes_order = axes_order
-    scene.MiN_x_size = float(affine[0][0])
-    scene.MiN_y_size = float(affine[1][1])
-    scene.MiN_z_size = float(affine[2][2])
+    scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size = selected.pixel_size
     scene.MiN_unit = unit_name(channel_data.unit)
     scene.MiN_channel_nr = len(dataset_model.channels)
 
-    selected = selected_array_option()
     t_max = max(selected.len_axis('t') - 1, 0) if selected is not None else 0
     scene.MiN_load_start_frame = 0
     scene.MiN_load_end_frame = min(scene.MiN_load_end_frame, t_max)

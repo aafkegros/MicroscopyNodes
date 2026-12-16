@@ -28,6 +28,10 @@ class ArrayOption(bpy.types.PropertyGroup):
     def set_shape(self, shape):
         self.shape_str = "|".join([str(int(dim)) for dim in shape])
 
+    @property
+    def pixel_size(self):
+        return self.x_size, self.y_size, self.z_size
+
     def scale(self):
         return [1, 1, 1]
 
@@ -73,8 +77,9 @@ def default_scale(scene):
 
 
 def selected_index(scene, count):
-    # Dynamic uses the smallest option as its coordinate and metadata reference.
     selection = scene.MiN_selected_array_option
+    if selection == DYNAMIC:
+        return 0  # Native OME-Zarr levels are ordered finest first.
     return int(selection) if selection.isdigit() and int(selection) < count else count - 1
 
 

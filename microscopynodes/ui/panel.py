@@ -179,17 +179,18 @@ class TIFLoadPanel(bpy.types.Panel):
         if storage == "IN_RAM" and data_inputs_enabled and any(ch.labelmask for ch in scn.MiN_channelList):
             box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
 
-        if storage in {"IN_RAM", "PATH"}:
-            row = layout.row()
-            row.enabled = data_inputs_enabled
+        if storage:
+            row = layout.row(align=True)
+            row.label(text="Cache:")
             if storage == "IN_RAM":
                 row.prop(prefs, "ram_limit_mib")
-            else:
+            elif storage == "PATH":
                 row.prop(scn, "MiN_cache_path", text="")
-        elif storage == "WITH_PROJECT" and not bpy.data.is_saved:
-            layout.label(text="Save the .blend file first", icon='ERROR')
-        elif storage in {"TEMPORARY", "WITH_PROJECT"}:
-            layout.label(text=get_cache_dir())
+            elif storage == "WITH_PROJECT" and not bpy.data.is_saved:
+                row.label(text="Save the .blend file first", icon='ERROR')
+            else:
+                row.label(text=get_cache_dir())
+            row.enabled = data_inputs_enabled
 
         row = layout.row(align=True)
         row.label(text="", icon='CON_SIZELIKE')

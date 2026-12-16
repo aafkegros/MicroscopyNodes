@@ -1,10 +1,9 @@
 import bpy
-import numpy as np
 import tempfile
 from pathlib import Path
 
 from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
-from ..file_to_array import selected_array_option, channel_data_model
+from ..file_to_array import channel_data_model
 from ..file_to_array.arrayoptions import DYNAMIC
 from .preferences import addon_preferences
 
@@ -66,7 +65,7 @@ def parse_channellist() -> List[ChannelModel]:
 
     shared_data = {
         "unit": scn.MiN_unit,
-        "pixel_size": parse_pixel_size_values(),
+        "pixel_size": (scn.MiN_x_size, scn.MiN_y_size, scn.MiN_z_size),
         "frame_start": scn.MiN_load_start_frame,
         "frame_end": scn.MiN_load_end_frame,
     }
@@ -101,16 +100,3 @@ def hash_path(path):
     import hashlib
     h = hashlib.sha1(path.encode()).digest()
     return str(int.from_bytes(h[:4], "big") % 10**8)
-
-
-# ----------------------------------------------------------------
-# --- Parsing helpers --------------------------------------------
-# ----------------------------------------------------------------
-
-
-def parse_pixel_size_values():
-    scn = bpy.context.scene
-    pixel_size = np.array([scn.MiN_x_size, scn.MiN_y_size, scn.MiN_z_size])
-    if not bpy.context.scene.MiN_pixel_sizes_are_rescaled:
-        pixel_size *= selected_array_option().scale()
-    return pixel_size

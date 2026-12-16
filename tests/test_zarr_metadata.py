@@ -111,7 +111,15 @@ def test_zarr_scales_unit_and_channel_names(tmp_path, version):
     assert scene.MiN_unit == "MICROMETER"
     assert [channel.name for channel in scene.MiN_channelList] == ["DAPI", "GFP"]
     assert [(option.x_size, option.z_size) for option in scene.MiN_array_options] == [(0.5, 2.0), (1.0, 2.0)]
-    assert (scene.MiN_x_size, scene.MiN_z_size) == (1.0, 2.0), "the last level is selected by default"
+    scene.MiN_cache_option = "IN_RAM"
+    scene.MiN_selected_array_option = "DYNAMIC"
+    assert (scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size) == (0.5, 0.5, 2.0)
+    assert parse_channellist()[0].data.data_shape == (8, 64, 64)
+    assert imported_affine().diagonal()[:3] == pytest.approx([0.5, 0.5, 2.0])
+    scene.MiN_ui_xy_size = 0.75
+    assert imported_affine().diagonal()[:3] == pytest.approx([0.75, 0.75, 2.0])
+    scene.MiN_selected_array_option = "1"
+    assert (scene.MiN_x_size, scene.MiN_z_size) == (1.0, 2.0)
     assert scene.MiN_y_size == 1.0
     scene.MiN_x_size = 0.75
     assert imported_affine().diagonal()[:3] == pytest.approx([0.75, 1.0, 2.0])
@@ -151,6 +159,7 @@ def test_zarr_anisotropic_xy_pixel_sizes(tmp_path, version):
     scene = load(write_multiscale(tmp_path / "aniso.zarr", CZYX_AXES, levels, version=version))
 
     assert [(option.x_size, option.y_size) for option in scene.MiN_array_options] == [(0.25, 0.5), (0.5, 1.0)]
+    scene.MiN_selected_array_option = "1"
     assert scene.MiN_y_size == pytest.approx(1.0)
     assert imported_affine().diagonal()[:3] == pytest.approx([0.5, 1.0, 2.0]), "x, y and z of the selected level"
 
@@ -201,6 +210,7 @@ def test_zarr_each_level_keeps_its_own_translation(tmp_path, version):
     ]
     scene = load(write_multiscale(tmp_path / "translated.zarr", ZYX_AXES, levels, version=version))
 
+    scene.MiN_selected_array_option = "1"
     scene.MiN_x_size = 0.75
     affine = imported_affine()
     assert affine.diagonal()[:3] == pytest.approx([0.75, 1.0, 1.0])
@@ -208,6 +218,28 @@ def test_zarr_each_level_keeps_its_own_translation(tmp_path, version):
 
     scene.MiN_selected_array_option = "0"
     assert imported_affine()[:3, 3] == pytest.approx([30.0, 20.0, 10.0])
+
+
+@pytest.mark.parametrize("shift", [0.0, 0.25])
+def test_dynamic_origin_uses_pixel_centers(tmp_path, shift):
+    from microscopynodes.blender_state.in_memory import ChannelStream
+    from microscopynodes.file_to_array import dataset_options
+
+    levels = [
+        level("0", (4, 17, 17), [1, .5, .5], translation=[10, 20, 30]),
+        level("1", (4, 9, 9), [1, 1, 1], translation=[10, 20 + shift, 30 + shift]),
+    ]
+    scene = load(write_multiscale(tmp_path / "centers.zarr", ZYX_AXES, levels))
+    scene.MiN_cache_option = "IN_RAM"
+    scene.MiN_selected_array_option = "DYNAMIC"
+    channel = parse_channellist()[0]
+    options = [model.channels[0].data for model in dataset_options()]
+    fine, coarse = ChannelStream(channel, options, dynamic=True).levels
+    assert fine.step == (1, 1, 1)
+    assert coarse.step == (2, 2, 1)
+    assert coarse.offset == pytest.approx((2 * shift, 2 * shift, 0))
+    origin = channel.data.affine_matrix @ [*coarse.offset, 1]
+    assert origin[:3] == pytest.approx([30 + shift, 20 + shift, 10])
 
 
 def surface_center_and_size(path, level):

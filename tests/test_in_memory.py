@@ -492,7 +492,7 @@ def test_scale_menu_and_live_mode_switch():
         scene.MiN_cache_option, prefs.ram_view = "IN_RAM", "NONE"
         scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
         assert scene.MiN_selected_array_option == "DYNAMIC"
-        assert selected_array_option().identifier == 2
+        assert selected_array_option().identifier == 0
         assert get_array_options(scene, bpy.context)[0][:2] == ("DYNAMIC", "Dynamic Data Scale")
         for storage in ("TEMPORARY", "PATH", "WITH_PROJECT"):
             scene.MiN_cache_option = storage

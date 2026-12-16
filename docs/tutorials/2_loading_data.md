@@ -155,6 +155,7 @@ The metadata populates **automatically** from the file:
 This contains:
 
 - Pixel Sizes
+  > Dynamic Data Scale uses the finest native array as its coordinate reference. Pixel sizes are editable at that resolution and apply across the pyramid. Voxel index zero refers to the first voxel’s center. Each level keeps its specified translation. Static scales show the selected level’s pixel sizes.
   > This may be truncated in the view, up to 6 decimal places are used.
   > Square pixels share an XY pixel size field. When X and Y differ, each axis has its own editable pixel size. If the file gives the spatial pixel sizes in different units, they are converted to the unit of the first spatial axis.
   > For OME-Zarr, the shift between the resolution levels is applied, so that different levels align. The position of the data itself is not used.
