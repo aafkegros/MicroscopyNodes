@@ -47,7 +47,7 @@ def test_reload_roundtrip(reload_scene, settings):
     holder.rotation_euler.z = .4
     old = _streams[0]
     channel, = old.channels
-    channel.refresh(None, 3, 64 << 20, 1., interactive=True)
+    channel.refresh(None, 3, 64 << 20, interactive=True)
     old.pump()
     process = old.reader.process
     assert process is not None
@@ -376,7 +376,7 @@ def test_automatic_culling_still_and_animation(reload_scene, tmp_path, monkeypat
     rendered = []
 
     def capture(scene, *_):
-        rendered.append((scene.frame_current, channel.key and channel.key[0], channel.last_view[4]))
+        rendered.append((scene.frame_current, channel.key and channel.key[0], channel.pending))
 
     bpy.app.handlers.render_post.append(capture)
     try:
@@ -393,8 +393,8 @@ def test_automatic_culling_still_and_animation(reload_scene, tmp_path, monkeypat
         bpy.ops.render.render()
         bpy.ops.render.render(animation=True)
         # Camera points away at frame 2, including the still with no frame change.
-        assert rendered == [(2, (), (32, 24)), (1, 1, (32, 24)),
-                            (2, (), (32, 24)), (3, 3, (32, 24))]
+        assert rendered == [(2, (), None), (1, 1, None),
+                            (2, (), None), (3, 3, None)]
     finally:
         bpy.app.handlers.render_post.remove(capture)
         scene.camera = previous_camera

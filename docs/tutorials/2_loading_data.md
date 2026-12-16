@@ -60,20 +60,17 @@ Once the source is ready, choose **Data Storage** directly below **Scale**. The 
 
 For a fresh import, leave Reload empty and deselect label masks.
 
-**Dynamic Data Scale** prefers native pyramid levels. If the coarsest level
-still has more detail than the view needs, or no native level fits in RAM,
-the reader samples that level at intervals of 2, 4, 8 and so on. This also
-works for single-resolution TIFF and Zarr images. With culling off, only
-the RAM limit drives the choice. **Static Scale** keeps the chosen scale
-fixed while still applying culling and the RAM limit.
+**Dynamic Data Scale** selects the finest native level whose visible chunks
+fit the shared RAM budget, even when the data is finer than the screen can
+display. Zooming in can free enough space for a finer level. With culling off,
+the entire dataset must fit. Lower **Shared RAM Limit** if navigation feels slow.
 
-Sampling starts at the same voxel as you pan. The reader allows a 10% margin
-when zooming in to avoid switching back and forth near a resolution boundary.
-Sampling skips voxels without averaging, so fine structures can disappear at
-coarse scales. Smaller previews may still require decoding every visible chunk.
+If no native level fits, the reader samples the coarsest level at intervals
+of 2, 4, 8 and so on. This also works for single-resolution TIFF and Zarr
+images. Sampling stays aligned as you pan, but can miss fine structures.
+**Static Scale** keeps the chosen scale fixed while still applying culling
+and the RAM limit.
 
-* **Pixels per Voxel** targets the projected size of a voxel near the center
-  of the visible blocks. Try 1 for detail or 2 for a faster preview.
 * **Shared RAM Limit (MiB)** sets one estimated streaming budget for all
   RAM imports. Each dataset gets
   an equal share, split equally among its enabled channels. For example, ten

@@ -61,7 +61,7 @@ def main():
             array = array[:, ::stride[0], ::stride[1], ::stride[2]]
             levels[key] = Level(name, array, (1.,)*3, (0.,)*3, 0)
         plan = Plan(levels[key], job["lo"], job["hi"],
-                    tuple(map(tuple, job["blocks"])), 0., job["batch_size"])
+                    tuple(map(tuple, job["blocks"])), job["batch_size"])
         cache = caches.setdefault(channel, BlockCache())
         return plan, job["frame"], cache, job["limit"]
 

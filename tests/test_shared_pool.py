@@ -51,7 +51,7 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
 
         def request(stream, frame):
             channel, = stream.channels
-            channel.refresh(None, frame, stream.last_budget, 1., interactive=True)
+            channel.refresh(None, frame, stream.last_budget, interactive=True)
             channel.ready_at = 0.
             stream.pump()
 

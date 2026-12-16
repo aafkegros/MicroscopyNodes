@@ -29,10 +29,7 @@ def camera_filter(scene, depsgraph, grid_to_world, halo=0):
         depsgraph, x=render.resolution_x, y=render.resolution_y,
         scale_x=render.pixel_aspect_x, scale_y=render.pixel_aspect_y,
     )
-    pixels = tuple(max(1, n * render.resolution_percentage // 100)
-                   for n in (render.resolution_x, render.resolution_y))
-    return Frustum(projection @ cam.matrix_world.normalized().inverted() @ grid_to_world,
-                   pixels, halo)
+    return Frustum(projection @ cam.matrix_world.normalized().inverted() @ grid_to_world, halo)
 
 
 def viewport_filter(window, grid_to_world, halo=0):
@@ -46,8 +43,7 @@ def viewport_filter(window, grid_to_world, halo=0):
     view = views[-1]  # The navigable perspective pane in quad view.
     if view is None:
         return None
-    region = [r for r in area.regions if r.type == "WINDOW"][-1]
-    return Frustum(view.perspective_matrix @ grid_to_world, (region.width, region.height), halo)
+    return Frustum(view.perspective_matrix @ grid_to_world, halo)
 
 
 class ChannelStream:
@@ -59,7 +55,6 @@ class ChannelStream:
         reference = next(item for item in options
                          if item.dataset_resolution == data.dataset_resolution)
         self.mode = "Multiscale" if dynamic else "Static Scale"
-        self.previous_level = None
         self.static_level = Level.from_channel(reference, reference)
         self.levels = [self.static_level if item is reference else Level.from_channel(item, reference)
                        for item in options if item.min_rescale_xyz == (1., 1., 1.)]
@@ -75,7 +70,7 @@ class ChannelStream:
         self.coarse = False
         self.error = None
 
-    def refresh(self, view, offset, budget, ratio, *, interactive=False, first=False):
+    def refresh(self, view, offset, budget, *, interactive=False, first=False):
         data = self.channel.data
         frame = min(data.frame_start + offset, data.frame_end)
         # A channel has one packed buffer shared between volume and surface.
@@ -88,17 +83,14 @@ class ChannelStream:
                     if other.default_value != self.mode:
                         other.default_value = self.mode
                 break
-        state = (self.mode, frame, budget, ratio, view.pixels if view else None,
-                 view.clip.tobytes() if view else None)
+        state = (self.mode, frame, budget, view.clip.tobytes() if view else None)
         if state == self.last_view and (interactive or self.pending is None):
             return
         try:
             if self.mode == "Multiscale":
-                plan = plan_dynamic(self.levels, view, budget, ratio, self.previous_level)
-                self.previous_level = plan.level if plan else None
+                plan = plan_dynamic(self.levels, view, budget)
             else:
-                self.previous_level = None
-                plan = plan_view([self.static_level], view, budget, ratio)
+                plan = plan_view([self.static_level], view, budget)
             self.error = None
         except ViewBudgetExceeded as exc:
             self.error = str(exc)
@@ -107,7 +99,7 @@ class ChannelStream:
         # Only stage a coarse view if it saves actual source reads.
         if first and plan and self.mode == "Multiscale" and plan.level is not self.levels[-1]:
             try:
-                coarse = plan_view(self.levels[-1:], view, budget, ratio)
+                coarse = plan_view(self.levels[-1:], view, budget)
                 if coarse and len(coarse.blocks) < len(plan.blocks):
                     plan = coarse
                     self.coarse = True
@@ -357,7 +349,7 @@ class StreamingDataset:
                     channel.pending = channel.last_view = None
                     continue
             previous_view = channel.last_view
-            channel.refresh(view, offset, budget, prefs.ram_pixel_ratio,
+            channel.refresh(view, offset, budget,
                             interactive=interactive or initial, first=interactive and not store)
             if interactive and previous_view != channel.last_view:
                 self.fast_until = time.monotonic() + .5

@@ -67,10 +67,6 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         default="SHADER",
     )
 
-    ram_pixel_ratio: bpy.props.FloatProperty(
-        name="Pixels per Voxel", default=1.0, min=0.1, soft_max=8.0,
-        description="Target projected size of a voxel. Smaller values request finer levels",
-    )
     ram_limit_mib: bpy.props.IntProperty(
         name="Shared RAM Limit (MiB)", default=512, min=1, soft_max=8192,
         description="Shared streaming budget across all RAM datasets and their channels, excluding Blender and GPU allocations",
@@ -147,7 +143,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 extra_channel_slots=2,
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
-                ram_pixel_ratio=1.0, ram_limit_mib=512, ram_view="AUTO",
+                ram_limit_mib=512, ram_view="AUTO",
                 channels=[default_channel(ix) for ix in range(8)],
             )
         return DEFAULT_PREFERENCES

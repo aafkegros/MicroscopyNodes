@@ -11,10 +11,10 @@ from microscopynodes.io.multiscale import BlockCache, Frustum, Level, ViewBudget
 from microscopynodes.ui.preferences import addon_preferences
 
 
-def view(width, pixels):
+def view(width):
     matrix = np.diag([2 / width, 2 / width, 2 / width, 1.])
     matrix[:3, 3] = -1
-    return Frustum(matrix, (pixels, pixels))
+    return Frustum(matrix)
 
 
 def test_dask_reads_only_visible_blocks_and_caches():
@@ -29,7 +29,7 @@ def test_dask_reads_only_visible_blocks_and_caches():
              for i, n in enumerate((4, 3, 6))]
     level = Level("s0", da.concatenate(parts, axis=1), (1,)*3, (0,)*3, 192)
     cache = BlockCache()
-    plan = plan_view([level], view(3, 30), 10000, 1)
+    plan = plan_view([level], view(3), 10000)
     assert not reads
     for _ in range(2):
         data = plan.read(0, cache, 1024)
@@ -38,27 +38,27 @@ def test_dask_reads_only_visible_blocks_and_caches():
     assert reads == [0]
     cache.trim(0)
     assert cache.nbytes == 0
-    outside = view(3, 30)
+    outside = view(3)
     outside.clip[2, 3] = -10
-    assert plan_view([level], outside, 10000, 1) is None
+    assert plan_view([level], outside, 10000) is None
     assert reads == [0]
 
 
 def test_level_selection_and_budget():
     levels = [Level(str(n), da.ones((1, n, n, n), chunks=(1, 4, 4, 4)),
                     (16/n,)*3, (0,)*3, 512) for n in (16, 8, 4)]
-    assert plan_view(levels, view(16, 16), 1 << 20, 1).level.name == "16"
-    assert plan_view(levels, view(16, 16), 1 << 20, 2).level.name == "8"
-    assert plan_view(levels, view(16, 16), 4096, 1).level.name == "4"
+    assert plan_view(levels, view(16), 1 << 20).level.name == "16"
+    assert plan_view(levels, view(16), 32 << 10).level.name == "8"
+    assert plan_view(levels, view(16), 4096).level.name == "4"
     with pytest.raises(ViewBudgetExceeded):
-        plan_view(levels, view(16, 16), 256, 1)
+        plan_view(levels, view(16), 256)
 
 
 @pytest.mark.parametrize("volume,surface", [(True, False), (False, True), (True, True)])
 def test_ram_import(monkeypatch, volume, surface):
     scene = bpy.context.scene
     prefs = addon_preferences()
-    old = scene.MiN_cache_option, prefs.ram_view, prefs.ram_pixel_ratio
+    old = scene.MiN_cache_option, prefs.ram_view
     scene.MiN_reload = None
     scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
     assert scene.MiN_enable_ui
@@ -99,7 +99,7 @@ def test_ram_import(monkeypatch, volume, surface):
         assert scene.MiN_reload == session.holder
     finally:
         stop_streams()
-        scene.MiN_cache_option, prefs.ram_view, prefs.ram_pixel_ratio = old
+        scene.MiN_cache_option, prefs.ram_view = old
 
 
 def test_channel_time_axis_order_and_level_translation():
@@ -115,7 +115,7 @@ def test_channel_time_axis_order_and_level_translation():
     level = Level.from_channel(data, reference)
     assert level.step == (2, 2, 3)
     assert level.offset == (5, 7, 9)
-    plan = plan_view([level], None, 1 << 20, 1)
+    plan = plan_view([level], None, 1 << 20)
     np.testing.assert_array_equal(plan.read(0, BlockCache(), 0), raw[:, 1].T)
 
 
@@ -183,7 +183,7 @@ def test_async_preview_replaces_pending_reads():
     stream.holder = holder.object
 
     def request(frame):
-        channel.refresh(None, frame, 1 << 20, 1., interactive=True)
+        channel.refresh(None, frame, 1 << 20, interactive=True)
         channel.ready_at = 0
         stream.pump()
 
@@ -209,7 +209,7 @@ def test_async_preview_replaces_pending_reads():
             actual = packed_values(stream.holder, channel)
             np.testing.assert_allclose(actual, expected / (channel.scale or 1.))
         # Cached frame 2 bypasses even a deliberately distant deadline.
-        channel.refresh(None, 2, 1 << 20, 1., interactive=True)
+        channel.refresh(None, 2, 1 << 20, interactive=True)
         channel.ready_at = time.monotonic() + 60
         deadline = time.monotonic() + 5
         while channel.pending:
@@ -219,7 +219,7 @@ def test_async_preview_replaces_pending_reads():
         assert channel.key[0] == 2
 
         # A miss waits. Returning to the displayed frame cancels it immediately.
-        channel.refresh(None, 4, 1 << 20, 1., interactive=True)
+        channel.refresh(None, 4, 1 << 20, interactive=True)
         channel.ready_at = time.monotonic() + 60
         stream.pump()
         time.sleep(.05)
@@ -333,7 +333,7 @@ def test_shared_preview_commits_one_complete_batch(monkeypatch):
 
         def request(frame):
             for channel in session.channels:
-                channel.refresh(None, frame, 1 << 20, 1., interactive=True)
+                channel.refresh(None, frame, 1 << 20, interactive=True)
                 channel.ready_at = 0
 
         def finish():
@@ -394,7 +394,7 @@ def test_stalled_cancellation_releases_buffer():
     reader = PreviewProcess()
     level = Level("s0", da.zeros((1, 2, 2, 2)), (1,)*3, (0,)*3, 32,
                   dict(source="unused.zarr", path="s0", axes="txyz", channel=0))
-    plan = plan_view([level], None, 1 << 20, 1.)
+    plan = plan_view([level], None, 1 << 20)
     try:
         reader.start(object(), [(plan, 0, 0)], ready_at=time.monotonic() + 60)
         process = reader.process
@@ -427,7 +427,7 @@ def test_joint_reads_interleave_channels_skip_hits_and_bound_tasks(monkeypatch):
         array = da.from_array(raw.reshape(1, length, 1, 1), chunks=(1, 1, 1, 1))
         level = Level("s0", array, (1,)*3, (0,)*3, 2)
         blocks = tuple((i, 0, 0) for i in range(length) if i != 3)
-        plan = ms.Plan(level, (0, 0, 0), (length, 1, 1), blocks, 0.)
+        plan = ms.Plan(level, (0, 0, 0), (length, 1, 1), blocks)
         cache = BlockCache()
         cache.store(("s0", 0, (1, 0, 0)), np.full((1,)*3, -1., dtype="f4"), 1024)
         reads.append((plan, 0, cache, 1024, np.zeros((length, 1, 1), dtype="f4")))
@@ -467,7 +467,7 @@ def test_single_channel_zarr_without_channel_axis(tmp_path):
     data = ChannelDataModel(dataset_resolution=0, ix=0, axes_order="zyx",
                             source=str(path), internal_path="s0", unit=1.)
     level = Level.from_channel(data, data)
-    plan = plan_view([level], None, 1 << 20, 1.)
+    plan = plan_view([level], None, 1 << 20)
     reader = PreviewProcess()
     try:
         reader.start(object(), [(plan, 0, 1 << 16)])
@@ -534,7 +534,7 @@ def test_generated_scale_worker_matches_initial_read():
     data = rescale_dataset(source, (2, 4, 1), 3).channels[0].data
     level = Level.from_channel(data, data)
     assert level.name != Level.from_channel(source.channels[0].data, data).name
-    plan = plan_view([level], None, 1 << 20, 1.)
+    plan = plan_view([level], None, 1 << 20)
     expected = plan.read(1, BlockCache(), 0)
     assert expected.shape == (3, 2, 5)
     reader = PreviewProcess()
@@ -549,25 +549,17 @@ def test_generated_scale_worker_matches_initial_read():
         reader.close()
 
 
-def test_dynamic_native_preference_and_zoom_hysteresis():
+def test_dynamic_uses_finest_visible_level_that_fits():
     from microscopynodes.io.multiscale import plan_dynamic
 
     fine, coarse = [Level(str(n), da.zeros((1, n, n, 8), chunks=(1, 8, 8, 2)),
                           (128/n, 128/n, 1.), (0,)*3, 512) for n in (128, 64)]
-
-    def select(pixels, previous=None):
-        return plan_dynamic([fine, coarse], view(128, pixels), 32 << 20, 1, previous).level
-
-    assert select(128) is fine
-    assert select(64) is coarse
-    assert select(67, coarse) is coarse
-    assert select(74, coarse) is fine
-    sampled = select(32)
-    assert sampled.step == (4, 4, 2)
-    assert select(34, sampled).stride == (2, 2, 2)
-    assert select(36, sampled) is coarse
-    assert select(17, sampled).stride == (2, 2, 2)
-    assert select(16, sampled).stride == (4, 4, 4)
+    levels = [fine, coarse]
+    assert plan_dynamic(levels, view(128), 8 << 20).level is fine
+    assert plan_dynamic(levels, view(128), 2 << 20).level is coarse
+    assert plan_dynamic(levels, view(32), 2 << 20).level is fine
+    assert plan_dynamic(levels, view(128), 512 << 10).level.stride == (2, 2, 2)
+    assert plan_dynamic(levels, view(128), 64 << 10).level.stride == (4, 4, 4)
 
 
 def test_dynamic_budget_caps_decode_batch_and_preserves_static():
@@ -577,14 +569,14 @@ def test_dynamic_budget_caps_decode_batch_and_preserves_static():
                   (1,)*3, (0,)*3, 512*512*2)
     budget = 16 << 20
     with pytest.raises(ViewBudgetExceeded):
-        plan_view([level], None, budget, 1)
-    plan = plan_dynamic([level], None, budget, 1)
+        plan_view([level], None, budget)
+    plan = plan_dynamic([level], None, budget)
     assert plan.level.stride == (4, 4, 4)
     assert plan.level.block_bytes == level.block_bytes
     assert plan.batch_size == 18
     assert np.prod(plan.hi)*24 + plan.batch_size*level.block_bytes <= budget*3//4
     with pytest.raises(ViewBudgetExceeded):
-        plan_dynamic([level], None, level.block_bytes, 1)
+        plan_dynamic([level], None, level.block_bytes)
 
 
 @pytest.mark.parametrize("kind", ["tif", "zarr"])
@@ -607,9 +599,8 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
     level = Level.from_channel(data, data)
     reader = PreviewProcess()
     try:
-        for pixels in (16, 8, 64, 16):
-            plan = plan_dynamic([level], view(64, pixels), 1 << 20, 1)
-            stride = 64 // pixels
+        for budget, stride in [(16384, 4), (4096, 8), (1 << 20, 1), (16384, 4)]:
+            plan = plan_dynamic([level], view(64), budget)
             expected = raw[::stride, ::stride, ::stride].T
             assert plan.level.stride == (stride,)*3
             np.testing.assert_array_equal(plan.read(0, BlockCache(), 0), expected)
@@ -632,9 +623,9 @@ def test_dynamic_pan_keeps_global_sample_alignment():
     cache = BlockCache()
     plans = []
     for pos in (12, 24, 40):
-        camera = view(16, 4)
+        camera = view(16)
         camera.clip[0, 3] -= 2*pos/16
-        plan = plan_dynamic([level], camera, 1 << 20, 1)
+        plan = plan_dynamic([level], camera, 6144)
         assert plan.level.stride == (4, 4, 4)
         assert plan.level.offset == level.offset
         roi = tuple(slice(a, b) for a, b in zip(plan.lo, plan.hi))

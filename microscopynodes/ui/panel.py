@@ -5,6 +5,7 @@ from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
 from ..file_to_array.zarr import remote_zarr
 from ..file_to_array.arrayoptions import DYNAMIC
+from .gui_to_data_model import get_cache_dir
 from .preferences import addon_preferences
 
 def wrapped(text, width, ui_scale):
@@ -183,21 +184,20 @@ class TIFLoadPanel(bpy.types.Panel):
         )
         on_load_split.enabled = settings_inputs_enabled
 
-        if storage == "IN_RAM":
-            settings = box.column(align=True)
-            settings.enabled = data_inputs_enabled
-            if scn.MiN_selected_array_option == DYNAMIC:
-                settings.prop(prefs, "ram_pixel_ratio")
-            settings.prop(prefs, "ram_limit_mib")
-            if data_inputs_enabled and any(ch.labelmask for ch in scn.MiN_channelList):
-                box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
-        if storage == 'PATH':
-            row = box.row()
-            row.prop(scn, 'MiN_cache_path', text="")
+        if storage == "IN_RAM" and data_inputs_enabled and any(ch.labelmask for ch in scn.MiN_channelList):
+            box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
+
+        if storage in {"IN_RAM", "PATH"}:
+            row = layout.row()
             row.enabled = data_inputs_enabled
-        if storage == 'WITH_PROJECT' and bpy.path.abspath('//') == '':
-            row = box.row()
-            row.label(text = "Don't forget to save your blend file :)")
+            if storage == "IN_RAM":
+                row.prop(prefs, "ram_limit_mib")
+            else:
+                row.prop(scn, "MiN_cache_path", text="")
+        elif storage == "WITH_PROJECT" and not bpy.data.is_saved:
+            layout.label(text="Save the .blend file first", icon='ERROR')
+        elif storage in {"TEMPORARY", "WITH_PROJECT"}:
+            layout.label(text=get_cache_dir())
 
         row = layout.row(align=True)
         row.label(text="", icon='CON_SIZELIKE')
