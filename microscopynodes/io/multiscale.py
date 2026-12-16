@@ -18,8 +18,10 @@ class Frustum:
     def __init__(self, matrix, halo=0):
         self.clip = np.array(matrix, dtype=float)
         self.halo = halo
-        m = self.clip
-        self.planes = np.concatenate((m[3] + m[:3], m[3] - m[:3]))
+        # A view and an oriented slice cube each contribute six clip planes.
+        m = self.clip.reshape(-1, 4, 4)
+        w, xyz = m[:, 3:4], m[:, :3]
+        self.planes = np.concatenate((w + xyz, w - xyz), axis=1).reshape(-1, 4)
 
     def __call__(self, bounds):
         return self.classify(*np.asarray(bounds, dtype=float).T) >= 0

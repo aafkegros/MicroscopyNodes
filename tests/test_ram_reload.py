@@ -401,3 +401,47 @@ def test_automatic_culling_still_and_animation(reload_scene, tmp_path, monkeypat
         bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.cameras.remove(camera)
         scene.frame_set(previous_frame)
+
+
+def test_ram_slice_cube_tracks_dataset_and_reload(reload_scene, monkeypatch):
+    from math import pi
+
+    scene, prefs = reload_scene
+    monkeypatch.setattr(prefs, "ram_slice_cube", False)
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    stream, = _streams
+    channel, = stream.channels
+    assert len(channel.nodes) == 2  # Volume and surface share this read.
+    cube = Dataset(holder=stream.holder).slicecube.object
+    stream.holder.rotation_euler.z = .3
+    stream.holder.location.x += 3
+    cube.location = (1, 1, 1)
+    cube.scale = (.2, .2, .2)
+    stream.refresh(interactive=False)
+    assert channel.shape == (5, 5, 5)
+
+    prefs.ram_slice_cube = True
+    stream.refresh(interactive=False)
+    assert channel.key[2] == ((1, 0, 1),)
+    cube.location.x = 3
+    stream.refresh(interactive=False)
+    assert channel.key[2] == ((3, 0, 1),)
+    cube.scale.x = 1.1
+    stream.refresh(interactive=False)
+    assert channel.shape == (3, 2, 1)
+    cube.rotation_euler.z = pi / 2
+    stream.refresh(interactive=False)
+    assert channel.shape == (1, 4, 1)
+
+    scene.MiN_update_data = True
+    scene.MiN_update_settings = False
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    stream, = _streams
+    channel, = stream.channels
+    assert channel.shape == (1, 4, 1)
+    cube.location.x = 100
+    stream.refresh(interactive=False)
+    assert channel.key == ()
+    prefs.ram_slice_cube = False
+    stream.refresh(interactive=False)
+    assert channel.shape == (5, 5, 5)

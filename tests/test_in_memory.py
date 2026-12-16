@@ -36,12 +36,21 @@ def test_dask_reads_only_visible_blocks_and_caches():
         assert data.shape == (4, 4, 4) and np.all(data == 1)
         assert data.flags.f_contiguous
     assert reads == [0]
+    # The view includes blocks 0 and 1, the cube includes blocks 1 and 2.
+    cube = view(8).clip
+    cube[0, 3] -= 4 / 8 * 2
+    combined = Frustum((view(6).clip, cube))
+    plan = plan_view([level], combined, 10000)
+    assert plan.blocks == ((1, 0, 0),)
+    plan.read(0, cache, 1024)
+    assert reads == [0, 1]
+    reads.clear()
     cache.trim(0)
     assert cache.nbytes == 0
     outside = view(3)
     outside.clip[2, 3] = -10
     assert plan_view([level], outside, 10000) is None
-    assert reads == [0]
+    assert not reads
 
 
 def test_level_selection_and_budget():

@@ -183,7 +183,9 @@ class TIFLoadPanel(bpy.types.Panel):
             row = layout.split(factor=0.17, align=True)
             row.label(text="Cache:")
             if storage == "IN_RAM":
-                row.prop(prefs, "ram_limit_mib")
+                settings = row.row(align=True)
+                settings.prop(prefs, "ram_limit_mib")
+                settings.prop(prefs, "ram_slice_cube", text="", icon="SURFACE_NCURVE", toggle=True)
             elif storage == "PATH":
                 row.prop(scn, "MiN_cache_path", text="")
             elif storage == "WITH_PROJECT" and not bpy.data.is_saved:

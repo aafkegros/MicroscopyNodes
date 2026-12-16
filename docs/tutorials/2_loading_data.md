@@ -85,8 +85,12 @@ and the RAM limit.
   including rendered shading. Still and animation renders use the active camera,
   its clip planes and the output resolution for each frame. Background imports
   start with the whole dataset within budget. **Camera** follows the camera
-  even while editing. **Off** keeps the entire dataset in view, which can help
-  when offscreen data affects lighting or surfaces.
+  even while editing. **Off** disables camera and viewport culling.
+* **Cull by Slice Cube** is optional. Enable it below the RAM limit to skip
+  chunks outside each dataset’s Slice Cube. Moving, rotating or scaling the
+  cube updates the selection for both volumes and surfaces. It also works
+  with view culling set to **Off**. The shader or Geometry Nodes still clips
+  the exact boundary inside the selected chunks.
 
 The RAM controls apply live to active RAM imports. Moving the view selects
 intersecting source blocks before Dask computes them. Whole chunks are read

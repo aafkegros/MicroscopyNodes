@@ -9,6 +9,7 @@ from ..blender_objects.holder import Holder
 from ..blender_objects.base import apply_volume_metadata
 from ..file_to_array import dataset_options
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds, holder_frame_socket
+from ..handle_blender_structs.node_handling import get_min_gn
 from ..io.multiscale import (
     BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
@@ -159,6 +160,7 @@ class ChannelStream:
 class StreamingDataset:
     def __init__(self, context, model):
         self.scene, self.window = context.scene, context.window
+        self.slice_cube = None
         self.registration = next(streams.registrations)
         self.reader = streams.pool.reader
         self.last_budget = None
@@ -220,6 +222,7 @@ class StreamingDataset:
 
     def attach(self, dataset):
         self.volume = dataset.volume
+        self.slice_cube = dataset.slicecube.object
         for channel in self.channels:
             for kind in ("volume", "surface"):
                 if getattr(channel.channel.viz, kind):
@@ -316,6 +319,21 @@ class StreamingDataset:
         if store:
             self.store_samples()
 
+    def _world_to_cube(self, deps):
+        # A reload can request a preview before the new stream is attached.
+        if self.slice_cube is None and self.holder is not None:
+            self.slice_cube = next((child for child in self.holder.children
+                                    if (mod := get_min_gn(child)) and "slicecube" in mod.name.lower()), None)
+        if self.slice_cube is None:
+            return None
+        try:
+            return self.slice_cube.evaluated_get(deps).matrix_world.inverted()
+        except ReferenceError:
+            self.slice_cube = None
+        except ValueError:
+            # A zero scale has no inverse. Keep the view readable during edits.
+            return None
+
     def refresh(self, *, interactive, store=True, budget=None, render_graph=None):
         if not interactive:
             streams.pool.release(self)
@@ -336,6 +354,7 @@ class StreamingDataset:
             budget = streams.budget_for(self)
         initial = not interactive and not store and self.parallel
         self.last_budget = budget
+        world_to_cube = self._world_to_cube(deps) if prefs.ram_slice_cube else None
         for channel in self.channels:
             matrix = placement @ Matrix(channel.channel.data.affine)
             view = None
@@ -348,6 +367,10 @@ class StreamingDataset:
                         raise ValueError("Open a 3D viewport or choose Camera or Off for culling")
                     channel.pending = channel.last_view = None
                     continue
+            if world_to_cube is not None:
+                # Match the shader and Geometry Nodes box in local [-1, 1] coordinates.
+                cube = np.asarray(world_to_cube @ matrix)
+                view = Frustum(cube if view is None else (view.clip, cube))
             previous_view = channel.last_view
             channel.refresh(view, offset, budget,
                             interactive=interactive or initial, first=interactive and not store)

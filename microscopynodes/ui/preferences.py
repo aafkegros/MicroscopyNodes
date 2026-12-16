@@ -71,12 +71,16 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         name="Shared RAM Limit (MiB)", default=512, min=1, soft_max=8192,
         description="Shared streaming budget across all RAM datasets and their channels, excluding Blender and GPU allocations",
     )
+    ram_slice_cube: BoolProperty(
+        name="Cull by Slice Cube", default=False,
+        description="Only read chunks intersecting each dataset's Slice Cube, in addition to view culling",
+    )
     ram_view: EnumProperty(
         name="Culling",
         items=[
             ("AUTO", "Automatic", "Follow the largest 3D viewport while working and the active camera for final renders"),
             ("CAMERA", "Camera", "Follow the active scene camera"),
-            ("NONE", "Off", "Fit the full volume into the streaming budget"),
+            ("NONE", "Off", "Disable camera and viewport culling"),
         ],
         default="AUTO",
     )
@@ -143,7 +147,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 extra_channel_slots=2,
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
-                ram_limit_mib=512, ram_view="AUTO",
+                ram_limit_mib=512, ram_view="AUTO", ram_slice_cube=False,
                 channels=[default_channel(ix) for ix in range(8)],
             )
         return DEFAULT_PREFERENCES
