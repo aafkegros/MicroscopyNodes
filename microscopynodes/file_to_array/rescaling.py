@@ -59,7 +59,8 @@ def _rescale_channel(channel_model, rescale_xyz, dataset_resolution):
         float(existing) * float(new)
         for existing, new in zip(data.min_rescale_xyz, rescale_xyz)
     )
-    data._source_array_cache = None
+    if data._source_array_cache is not None:
+        data._source_array_cache = data._stride_rescale(data._source_array_cache, rescale_xyz)
     data._data_cache = None
     data.affine = _rescale_affine(data.affine, rescale_xyz)
     if dataset_resolution is not None:

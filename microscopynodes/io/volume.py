@@ -3,6 +3,7 @@ import itertools
 from pathlib import Path
 import time
 import numpy as np
+import dask
 
 from .artifacts import ChannelImportModel
 from .base import DataIO
@@ -12,6 +13,7 @@ from ..handle_blender_structs.min_keys import min_keys
 
 
 NR_HIST_BINS = 2**16
+PREVIEW_SAMPLES = 65536
 MIN_MASKED_CHUNK_SIZE_XYZ = (256, 256, 128)
 
 
@@ -32,7 +34,7 @@ def volume_histogram(values, bounds):
     return hist
 
 
-def normalize_preview(values, scale):
+def normalize_preview(values, scale, *, sample=False):
     """Normalize in place. Keep the first nonzero peak across views and frames."""
     np.nan_to_num(values, copy=False, nan=0., posinf=0., neginf=0.)
     if scale is not None:
@@ -40,10 +42,16 @@ def normalize_preview(values, scale):
         return scale, None
 
     low = float(values.min())
-    scale = max(abs(low), abs(float(values.max()))) or None
+    high = float(values.max())
+    scale = max(abs(low), abs(high)) or None
     if scale:
         values /= scale
     lower = -1. if low < 0 else 0.
+    if sample and scale and values.size > PREVIEW_SAMPLES:
+        # Keep the true endpoints even for isolated bright voxels.
+        flat = values.ravel(order="K")
+        values = flat[np.linspace(0, flat.size - 1, PREVIEW_SAMPLES, dtype=np.intp)]
+        values[:2] = low / scale, high / scale
     hist = volume_histogram(values, (lower, 1.))
     metadata = volume_metadata(hist, lower, 1., scale or 1.)
     if not np.any(hist):
@@ -77,52 +85,55 @@ class VolumeIO(DataIO):
             })
         return file_constructors
 
+    def cached(self, constructor):
+        path = Path(constructor["template_str"].format(**constructor))
+        hist = path.with_suffix(".npz")
+        return all(p.is_file() and p.stat().st_size > 0 for p in (path, hist))
+
     def export_ch(self, ch, file_constructors):
+        missing = [c for c in file_constructors if ch.force_remaking_files or not self.cached(c)]
+        if not missing:
+            return
         data_min, data_max = self.get_data_range(ch)
-        scale = max(abs(data_min), abs(data_max))
-        if scale == 0:
-            scale = 1.0
+        original_max = max(abs(data_min), abs(data_max)) or 1.0
         hist_range = (-1.0, 1.0) if data_min < 0 else (0.0, 1.0)
 
-        original_max = scale
-        for constructor in file_constructors:
+        for constructor in missing:
             vdbfname = Path(str(self.VDB_TEMPLATE).format(**constructor))
             histfname = vdbfname.with_suffix(".npz")
             vdbfname.parent.mkdir(parents=True, exist_ok=True)
 
-            if (not vdbfname.exists() or not histfname.exists()) or ch.force_remaking_files:
-                vdbfname.unlink(missing_ok=True)
-                histfname.unlink(missing_ok=True)
-                log(f"loading volume {Path(vdbfname).stem}")
-                if ch.data.mask is None:
-                    arr = ch.data.data[tuple(
-                        slice(constructor["t"], constructor["t"] + 1) if dim == "t" else slice(None)
-                        for dim in ch.data.axes_order
-                    )].compute()
-                    arr = to_xyz(arr, ch.data.axes_order)
-                    arr = arr.astype(np.float32) / original_max
-                    self.make_vdb(vdbfname, arr)
-                    histogram_values = arr
-                else:
-                    histogram_values = self.make_masked_vdb(vdbfname, ch, constructor, original_max)
+            vdbfname.unlink(missing_ok=True)
+            histfname.unlink(missing_ok=True)
+            log(f"loading volume {Path(vdbfname).stem}")
+            if ch.data.mask is None:
+                arr = ch.data.data[tuple(
+                    slice(constructor["t"], constructor["t"] + 1) if dim == "t" else slice(None)
+                    for dim in ch.data.axes_order
+                )].compute()
+                arr = to_xyz(arr, ch.data.axes_order)
+                arr = arr.astype(np.float32) / original_max
+                self.make_vdb(vdbfname, arr)
+                histogram_values = arr
+            else:
+                histogram_values = self.make_masked_vdb(vdbfname, ch, constructor, original_max)
 
-                histogram = volume_histogram(histogram_values, hist_range)
-                np.savez(
-                    histfname,
-                    data=histogram,
-                    data_max=np.array(original_max, dtype=np.float64),
-                    hist_min=np.array(hist_range[0], dtype=np.float64),
-                    hist_max=np.array(hist_range[1], dtype=np.float64),
-                    allow_pickle=False,
-                )
-                log(f"write vdb {vdbfname.name}")
+            histogram = volume_histogram(histogram_values, hist_range)
+            np.savez(
+                histfname,
+                data=histogram,
+                data_max=np.array(original_max, dtype=np.float64),
+                hist_min=np.array(hist_range[0], dtype=np.float64),
+                hist_max=np.array(hist_range[1], dtype=np.float64),
+                allow_pickle=False,
+            )
+            log(f"write vdb {vdbfname.name}")
         return []
 
     def get_data_range(self, ch):
         if np.issubdtype(ch.data.data.dtype, np.floating):
-            data_min = float(ch.data.data.min().compute())
-            data_max = float(ch.data.data.max().compute())
-            return data_min, data_max
+            low, high = dask.compute(ch.data.data.min(), ch.data.data.max())
+            return float(low), float(high)
 
         info = np.iinfo(ch.data.data.dtype)
         return float(info.min), float(info.max)
@@ -274,7 +285,7 @@ class VolumeIO(DataIO):
         starts = np.cumsum((0, *chunks[:-1]))
         return [slice(int(start), int(start + size)) for start, size in zip(starts, chunks)]
 
-    def get_metadata(self, file_constructors):
+    def get_metadata(self, file_constructors, *, strict=False):
         hist = np.zeros(NR_HIST_BINS)
         data_max = 1.0
         hist_min = 0.0
@@ -290,10 +301,14 @@ class VolumeIO(DataIO):
                         hist_max = max(hist_max, float(histfile["hist_max"].item()))
                     if "data_max" in histfile:
                         data_max = float(histfile["data_max"].item())
+                    elif strict:
+                        raise ValueError("Cache lacks a saved intensity scale")
                     else:
                         with np.load(histfname, allow_pickle=True) as legacy_histfile:
                             data_max = legacy_histfile["metadata"].item()["data_max"]
             except Exception as e:
+                if strict:
+                    raise
                 print(e, " in reading histogram, skipping chunk")
                 hist += np.zeros(NR_HIST_BINS)
         return volume_metadata(hist, hist_min, hist_max, data_max)

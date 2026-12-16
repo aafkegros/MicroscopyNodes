@@ -69,6 +69,13 @@ def main():
         def cancelled():
             return buffer.buf[batch["cancel_offset"]] != 0
 
+        if "histogram" in batch:
+            values = np.ndarray(batch["count"], dtype="f4", buffer=buffer.buf)
+            bins, lower = batch["histogram"], batch["lower"]
+            hist = np.histogram(values, bins=bins, range=(lower, 1.))[0]
+            hist[0 if lower == 0 else bins // 2] = 0
+            np.ndarray(bins, dtype="i8", buffer=buffer.buf)[:] = hist
+            return
         sources, levels, caches = datasets.setdefault(batch["dataset"], ({}, {}, {}))
         jobs = batch["jobs"]
         for item in caches.values():

@@ -302,3 +302,50 @@ def test_reselect_holder_fills_source_and_static_scale(reload_scene, tmp_path):
     assert scene.MiN_cache_option == "IN_RAM"
     assert scene.MiN_selected_array_option == "1"
     assert len(_streams) == 1 and _streams[0].holder == holder
+
+
+def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
+    from microscopynodes.io.generate import generate_local_files
+    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+
+    scene, _ = reload_scene
+    scene.MiN_cache_option = "PATH"
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A complete cache should not launch an export or scan intensities")
+
+    monkeypatch.setattr("microscopynodes.ui.ops.LocalFileProcess", unexpected)
+    monkeypatch.setattr("microscopynodes.io.volume.VolumeIO.get_data_range", unexpected)
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    model = parse_blender_ui()
+    model.channels[0].force_remaking_files = True
+    assert generate_local_files(model, cached_only=True) is None
+    model.channels[0].force_remaking_files = False
+    next(Path(scene.MiN_cache_path).rglob("*.npz")).unlink()
+    assert generate_local_files(model, cached_only=True) is None
+
+
+def test_cancel_pending_ram_preview(reload_scene):
+    from microscopynodes.blender_state.in_memory import StreamingDataset
+    from microscopynodes.blender_state.streams import pool
+    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+
+    scene, _ = reload_scene
+    model = parse_blender_ui()
+    preview = StreamingDataset(bpy.context, model)
+    preview.begin_preview(None, model)
+    assert pool.owner is preview and not _streams
+    preview.cancel_preview()
+    assert pool.owner is None and scene.MiN_reload is None
+
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    old, = _streams
+    model = parse_blender_ui()
+    preview = StreamingDataset(bpy.context, model)
+    preview.begin_preview(old.holder, model)
+    assert pool.owner is preview
+    process = pool.reader.process
+    preview.cancel_preview()
+    assert pool.owner is None and pool.reader.process is process
+    assert _streams == [old] and scene.MiN_reload == old.holder

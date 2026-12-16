@@ -87,6 +87,13 @@ class ChannelDataModel(BaseModel):
     _data_cache: Any = PrivateAttr(default=None) # check if necessary?
     _mask_cache: Any = PrivateAttr(default=None)
 
+    def model_post_init(self, context):
+        # Time-axis validation needs the array shape before the model is returned.
+        if context and context.get("source_array") is not None:
+            data = context["source_array"]
+            self._source_array_cache = data
+            self._source_chunk_bytes = int(np.prod(data.chunksize)) * data.dtype.itemsize
+
     @property
     def mask(self):
         if self.mask_path is None:
@@ -137,12 +144,12 @@ class ChannelDataModel(BaseModel):
             self._source_array_cache = data
         return self._source_array_cache
 
-    def _stride_rescale(self, data):
+    def _stride_rescale(self, data, stride=None):
         slices = []
         axes_order = self.source_axes_order or self.axes_order
         for axis in axes_order:
             if axis in "xyz":
-                step = int(self.min_rescale_xyz["xyz".find(axis)])
+                step = int((stride or self.min_rescale_xyz)["xyz".find(axis)])
                 slices.append(slice(None, None, max(step, 1)))
             else:
                 slices.append(slice(None))

@@ -662,3 +662,24 @@ def test_preview_normalization_waits_for_signal_and_keeps_signed_scale():
     later = np.array([1, 8], dtype="f4")
     assert normalize_preview(later, scale) == (4, None)
     np.testing.assert_array_equal(later, [.25, 2])
+
+
+def test_sampled_histogram_keeps_rare_extrema_and_worker_refines():
+    import time
+    from microscopynodes.io.preview_process import PreviewProcess
+    from microscopynodes.io.volume import NR_HIST_BINS, normalize_preview, volume_histogram
+
+    values = np.ones(3 * NR_HIST_BINS, dtype="f4")
+    values[1:3] = [-10, 7]
+    scale, meta = normalize_preview(values, None, sample=True)
+    assert scale == 10 and meta["vdb_min"] == -1 and meta["vdb_max"] >= .7
+    reader = PreviewProcess()
+    try:
+        reader.start_histogram(object(), values, -1., NR_HIST_BINS)
+        deadline = time.monotonic() + 10
+        while (result := reader.poll()) is None:
+            assert time.monotonic() < deadline
+            time.sleep(.005)
+        np.testing.assert_array_equal(result, volume_histogram(values, (-1., 1.)))
+    finally:
+        reader.close()

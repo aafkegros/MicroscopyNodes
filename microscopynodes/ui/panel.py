@@ -3,6 +3,7 @@ import textwrap
 import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
+from ..file_to_array.zarr import remote_zarr
 from ..file_to_array.arrayoptions import DYNAMIC
 from .preferences import addon_preferences
 
@@ -38,16 +39,14 @@ class TIFLoadPanel(bpy.types.Panel):
 
         prefs = addon_preferences(context)
         option = selected_array_option()
+        storage = scn.MiN_cache_option if scn.MiN_enable_ui and option is not None else None
         if option is not None:
             row = source_col.row(align=True)
             row.prop(scn, "MiN_selected_array_option", text="")
             if option.is_rescaled and scn.MiN_selected_array_option != DYNAMIC:
                 row.prop(scn, "MiN_pixel_sizes_are_rescaled", icon="FIXED_SIZE", icon_only=True)
-
-        storage = scn.MiN_cache_option if scn.MiN_enable_ui and option is not None else None
-        if storage:
-            row = source_col.row(align=True)
-            row.prop(scn, "MiN_cache_option", text="")
+            if storage:
+                row.prop(scn, "MiN_cache_option", text="")
 
         source_col.enabled = data_inputs_enabled
         
@@ -124,14 +123,21 @@ class TIFLoadPanel(bpy.types.Panel):
             action.operator("microscopynodes.load", text="Reload")
         action.enabled = wm.MiN_load_running or scn.MiN_enable_ui
 
+        status = layout.row(align=True)
         if scn.MiN_progress_str and not (wm.MiN_load_running or scn.MiN_enable_ui):
             # Loading failed. Show the message in full, a disabled field would truncate it.
-            error = layout.column(align=True)
+            error = status.column(align=True)
             error.alert = True
             for ix, line in enumerate(wrapped(scn.MiN_progress_str, context.region.width, context.preferences.system.ui_scale)):
                 error.label(text=line, icon="ERROR" if ix == 0 else "BLANK1")
         else:
-            action.prop(context.scene, 'MiN_progress_str', emboss=False)
+            progress = status.row()
+            progress.enabled = action.enabled
+            progress.prop(scn, 'MiN_progress_str', emboss=False)
+        if remote_zarr(scn.MiN_input_file):
+            refresh = status.row(align=True)
+            refresh.enabled = data_inputs_enabled and not wm.MiN_load_running
+            refresh.operator("microscopynodes.refresh_metadata", text="", icon='FILE_REFRESH')
 
         box = layout.box()
         on_load_split = box.split(factor=0.17, align=True)

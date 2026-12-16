@@ -1,6 +1,7 @@
 """Plan a Blender preview from pyramid metadata before reading any samples."""
 from collections import OrderedDict, deque
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import product
 from math import floor, log2, prod
 
@@ -58,7 +59,7 @@ def as_txyz(array, axes, channel):
 @dataclass
 class Level:
     name: str
-    array: da.Array  # Always T, X, Y, Z, with a single channel already selected.
+    array: da.Array
     step: tuple
     offset: tuple
     block_bytes: int
@@ -66,11 +67,16 @@ class Level:
     # Extra stride applied to a native level. Defer Dask slicing until a
     # synchronous read. Interactive requests build the graph in the worker.
     stride: tuple = (1, 1, 1)
+    axes: str = "txyz"
 
     def __post_init__(self):
         # Dask supports ragged chunks, including interior chunks after slicing.
         self.edges = []
-        for chunks, stride in zip(self.array.chunks[1:], self.stride):
+        # Planning only needs chunk sizes. Avoid building a selection and
+        # transpose graph for every channel of every unopened pyramid level.
+        by_axis = dict(zip(self.axes, self.array.chunks))
+        for axis, stride in zip("xyz", self.stride):
+            chunks = by_axis.get(axis, (1,))
             edges = np.cumsum((0, *chunks))
             if stride > 1:
                 # A global slice starts at voxel zero. Skip chunks containing
@@ -84,16 +90,21 @@ class Level:
         step = tuple(s * k for s, k in zip(self.step, stride))
         source = dict(self.source, stride=stride) if self.source else None
         return Level(f"{self.name}@{stride}", self.array, step, self.offset,
-                     self.block_bytes, source, stride)
+                     self.block_bytes, source, stride, self.axes)
+
+    @cached_property
+    def txyz(self):
+        if self.axes == "txyz":
+            return self.array
+        return as_txyz(self.array, self.axes, self.source["channel"])
 
     def frame(self, index):
         x, y, z = self.stride
-        return self.array[index, ::x, ::y, ::z]
+        return self.txyz[index, ::x, ::y, ::z]
 
     @classmethod
     def from_channel(cls, data, reference):
         axes = data.source_axes_order or data.axes_order
-        array = as_txyz(data._source_array, axes, data.ix)
         relative = np.linalg.solve(reference.affine_matrix, data.affine_matrix)
         step = tuple(relative.diagonal()[:3])
         if min(step) <= 0 or not np.allclose(relative[:3, :3], np.diag(step)):
@@ -104,10 +115,10 @@ class Level:
         if stride != (1, 1, 1):
             # Generated scales share a Zarr path, but have different block grids.
             name += f"@{stride}"
-        return cls(name, array, step,
+        return cls(name, source, step,
                    tuple(relative[:3, 3]),
                    data._source_chunk_bytes or prod(source.chunksize) * source.dtype.itemsize,
-                   dict(source=data.source, path=data.internal_path, axes=axes, channel=data.ix, stride=stride))
+                   dict(source=data.source, path=data.internal_path, axes=axes, channel=data.ix, stride=stride), axes=axes)
 
 
 class BlockCache:
@@ -269,7 +280,7 @@ def plan_dynamic(levels, view, budget, pixels_per_voxel, previous=None):
 
     # Whole powers of two keep sample indices aligned as the view changes.
     # Preserve at least two samples along each non-singleton axis.
-    caps = tuple(1 << max(0, (int(n)-1).bit_length()-1) for n in base.array.shape[1:])
+    caps = tuple(1 << max(0, (int(edge[-1])-1).bit_length()-1) for edge in base.edges)
     factor = 2
     if native:
         target = pixels_per_voxel / native.pixels if native.pixels else max(caps)

@@ -20,6 +20,11 @@ For **local files**, you can use the file explorer {{ svg("file_folder") }}.
 
 {{ svg("error") }} With OME-Zarr URLs/folders, **copy the address directly** into the field. OME-Zarr links are not clickable. If the metadata does not populate, check out our tips for [troubleshooting OME-Zarr](./ome_zarr_troubleshooting.md).
 
+Microscopy Nodes remembers remote Zarr metadata for each URL during the Blender
+session. If the source changes, use the **Refresh Zarr metadata** icon above **On load**
+to reread its scales, channels and dimensions. This refreshes the panel only.
+Use **Reload** with **Update Data** to replace the displayed voxels.
+
 !!! example "Example OME-Zarr datasets:"
     - [https://s3.embl.de/microscopynodes/RPE1_4x.zarr](https://s3.embl.de/microscopynodes/RPE1_4x.zarr) ; Showing expansion microscopy of an RPE1 cell with cytoskeletal elements stained
     - [https://s3.embl.de/microscopynodes/FIBSEM_dino_masks.zarr](https://s3.embl.de/microscopynodes/FIBSEM_dino_masks.zarr) ; Showing a dinoflagellate FIB-SEM dataset with segmentations
@@ -86,7 +91,12 @@ coarse scales. Smaller previews may still require decoding every visible chunk.
 
 The RAM controls apply live to active RAM imports. Moving the view selects
 intersecting source blocks before Dask computes them. Whole chunks are read
-at boundaries. After the initial import, all datasets queue interactive reads
+at boundaries. Remote imports and reloads read channels together in the
+shared worker. With Dynamic Data Scale, Blender can show the coarsest
+native level first when it needs fewer chunks, then replace it with the
+target resolution in the background. Static Scale stays on its chosen level.
+
+All datasets queue interactive reads
 in one shared Python process using Blender's bundled interpreter. Each
 dataset keeps only its latest requested view. A superseded read goes to
 the back of the queue. Dask schedules missing
@@ -104,9 +114,15 @@ discards the old result and stops further work between Dask batches. A read
 already in progress can finish and populate the cache. If the worker has
 not acknowledged cancellation after one second, Blender stops it and starts
 a fresh worker when needed. No temporary sample files are
-written. Initial loading, background mode and render-time frame changes are
-synchronous. Mesh updates and Geometry Nodes evaluation can still pause the UI.
-Contrast uses the first visible data, so later brighter samples may clip.
+written. Interactive imports and reloads use the same worker for the first
+preview. You can navigate or press Esc to cancel while it reads. A reload
+keeps the previous data visible until the new preview is ready.
+Background loads and render-time frame changes still wait for the data. Mesh updates and Geometry Nodes evaluation can still pause the UI.
+Large interactive previews use exact extrema from the loaded voxels and a
+sample of 65,536 values for initial contrast. The worker refines the histogram
+from the full preview in memory without rereading the source or resetting
+edited color ramps. This describes the preview, not the entire source.
+Contrast stays fixed during navigation, so later brighter samples may clip.
 
 Each channel uses **Import Multiscale Grid** in the volume and surface trees.
 Its **Scale Mode** menu switches between **Multiscale** and **Static Scale**.
@@ -240,6 +256,10 @@ loading a separate dataset, or choose another holder to update it in place.
 Turn off **Update settings** when replacing a small working scale with final high-resolution data while retaining shader edits. Turn off **Update data** to change the appearance or visibility of existing channels
 without generating files or replacing the live reader. Enable **Update data** to
 load additional channels or create a new representation.
+
+A complete file cache can be reopened without launching a separate Blender
+export process. Use **Overwrite files** to regenerate data changed at the
+same source path.
 
 **Reload Only Visible** is available when **Update data** is enabled and
 the destination is a file cache. It uses the volume’s geometry mask to

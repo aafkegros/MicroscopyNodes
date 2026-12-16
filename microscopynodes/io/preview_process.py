@@ -59,11 +59,6 @@ class PreviewProcess:
 
     def start(self, owner, reads, *, ready_at=0., dataset=0):
         """Allocate one result buffer for the entire view. Only Blender unlinks it."""
-        if self.buffer is not None:
-            raise RuntimeError("Preview reader already busy")
-        if self.process is None or self.process.poll() is not None:
-            self.cancel()
-            self._launch()
         jobs = []
         self.shapes = []
         for plan, frame, limit in reads:
@@ -73,6 +68,19 @@ class PreviewProcess:
             jobs.append(dict(**level.source, name=level.name, lo=plan.lo, hi=plan.hi,
                              blocks=plan.blocks, frame=frame, limit=limit, batch_size=plan.batch_size))
         size = sum(prod(shape) for shape in self.shapes) * np.dtype("f4").itemsize
+        self._submit(owner, size, dict(dataset=dataset, jobs=jobs, ready_at=ready_at))
+
+    def start_histogram(self, channel, values, lower, bins):
+        # Reuse the input mapping for the small output after counting.
+        size = max(values.nbytes, bins * 8)
+        self._submit(channel, size, dict(histogram=bins, count=values.size, lower=lower), values)
+
+    def _submit(self, owner, size, batch, values=None):
+        if self.buffer is not None:
+            raise RuntimeError("Preview reader already busy")
+        if self.process is None or self.process.poll() is not None:
+            self.cancel()
+            self._launch()
         # Independently launched interpreters must not race to unlink the segment.
         # Reserve one byte after the float arrays for cooperative cancellation.
         self.buffer = SharedMemory(create=True, size=size + 1, track=False)
@@ -80,8 +88,10 @@ class PreviewProcess:
         self.buffer.buf[size] = 0
         atexit.register(self._release)
         try:
-            batch = {"dataset": dataset, "buffer": self.buffer.name, "jobs": jobs,
-                     "ready_at": ready_at, "cancel_offset": size}
+            self.bins = batch.get("histogram")
+            if values is not None:
+                self.buffer.buf[:values.nbytes] = memoryview(values).cast("B")
+            batch.update(buffer=self.buffer.name, cancel_offset=size)
             self.request = memoryview(bytes(self.request or b"") + json.dumps(batch).encode() + b"\n")
             self.header = bytearray()
             self.active = owner
@@ -100,6 +110,8 @@ class PreviewProcess:
     def _results(self):
         # Detach each array before closing the mapping. Channel normalization
         # mutates these arrays and the holder may retain them until the commit.
+        if self.bins:
+            return np.ndarray(self.bins, dtype="i8", buffer=self.buffer.buf).copy()
         results = []
         offset = 0
         for shape in self.shapes:
@@ -204,6 +216,21 @@ class PreviewPool:
         if limits != self.limits:
             self.limits = limits
             self.reader.configure(limits)
+
+    def read_initial(self, client, reads):
+        """Use the shared parallel reader before committing a replacement holder."""
+        if self.owner is not None:
+            self.release(self.owner)  # Its pending view resumes on the next timer tick.
+        while not self.reader.drain():
+            time.sleep(.002)
+        self.reader.start(client, reads, dataset=client.registration)
+        deadline = time.monotonic() + 120
+        while (result := self.reader.poll()) is None:
+            if time.monotonic() >= deadline:
+                self.reader.cancel()
+                raise TimeoutError("Timed out reading the initial preview")
+            time.sleep(.002)
+        return result
 
     def acquire(self, client):
         if self.owner is client:

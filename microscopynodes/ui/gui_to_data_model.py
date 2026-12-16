@@ -75,6 +75,7 @@ def parse_channellist() -> List[ChannelModel]:
         viz = ch_desc.to_channelviz()
         channel_models.append(ChannelModel(
             cache_path=cache_dir,
+            force_remaking_files=scn.MiN_remake,
             data=channel_data_model(viz.ix, bpy.context.scene.MiN_axes_order, **shared_data),
             viz=viz,
         ))

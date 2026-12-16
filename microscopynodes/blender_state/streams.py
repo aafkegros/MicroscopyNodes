@@ -101,13 +101,13 @@ def _refresh_scene(scene, *, budget_only=False):
         stop_streams()
 
 
-def detach_stream(holder, *, replacing=False):
+def detach_stream(holder, *, replacing=False, keep_reader=False):
     """Stop only this holder's reader, including any unfinished batch."""
     for stream in list(_streams):
         if stream.holder == holder:
             _streams.remove(stream)
             pool.release(stream)
-    if not _streams:
+    if not _streams and not keep_reader:
         stop_streams()
     elif not replacing:
         _refresh_scene(bpy.context.scene, budget_only=True)

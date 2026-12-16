@@ -2,6 +2,7 @@ import bpy
 from bpy.types import Operator
 from ..data_model import DatasetModel
 from ..io.local_file_process import LocalFileProcess
+from ..io.generate import generate_local_files
 from ..blender_state import Scene, Dataset
 from .gui_to_data_model import parse_blender_ui
 from ..handle_blender_structs.progress_handling import clear_progress
@@ -39,7 +40,7 @@ def select_post_load_object(context, dataset, previous_active_obj):
             continue
 
 
-def apply_import(context, model, previous, *, holder, update_data, update_settings):
+def apply_import(context, model, previous, *, holder, update_data, update_settings, preview=None):
     if not update_data and not update_settings:
         return {'FINISHED'}
     scene = Scene.from_blender_ui(context) if update_settings else Scene(context.scene)
@@ -47,7 +48,7 @@ def apply_import(context, model, previous, *, holder, update_data, update_settin
     if holder is not None and dataset.holder is None:
         raise ValueError("The reload holder is no longer available")
     clear_progress()
-    dataset.set_state(model, update_data, update_settings)
+    dataset.set_state(model, update_data, update_settings, preview=preview)
     select_post_load_object(context, dataset, previous)
     if update_settings:
         context.scene.MiN_overwrite_render_settings = False
@@ -65,6 +66,7 @@ class TifLoadOperator(bpy.types.Operator):
     bl_label = "Load"
 
     _timer = None
+    preview = None
     local_file_process = None
     dataset_model: DatasetModel = None
 
@@ -89,6 +91,9 @@ class TifLoadOperator(bpy.types.Operator):
 
     def _cleanup(self, context):
         self._remove_timer(context)
+        if self.preview is not None:
+            self.preview.cancel_preview()
+            self.preview = None
         if self.local_file_process is not None:
             self.local_file_process.close()
             self.local_file_process = None
@@ -114,16 +119,24 @@ class TifLoadOperator(bpy.types.Operator):
             if context.area is not None:
                 for region in context.area.regions:
                     region.tag_redraw()
-            self._read_progress(context)
-            returncode = self.local_file_process.poll()
-            if returncode is None:
-                return {"RUNNING_MODAL"}
-            if returncode != 0:
-                error = self.local_file_process.error()
-                self._cleanup(context)
-                self.report({'ERROR'}, error)
-                return {'CANCELLED'}
             try:
+                if self.preview is not None:
+                    if context.scene != self.preview.scene:
+                        self._cleanup(context)
+                        return {'CANCELLED'}
+                    if bpy.app.is_job_running("RENDER") or not self.preview.poll_preview():
+                        return {'RUNNING_MODAL'}
+                    result = apply_import(context, self.dataset_model, self.prev_active_obj,
+                                          preview=self.preview, **self.import_settings)
+                    self.preview = None
+                    self._cleanup(context)
+                    return result
+                self._read_progress(context)
+                returncode = self.local_file_process.poll()
+                if returncode is None:
+                    return {"RUNNING_MODAL"}
+                if returncode != 0:
+                    raise RuntimeError(self.local_file_process.error())
                 return self._finish(context)
             except Exception as error:
                 self._cleanup(context)
@@ -143,21 +156,28 @@ class TifLoadOperator(bpy.types.Operator):
             # A modal export can finish after the panel selection changed.
             self.import_settings = import_options(context.scene)
             self.prev_active_obj = context.active_object
-            if not self.import_settings["update_data"] or self.dataset_model.cache_option == "IN_RAM":
+            ram = self.dataset_model.cache_option == "IN_RAM"
+            if (not self.import_settings["update_data"] or (ram and bpy.app.background)
+                    or (not ram and generate_local_files(self.dataset_model, cached_only=True) is not None)):
                 return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
-            package_name = __package__.rsplit(".ui", 1)[0]
-            self.local_file_process = LocalFileProcess(
-                self.dataset_model,
-                blender_binary=bpy.app.binary_path,
-                package_name=package_name,
-            )
+            if ram:
+                from ..blender_state.in_memory import StreamingDataset
+                self.preview = StreamingDataset(context, self.dataset_model)
+                self.preview.begin_preview(self.import_settings["holder"], self.dataset_model)
+                context.scene.MiN_progress_str = "Loading first preview…"
+            else:
+                self.local_file_process = LocalFileProcess(
+                    self.dataset_model,
+                    blender_binary=bpy.app.binary_path,
+                    package_name=__package__.rsplit(".ui", 1)[0],
+                )
         except Exception as error:
             self._cleanup(context)
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
         context.window_manager.MiN_cancel_load_requested = False
         context.window_manager.MiN_load_running = True
-        self._timer = wm.event_timer_add(0.1, window=context.window)
+        self._timer = wm.event_timer_add(0.02 if ram else 0.1, window=context.window)
         wm.modal_handler_add(self)
         return {'RUNNING_MODAL'}
 
@@ -166,7 +186,7 @@ class TifLoadOperator(bpy.types.Operator):
 
 
 class TifLoadCancelOperator(bpy.types.Operator):
-    """Cancel resaving the microscopy dataset to local cache files [Esc]"""
+    """Cancel the current load [Esc]"""
 
     bl_idname = "microscopynodes.cancel_load"
     bl_label = "Cancel"
@@ -223,6 +243,17 @@ class ArrayOptionMenu(bpy.types.Menu):
             prop = layout.operator(ArrayOptionSelectOperator.bl_idname, text=array_option.ui_text, icon=array_option.icon)
             prop.ix = ix
 
+class RefreshMetadataOperator(Operator):
+    """Read the current URL's metadata again without reloading voxels"""
+    bl_idname = "microscopynodes.refresh_metadata"
+    bl_label = "Refresh Zarr metadata"
+
+    def execute(self, context):
+        from ..file_to_array.gui_adapter import refresh_metadata
+        refresh_metadata(context)
+        return {'FINISHED'} if context.scene.MiN_enable_ui else {'CANCELLED'}
+
+
 class SelectPathOperator(Operator):
     """Select file or directory"""
     bl_idname = "microscopynodes.select_path"
@@ -255,4 +286,4 @@ class SelectPathOperator(Operator):
         return {'RUNNING_MODAL'}
 
 
-CLASSES = [TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]
+CLASSES = [TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator, RefreshMetadataOperator]

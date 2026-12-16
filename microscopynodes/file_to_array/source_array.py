@@ -1,6 +1,7 @@
 import os
 import ssl
 import sys
+from functools import cache
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
@@ -34,9 +35,15 @@ def _s3_store(uri):
     return s3fs.S3Map(root=uri, s3=s3fs.S3FileSystem(anon=True), check=False)
 
 
+@cache
+def _macos_ssl_context():
+    # A stable context lets fsspec reuse its HTTPS connection pool.
+    return ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+
+
 def zarr_options(uri):
     """Use the macOS trust store when Blender ships without root certificates."""
     if (sys.platform == "darwin" and str(uri).startswith("https://")
             and Path("/etc/ssl/cert.pem").is_file()):
-        return {"storage_options": {"ssl": ssl.create_default_context(cafile="/etc/ssl/cert.pem")}}
+        return {"storage_options": {"ssl": _macos_ssl_context()}}
     return {}

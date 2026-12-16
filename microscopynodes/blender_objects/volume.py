@@ -133,6 +133,16 @@ class VolumeObject(ChannelObject):
             histmap.curves[0].points[ix].handle_type = 'VECTOR'
         return histnode
 
+    def update_histogram(self, ch, histogram):
+        nodes = self.object.data.materials[0].node_tree.nodes
+        old = nodes.get(f'[Histogram_{ch.identifier}]')
+        if old is not None:
+            new = self.draw_histogram(nodes, old.location, old.width, histogram)
+            name = old.name
+            new.label, new.parent = old.label, old.parent
+            nodes.remove(old)
+            new.name = name
+
     def update_material(self, mat, ch):
         nodes = mat.node_tree.nodes
         metadata = ch.import_for(self.min_type).metadata
@@ -142,13 +152,7 @@ class VolumeObject(ChannelObject):
             set_color_ramp_from_ch(ch, color_lut)
 
         if metadata:
-            histnode = nodes.get(f'[Histogram_{ch.identifier}]')
-            if histnode is not None:
-                new_histnode = self.draw_histogram(nodes, histnode.location, histnode.width, metadata['histogram'])
-                new_histnode.name = histnode.name
-                new_histnode.label = histnode.label
-                new_histnode.parent = histnode.parent
-                nodes.remove(histnode)
+            self.update_histogram(ch, metadata["histogram"])
 
         microscopy_shading = nodes.get(f'[microscopy_shading_{ch.identifier}]')
         if microscopy_shading is not None:

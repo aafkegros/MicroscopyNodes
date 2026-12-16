@@ -8,11 +8,11 @@ from mathutils import Matrix
 from ..blender_objects.holder import Holder
 from ..blender_objects.base import apply_volume_metadata
 from ..file_to_array import dataset_options
-from ..handle_blender_structs.keyframe_handling import holder_frame_socket
+from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds, holder_frame_socket
 from ..io.multiscale import (
     BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
-from ..io.volume import normalize_preview, preview_import
+from ..io.volume import NR_HIST_BINS, PREVIEW_SAMPLES, normalize_preview, preview_import, volume_metadata
 from ..ui.preferences import addon_preferences
 from . import streams
 
@@ -71,9 +71,11 @@ class ChannelStream:
         self.key = None
         self.last_view = None
         self.scale = None
+        self.refine = None
+        self.coarse = False
         self.error = None
 
-    def refresh(self, view, offset, budget, ratio, *, interactive=False):
+    def refresh(self, view, offset, budget, ratio, *, interactive=False, first=False):
         data = self.channel.data
         frame = min(data.frame_start + offset, data.frame_end)
         # A channel has one packed buffer shared between volume and surface.
@@ -101,6 +103,16 @@ class ChannelStream:
         except ViewBudgetExceeded as exc:
             self.error = str(exc)
             plan = None
+        self.coarse = False
+        # Only stage a coarse view if it saves actual source reads.
+        if first and plan and self.mode == "Multiscale" and plan.level is not self.levels[-1]:
+            try:
+                coarse = plan_view(self.levels[-1:], view, budget, ratio)
+                if coarse and len(coarse.blocks) < len(plan.blocks):
+                    plan = coarse
+                    self.coarse = True
+            except ViewBudgetExceeded:
+                pass
         key = (frame, plan.level.name, plan.blocks) if plan else ()
         self.last_view = state
         if self.key == key:
@@ -125,7 +137,8 @@ class ChannelStream:
             self.step = (1., 1., 1.)
             self.origin = (0., 0., 0.)
 
-        self.scale, metadata = normalize_preview(values, self.scale)
+        sample = not bpy.app.background and values.size > PREVIEW_SAMPLES
+        self.scale, metadata = normalize_preview(values, self.scale, sample=sample)
         if metadata is not None:
             for kind in ("volume", "surface"):
                 if getattr(self.channel.viz, kind):
@@ -133,6 +146,12 @@ class ChannelStream:
             for node in self.nodes:
                 apply_volume_metadata(node, metadata)
         self.values = values.ravel(order="F")
+        if self.coarse:
+            # The next timer tick requests the target level with its own range.
+            self.coarse = False
+            self.last_view = self.scale = None
+        elif metadata and sample and self.scale:
+            self.refine = (self.values, -1. if values.min() < 0 else 0.)
         self.shape = values.shape
         self.key = key
 
@@ -156,6 +175,7 @@ class StreamingDataset:
         if any(ch.viz.labelmask for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
         source = model.channels[0].data
+        self.parallel = source.source.startswith(("https://", "http://", "s3://"))
         options = dataset_options(source.source, source.source_axes_order or source.axes_order)
         for ch in model.channels:
             if ch.viz.volume or ch.viz.surface:
@@ -164,14 +184,50 @@ class StreamingDataset:
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
+    def begin_preview(self, holder, model):
+        """Plan without changing an existing holder or creating a placeholder."""
+        self.holder = holder
+        self.parallel = True
+        self.deadline = time.monotonic() + 120
+        self.frame_start, self.frame_end = dataset_frame_bounds(model)
+        if holder is None:
+            from .scene import Scene
+            scene = Scene(self.scene)
+            scene.resolve_auto_import_scale(model)
+            scale = float(model.channels[0].data.unit) / scene.output_scale
+            self.placement = Matrix.Scale(scale, 4)
+            extent = model.intermediate_bbox[2] * scale
+            self.placement.translation = -np.asarray(scene.scene_model.import_transform) * extent
+        self.refresh(interactive=True, store=False)
+
+    def poll_preview(self):
+        if any(c.pending for c in self.channels):
+            if time.monotonic() >= self.deadline:
+                raise TimeoutError("Timed out reading the initial preview")
+            self.refresh(interactive=True, store=False)
+        return all(c.pending is None for c in self.channels)
+
+    def cancel_preview(self):
+        streams.pool.release(self)
+        if streams.pool.limits:
+            # Drop any partial cache for this unregistered preview.
+            self.reader.configure(streams.pool.limits)
+        else:
+            streams.pool.close()
+
     def prepare(self, holder):
         self.holder = holder
+        if all(c.values is not None for c in self.channels):
+            # Recheck the evaluated transform and animation after attachment.
+            self.last_budget = None
+            return
         bpy.context.view_layer.update()
         # Read before committing to the mesh so a failed read leaves the
         # current holder and reader intact.
         self.refresh(interactive=False, store=False)
 
     def attach(self, dataset):
+        self.volume = dataset.volume
         for channel in self.channels:
             for kind in ("volume", "surface"):
                 if getattr(channel.channel.viz, kind):
@@ -189,12 +245,46 @@ class StreamingDataset:
             channel.values = None
             channel.apply_inputs()
 
-    def pump(self):
+    def refine_histogram(self):
+        # Run at lower priority than visible reads. No network access or ramp edits.
+        pool = streams.pool
+        channel = next((c for c in self.channels if c.refine is not None), None)
+        if channel is None or (pool.owner is not self and (pool.waiting or pool.owner)):
+            return
+        if not pool.acquire(self):
+            return
+        values, lower = channel.refine
+        try:
+            if self.reader.active is None:
+                self.reader.start_histogram(channel, values, lower, NR_HIST_BINS)
+                return
+            hist = self.reader.poll()
+        except Exception:
+            channel.refine = None
+            raise
+        if hist is None:
+            return
+        pool.release(self)
+        channel.refine = None
+        meta = volume_metadata(hist, lower, 1., channel.scale)
+        ch = channel.channel
+        for kind in ("volume", "surface"):
+            if getattr(ch.viz, kind):
+                getattr(ch.generated, kind).metadata = meta.copy()
+        if ch.viz.volume:
+            self.volume.update_histogram(ch, meta["histogram"])
+
+    def pump(self, *, initial=False, store=True):
         """Commit a complete view once. Never mix old and new channel results."""
         reader = self.reader
         pool = streams.pool
         pool.tick()
         batch = [(c, c.pending) for c in self.channels if c.pending is not None]
+        if pool.owner is self and isinstance(reader.active, ChannelStream):
+            if not batch:
+                self.refine_histogram()
+                return
+            pool.release(self)
         if pool.owner is self and reader.active is not None:
             # Superseding a view returns this dataset to the back of the queue.
             if len(batch) != len(reader.active) or any(
@@ -202,6 +292,7 @@ class StreamingDataset:
                 pool.release(self)
         if not batch:
             pool.release(self)
+            self.refine_histogram()
             return
 
         reads = [(plan, key[0], budget // 4)
@@ -209,6 +300,8 @@ class StreamingDataset:
         if not reads:
             pool.release(self)
             results = []
+        elif initial:
+            results = pool.read_initial(self, reads)
         else:
             if not pool.acquire(self):
                 return
@@ -228,20 +321,28 @@ class StreamingDataset:
         for channel, (key, _, plan) in batch:
             channel.apply(key, plan, next(samples) if plan is not None else None)
             channel.pending = None
-        self.store_samples()
+        if store:
+            self.store_samples()
 
     def refresh(self, *, interactive, store=True, budget=None):
         if not interactive:
             streams.pool.release(self)
         prefs = addon_preferences()
         deps = bpy.context.evaluated_depsgraph_get()
-        holder = self.holder.evaluated_get(deps)
-        _, frame = holder_frame_socket(holder)
+        if self.holder is None:
+            placement = self.placement
+            offset = max(0, min(self.scene.frame_current, self.frame_end) - self.frame_start)
+        else:
+            holder = self.holder.evaluated_get(deps)
+            placement = holder.matrix_world
+            _, frame = holder_frame_socket(holder)
+            offset = int(frame.value)
         if budget is None:
             budget = streams.budget_for(self)
+        initial = not interactive and not store and self.parallel
         self.last_budget = budget
         for channel in self.channels:
-            matrix = holder.matrix_world @ Matrix(channel.channel.data.affine)
+            matrix = placement @ Matrix(channel.channel.data.affine)
             view = None
             if prefs.ram_view == "CAMERA":
                 view = camera_filter(self.scene, deps, matrix)
@@ -253,11 +354,11 @@ class StreamingDataset:
                     channel.pending = channel.last_view = None
                     continue
             previous_view = channel.last_view
-            channel.refresh(view, int(frame.value), budget, prefs.ram_pixel_ratio,
-                            interactive=interactive)
+            channel.refresh(view, offset, budget, prefs.ram_pixel_ratio,
+                            interactive=interactive or initial, first=interactive and not store)
             if interactive and previous_view != channel.last_view:
                 self.fast_until = time.monotonic() + .5
-        if interactive:
-            self.pump()
+        if interactive or initial:
+            self.pump(initial=initial, store=store)
         elif store:
             self.store_samples()

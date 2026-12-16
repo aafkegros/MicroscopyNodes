@@ -283,3 +283,41 @@ def test_zarr_scene_group_points_to_its_images(tmp_path):
     assert scene.MiN_enable_ui
     assert scene.MiN_axes_order == "yx"
     assert scene.MiN_x_size == 0.5
+
+
+@pytest.mark.parametrize("version", ["0.4", "0.5"])
+def test_remote_metadata_revisit_and_refresh(tmp_path, monkeypatch, version):
+    from microscopynodes.file_to_array import gui_adapter as gui, source_array
+
+    uri = f"https://example.invalid/{version}.zarr"
+    axes = [axis("t", "time", "second"), *CZYX_AXES]
+    levels = [level("0", (3, 2, 4, 8, 8), [1, 1, 1, 1, 1]),
+              level("1", (3, 2, 4, 4, 4), [1, 1, 1, 2, 2])]
+    path = write_multiscale(tmp_path / "image.zarr", axes, levels, version=version)
+    opens = []
+
+    def open_group(self, source):
+        opens.append(source)
+        return zarr.open_group(path, mode="r")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Reopened a level instead of using the prefetched arrays")
+
+    monkeypatch.setattr(gui, "_DATASET_OPTIONS_CACHE", {})
+    monkeypatch.setattr(gui, "_ACTIVE_DATASET_OPTIONS_KEY", None)
+    monkeypatch.setattr(gui.ZarrLoader, "open_zarr", open_group)
+    monkeypatch.setattr(source_array, "open_source_array", unexpected)
+    monkeypatch.setattr(zarr, "open_array", unexpected)
+    scene = load(uri)
+    assert scene.MiN_enable_ui and len(scene.MiN_array_options) == 2
+    assert gui.channel_data_model(0).frame_end == 2
+    scene.MiN_input_file = ""
+    scene.MiN_input_file = uri
+    assert opens == [uri]
+    scene.MiN_selected_array_option = "0"
+    zarr.open_group(path, mode="r+")["0"].resize((3, 2, 4, 16, 16))
+    assert bpy.ops.microscopynodes.refresh_metadata() == {"FINISHED"}
+    assert opens == [uri, uri]
+    assert scene.MiN_selected_array_option == "0"
+    assert scene.MiN_array_options[0].shape() == [3, 2, 4, 16, 16]
+    scene.MiN_input_file = ""
