@@ -243,17 +243,6 @@ class ArrayOptionMenu(bpy.types.Menu):
             prop = layout.operator(ArrayOptionSelectOperator.bl_idname, text=array_option.ui_text, icon=array_option.icon)
             prop.ix = ix
 
-class RefreshMetadataOperator(Operator):
-    """Read the current URL's metadata again without reloading voxels"""
-    bl_idname = "microscopynodes.refresh_metadata"
-    bl_label = "Refresh Zarr metadata"
-
-    def execute(self, context):
-        from ..file_to_array.gui_adapter import refresh_metadata
-        refresh_metadata(context)
-        return {'FINISHED'} if context.scene.MiN_enable_ui else {'CANCELLED'}
-
-
 class SelectPathOperator(Operator):
     """Select file or directory"""
     bl_idname = "microscopynodes.select_path"
@@ -286,4 +275,4 @@ class SelectPathOperator(Operator):
         return {'RUNNING_MODAL'}
 
 
-CLASSES = [TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator, RefreshMetadataOperator]
+CLASSES = [TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]

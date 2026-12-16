@@ -20,9 +20,8 @@ For **local files**, you can use the file explorer {{ svg("file_folder") }}.
 
 {{ svg("error") }} With OME-Zarr URLs/folders, **copy the address directly** into the field. OME-Zarr links are not clickable. If the metadata does not populate, check out our tips for [troubleshooting OME-Zarr](./ome_zarr_troubleshooting.md).
 
-Microscopy Nodes remembers remote Zarr metadata for each URL during the Blender
-session. If the source changes, use the **Refresh Zarr metadata** icon above **On load**
-to reread its scales, channels and dimensions. This refreshes the panel only.
+Microscopy Nodes reads fresh metadata whenever you enter a source path.
+If a dataset changes at the same URL, re-enter the URL to update the panel.
 Use **Reload** with **Update Data** to replace the displayed voxels.
 
 !!! example "Example OME-Zarr datasets:"

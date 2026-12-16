@@ -5,7 +5,7 @@ import bpy
 from .arrayoptions import DYNAMIC, default_scale, selected_array_option, selected_index
 from .rescaling import with_default_rescalings
 from .tif import TifLoader
-from .zarr import ZarrLoader, remote_zarr
+from .zarr import ZarrLoader
 from ..handle_blender_structs.progress_handling import log
 from ..handle_blender_structs.units import unit_name
 
@@ -13,8 +13,7 @@ LOADERS = [
     ((".tif", ".TIF", ".tiff", ".TIFF"), TifLoader),
     ((".zarr",), ZarrLoader),
 ]
-_DATASET_OPTIONS_CACHE = {}
-_ACTIVE_DATASET_OPTIONS_KEY = None
+_ACTIVE_OPTIONS = {}
 
 
 def _is_syncing_path(scene):
@@ -33,52 +32,31 @@ def get_loader(path=None):
 def dataset_options(path=None, axes_order=None, refresh=False, metadata=None):
     path = str(path or bpy.context.scene.MiN_input_file)
     cache_key = (path, axes_order)
-    if not refresh and cache_key in _DATASET_OPTIONS_CACHE:
-        return _DATASET_OPTIONS_CACHE[cache_key]
+    if not refresh and cache_key in _ACTIVE_OPTIONS:
+        return _ACTIVE_OPTIONS[cache_key]
     loader = get_loader(path)
     if loader is None:
         return []
-    options = with_default_rescalings(loader.native_options(path, axes_order=axes_order, metadata=metadata))
-    _DATASET_OPTIONS_CACHE[cache_key] = options
-    return options
+    return with_default_rescalings(loader.native_options(path, axes_order=axes_order, metadata=metadata))
 
 
 def selected_dataset_model():
-    path = str(bpy.context.scene.MiN_input_file)
-    options = None
-    if _ACTIVE_DATASET_OPTIONS_KEY is not None and _ACTIVE_DATASET_OPTIONS_KEY[0] == path:
-        options = _DATASET_OPTIONS_CACHE.get(_ACTIVE_DATASET_OPTIONS_KEY)
-    if options is None:
-        options = dataset_options(path)
+    options = dataset_options()
     if not options:
         return None
     return options[selected_index(bpy.context.scene, len(options))]
 
 
-def refresh_metadata(context):
-    """Invalidate the URL and all of its axis overrides."""
-    scene = context.scene
-    path = scene.MiN_input_file
-    for key in list(_DATASET_OPTIONS_CACHE):
-        if key[0] == path:
-            del _DATASET_OPTIONS_CACHE[key]
-    _load_path(context, refresh=True)
-
-
 def change_path(self, context):
-    _load_path(context)
-
-
-def _load_path(context, refresh=False):
     from ..ui.preferences import addon_preferences
 
     scn = context.scene
+    _ACTIVE_OPTIONS.clear()
     # Keep an explicit reload target while changing the source. Clearing the
     # path or the Reload field starts an independent import.
     if not scn.MiN_input_file.strip():
         scn.property_unset("MiN_reload")
-    previous = {ch.ix: ch.to_channelviz() for ch in scn.MiN_channelList} if scn.MiN_reload or refresh else {}
-    selection = scn.MiN_selected_array_option if refresh and scn.MiN_array_options else None
+    previous = {ch.ix: ch.to_channelviz() for ch in scn.MiN_channelList} if scn.MiN_reload else {}
     scn["_MiN_syncing_input_file"] = True
     try:
         scn.MiN_channel_nr = 0
@@ -94,16 +72,14 @@ def _load_path(context, refresh=False):
         scn.MiN_array_options.clear()
         log("")
         try:
-            loader = get_loader(scn.MiN_input_file)
+            path = scn.MiN_input_file
+            loader = get_loader(path)
             if loader is None:
                 return
-            path = scn.MiN_input_file
-            options = _DATASET_OPTIONS_CACHE.get((path, None)) if remote_zarr(path) else None
-            if not options:
-                # Keep source metadata editable even if model validation fails.
-                metadata = loader.metadata(path)
-                scn.MiN_axes_order = metadata["axes_order"]
-                options = dataset_options(path, refresh=True, metadata=metadata)
+            # Keep source metadata editable even if model validation fails.
+            metadata = loader.metadata(path)
+            scn.MiN_axes_order = metadata["axes_order"]
+            options = dataset_options(path, metadata=metadata)
         except Exception as e:
             print(e)
             log(f"Error loading file: {e}")
@@ -117,12 +93,9 @@ def _load_path(context, refresh=False):
                 if channel.data.ix in previous:
                     channel.viz = previous[channel.data.ix].model_copy(update={"name": channel.viz.name})
         _fill_array_options(options, scn)
-        if selection and selection.isdigit() and int(selection) < len(options):
-            scn.MiN_selected_array_option = selection
-        else:
-            scn.MiN_selected_array_option = default_scale(scn)
+        scn.MiN_selected_array_option = default_scale(scn)
         _set_active_options(scn.MiN_input_file, _source_axes_order(options[-1]), options)
-        _apply_dataset_to_scene(options[selected_index(scn, len(options))], scn)
+        _apply_dataset_to_scene(options[-1], scn)
         scn.MiN_enable_ui = True
     finally:
         scn["_MiN_syncing_input_file"] = False
@@ -287,6 +260,7 @@ def _channel_axis_ix(axes_order):
 
 
 def _set_active_options(path, axes_order, options):
-    global _ACTIVE_DATASET_OPTIONS_KEY
-    _ACTIVE_DATASET_OPTIONS_KEY = (str(path), axes_order)
-    _DATASET_OPTIONS_CACHE[_ACTIVE_DATASET_OPTIONS_KEY] = options
+    # The panel requests the current source, the RAM reader also supplies axes.
+    _ACTIVE_OPTIONS.clear()
+    _ACTIVE_OPTIONS[(str(path), None)] = options
+    _ACTIVE_OPTIONS[(str(path), axes_order)] = options
