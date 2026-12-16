@@ -75,16 +75,24 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         default = str(Path('~', '.microscopynodes').expanduser()),
         subtype = 'DIR_PATH',
     )
+    def change_storage(self, context):
+        from ..file_to_array.arrayoptions import default_scale
+
+        scene = context.scene
+        if scene and getattr(scene, "MiN_array_options", None):
+            scene.MiN_selected_array_option = default_scale(scene, self)
+
     cache_option: bpy.props.EnumProperty(
         name = "Data storage",
         items=[
-            ("TEMPORARY", "Temporary","See the current temp path in Addon Preferences" ,"", 0),
-            ("PATH", "Path", "","", 1),
-            ("IN_RAM", "In RAM", "Stream visible Dask blocks for volumes and surfaces without creating files", "", 3),
-            ("WITH_PROJECT", "With Project","", "", 2),
-        ], 
+            ("IN_RAM", "Cache in RAM", "Stream visible Dask blocks for volumes and surfaces without creating files", "CON_TRANSFORM_CACHE", 3),
+            ("TEMPORARY", "Cache in temporary files", "See the temporary folder in Add-on Preferences", "FILE_HIDDEN", 0),
+            ("PATH", "Cache at Path", "Choose where to store the cache files", "FILE_NEW", 1),
+            ("WITH_PROJECT", "Cache with Blender project", "Store the cache beside the saved .blend file", "FILE_NEW", 2),
+        ],
         description="Choose file storage or a session-only in-memory preview",
-        default='TEMPORARY',
+        default='IN_RAM',
+        update=change_storage,
     )
 
     ram_pixel_ratio: bpy.props.FloatProperty(
@@ -168,7 +176,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 extra_channel_slots=2,
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
-                cache_option="TEMPORARY",
+                cache_option="IN_RAM",
                 ram_pixel_ratio=1.0, ram_limit_mib=512, ram_view="VIEWPORT",
                 cache_path=str(Path("~", "microscopynodes_cache").expanduser()),
                 channels=[default_channel(ix) for ix in range(8)],

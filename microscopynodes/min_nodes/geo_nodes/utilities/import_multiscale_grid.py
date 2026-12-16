@@ -1,8 +1,27 @@
 """Build the packed XYZ branch of the shared grid importer."""
 from nodebpy import geometry as g
+from nodebpy.builder import CustomGeometryGroup
 
 
-def sample_volume(holder, vertex_offset, size, origin, step, grid_name):
+class PackedVolume(CustomGeometryGroup):
+    _name = "Unpack Microscopy Volume"
+
+    def __init__(self, holder, vertex_offset, size, grid_name):
+        super().__init__(Holder=holder, **{
+            "Vertex Offset": vertex_offset, "Grid Name": grid_name,
+            **dict(zip(("Size X", "Size Y", "Size Z"), size)),
+        })
+
+    def _build_group(self, tree):
+        tree._arrange = "simple"
+        holder = tree.inputs.object("Holder")
+        offset = tree.inputs.integer("Vertex Offset", 0, min_value=0)
+        size = [tree.inputs.integer("Size " + axis, 1, min_value=1) for axis in "XYZ"]
+        name = tree.inputs.string("Grid Name", default_value="data")
+        sample_volume(holder, offset, size, name) >> tree.outputs.geometry("Volume")
+
+
+def sample_volume(holder, vertex_offset, size, grid_name):
     topology = g.CubeGridTopology(
         resolution_x=size[0], resolution_y=size[1], resolution_z=size[2],
         bounds_min=(0., 0., 0.), bounds_max=g.CombineXYZ(*size).o.vector,
@@ -25,5 +44,4 @@ def sample_volume(holder, vertex_offset, size, origin, step, grid_name):
         index=g.IntegerMath.modulo(index, 3).o.value, items=[xyz.x, xyz.y, xyz.z],
     ).o.output
     grid = g.FieldToGrid.float(topology=topology, items={"Data": value}).node.outputs["Data"]
-    local = g.CombineTransform(translation=origin, scale=step).o.transform
-    return g.StoreNamedGrid.float(name=grid_name, grid=grid).o.volume, local
+    return g.StoreNamedGrid.float(name=grid_name, grid=grid).o.volume

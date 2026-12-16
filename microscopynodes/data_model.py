@@ -82,6 +82,7 @@ class ChannelDataModel(BaseModel):
     source: str  # URI of the data
     internal_path: str | None = None # path inside container sources such as zarr
     min_rescale_xyz: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    _source_chunk_bytes: int = PrivateAttr(default=0)
     _source_array_cache: Any = PrivateAttr(default=None)
     _data_cache: Any = PrivateAttr(default=None) # check if necessary?
     _mask_cache: Any = PrivateAttr(default=None)
@@ -131,6 +132,7 @@ class ChannelDataModel(BaseModel):
             from .file_to_array.source_array import open_source_array
 
             data = open_source_array(self.source, self.internal_path)
+            self._source_chunk_bytes = int(np.prod(data.chunksize)) * data.dtype.itemsize
             data = self._stride_rescale(data)
             self._source_array_cache = data
         return self._source_array_cache

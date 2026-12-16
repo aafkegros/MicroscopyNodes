@@ -482,3 +482,172 @@ def test_single_channel_zarr_without_channel_axis(tmp_path):
         np.testing.assert_array_equal(result[0], values.T)
     finally:
         reader.close()
+
+
+def test_scale_menu_and_live_mode_switch():
+    from microscopynodes.file_to_array import get_array_options, selected_array_option
+    from microscopynodes.ui.preferences import MicroscopyNodesPreferences
+
+    scene = bpy.context.scene
+    prefs = addon_preferences()
+    old = prefs.cache_option, prefs.ram_view
+    try:
+        prefs.cache_option, prefs.ram_view = "IN_RAM", "NONE"
+        scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
+        assert scene.MiN_selected_array_option == "DYNAMIC"
+        assert selected_array_option().identifier == 2
+        assert get_array_options(scene, bpy.context)[0][:2] == ("DYNAMIC", "Dynamic Data Scale")
+        for storage in ("TEMPORARY", "PATH", "WITH_PROJECT"):
+            prefs.cache_option = storage
+            # The test runner's fallback preferences have no RNA update callbacks.
+            if not isinstance(prefs, bpy.types.AddonPreferences):
+                MicroscopyNodesPreferences.change_storage(prefs, bpy.context)
+            assert scene.MiN_selected_array_option == "2"
+            assert [item[0] for item in get_array_options(scene, bpy.context)] == ["0", "1", "2"]
+            prefs.cache_option = "IN_RAM"
+            if not isinstance(prefs, bpy.types.AddonPreferences):
+                MicroscopyNodesPreferences.change_storage(prefs, bpy.context)
+            assert scene.MiN_selected_array_option == "DYNAMIC"
+
+        scene.MiN_selected_array_option = "1"
+        for ch in scene.MiN_channelList:
+            ch.volume = ch.surface = ch.ix == 0
+            ch.labelmask = False
+        assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+        session = _streams[-1]
+        stream, = session.channels
+        volume, surface = [node.inputs["Scale Mode"] for node in stream.nodes]
+        assert not volume.hide and not surface.hide
+        assert volume.default_value == surface.default_value == "Static Scale"
+        assert stream.key[1] == "s1" and stream.shape == (3, 3, 3)
+        surface.default_value = "Multiscale"
+        session.refresh(interactive=False)
+        assert volume.default_value == "Multiscale"
+        assert stream.key[1] == "s0" and stream.shape == (5, 5, 5)
+        volume.default_value = "Static Scale"
+        session.refresh(interactive=False)
+        assert surface.default_value == "Static Scale"
+        assert stream.key[1] == "s1" and stream.shape == (3, 3, 3)
+    finally:
+        stop_streams()
+        prefs.cache_option, prefs.ram_view = old
+
+
+def test_generated_scale_worker_matches_initial_read():
+    import time
+    from microscopynodes.file_to_array import dataset_options, rescale_dataset
+    from microscopynodes.io.preview_process import PreviewProcess
+
+    source = dataset_options(str(Path(__file__).parent / "test_data/5D_5cube.zarr"))[0]
+    data = rescale_dataset(source, (2, 4, 1), 3).channels[0].data
+    level = Level.from_channel(data, data)
+    assert level.name != Level.from_channel(source.channels[0].data, data).name
+    plan = plan_view([level], None, 1 << 20, 1.)
+    expected = plan.read(1, BlockCache(), 0)
+    assert expected.shape == (3, 2, 5)
+    reader = PreviewProcess()
+    try:
+        reader.start(object(), [(plan, 1, 1 << 16)])
+        deadline = time.monotonic() + 10
+        while (result := reader.poll()) is None:
+            assert time.monotonic() < deadline
+            time.sleep(.005)
+        np.testing.assert_array_equal(result[0], expected)
+    finally:
+        reader.close()
+
+
+def test_dynamic_native_preference_and_zoom_hysteresis():
+    from microscopynodes.io.multiscale import plan_dynamic
+
+    fine, coarse = [Level(str(n), da.zeros((1, n, n, 8), chunks=(1, 8, 8, 2)),
+                          (128/n, 128/n, 1.), (0,)*3, 512) for n in (128, 64)]
+
+    def select(pixels, previous=None):
+        return plan_dynamic([fine, coarse], view(128, pixels), 32 << 20, 1, previous).level
+
+    assert select(128) is fine
+    assert select(64) is coarse
+    assert select(67, coarse) is coarse
+    assert select(74, coarse) is fine
+    sampled = select(32)
+    assert sampled.step == (4, 4, 2)
+    assert select(34, sampled).stride == (2, 2, 2)
+    assert select(36, sampled) is coarse
+    assert select(17, sampled).stride == (2, 2, 2)
+    assert select(16, sampled).stride == (4, 4, 4)
+
+
+def test_dynamic_budget_caps_decode_batch_and_preserves_static():
+    from microscopynodes.io.multiscale import plan_dynamic
+
+    level = Level("tiff", da.zeros((1, 512, 512, 32), chunks=(1, 512, 512, 1)),
+                  (1,)*3, (0,)*3, 512*512*2)
+    budget = 16 << 20
+    with pytest.raises(ViewBudgetExceeded):
+        plan_view([level], None, budget, 1)
+    plan = plan_dynamic([level], None, budget, 1)
+    assert plan.level.stride == (4, 4, 4)
+    assert plan.level.block_bytes == level.block_bytes
+    assert plan.batch_size == 18
+    assert np.prod(plan.hi)*24 + plan.batch_size*level.block_bytes <= budget*3//4
+    with pytest.raises(ViewBudgetExceeded):
+        plan_dynamic([level], None, level.block_bytes, 1)
+
+
+@pytest.mark.parametrize("kind", ["tif", "zarr"])
+def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
+    import time
+    import tifffile
+    import zarr
+    from microscopynodes.data_model import ChannelDataModel
+    from microscopynodes.io.multiscale import plan_dynamic
+    from microscopynodes.io.preview_process import PreviewProcess
+
+    path = tmp_path / ("image." + kind)
+    raw = np.arange(11*35*49, dtype="u2").reshape(11, 35, 49)
+    if kind == "tif":
+        tifffile.imwrite(path, raw, photometric="minisblack", tile=(16, 16))
+    else:
+        zarr.open_group(str(path), mode="w").create_array("s0", data=raw, chunks=(3, 7, 9))
+    data = ChannelDataModel(dataset_resolution=0, ix=0, axes_order="zyx", source=str(path),
+                            internal_path="s0" if kind == "zarr" else None, unit=1.)
+    level = Level.from_channel(data, data)
+    reader = PreviewProcess()
+    try:
+        for pixels in (16, 8, 64, 16):
+            plan = plan_dynamic([level], view(64, pixels), 1 << 20, 1)
+            stride = 64 // pixels
+            expected = raw[::stride, ::stride, ::stride].T
+            assert plan.level.stride == (stride,)*3
+            np.testing.assert_array_equal(plan.read(0, BlockCache(), 0), expected)
+            reader.start(object(), [(plan, 0, 1 << 18)])
+            deadline = time.monotonic() + 10
+            while (result := reader.poll()) is None:
+                assert time.monotonic() < deadline
+                time.sleep(.005)
+            np.testing.assert_array_equal(result[0], expected)
+    finally:
+        reader.close()
+
+
+def test_dynamic_pan_keeps_global_sample_alignment():
+    from microscopynodes.io.multiscale import plan_dynamic
+
+    data = np.arange(53*21*9, dtype='u2').reshape(53, 21, 9)
+    level = Level("shifted", da.from_array(data[None], chunks=(1, 7, 5, 3)),
+                  (1, 1, 1), (12., 0., 0.), 210)
+    cache = BlockCache()
+    plans = []
+    for pos in (12, 24, 40):
+        camera = view(16, 4)
+        camera.clip[0, 3] -= 2*pos/16
+        plan = plan_dynamic([level], camera, 1 << 20, 1)
+        assert plan.level.stride == (4, 4, 4)
+        assert plan.level.offset == level.offset
+        roi = tuple(slice(a, b) for a, b in zip(plan.lo, plan.hi))
+        actual = plan.read(0, cache, 1 << 18)
+        np.testing.assert_array_equal(actual, data[::4, ::4, ::4][roi])
+        plans.append(plan)
+    assert plans[0].lo[0] < plans[1].lo[0] < plans[2].lo[0]
+    assert set(plans[0].blocks) & set(plans[1].blocks)

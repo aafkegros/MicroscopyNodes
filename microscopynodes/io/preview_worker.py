@@ -41,15 +41,19 @@ def main():
     def prepare(job):
         channel = job["channel"]
         name = job["name"]
-        key = channel, name
-        if key not in levels:
-            source = job["source"], job["path"]
+        source = job["source"], job["path"]
+        # Keep just one Dask graph per channel and source level. Sample
+        # cache keys still include the stride, so zooming back is safe.
+        key = channel, source
+        if key not in levels or levels[key].name != name:
             if source not in sources:
                 sources[source] = open_source_array(*source)
             array = as_txyz(sources[source], job["axes"], channel)
+            stride = job.get("stride", (1, 1, 1))
+            array = array[:, ::stride[0], ::stride[1], ::stride[2]]
             levels[key] = Level(name, array, (1.,)*3, (0.,)*3, 0)
         plan = Plan(levels[key], job["lo"], job["hi"],
-                    tuple(map(tuple, job["blocks"])), 0.)
+                    tuple(map(tuple, job["blocks"])), 0., job["batch_size"])
         cache = caches.setdefault(channel, BlockCache())
         return plan, job["frame"], cache, job["limit"]
 

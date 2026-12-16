@@ -3,6 +3,7 @@ import textwrap
 import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
+from ..file_to_array.arrayoptions import DYNAMIC
 from .preferences import addon_preferences
 
 def wrapped(text, width, ui_scale):
@@ -35,17 +36,19 @@ class TIFLoadPanel(bpy.types.Panel):
         row.prop(bpy.context.scene, 'MiN_input_file', text= '')
         row.operator("microscopynodes.select_path", text="", icon='FILEBROWSER')
 
-        
-        
-        if bpy.context.scene.MiN_selected_array_option != "" and len(bpy.context.scene.MiN_array_options) != 0:
+        prefs = addon_preferences(context)
+        option = selected_array_option()
+        if option is not None:
             row = source_col.row(align=True)
-            row.prop(bpy.context.scene, 'MiN_selected_array_option')
-            row.enabled = True
-            if len(bpy.context.scene.MiN_array_options) == 0:
-                row.enabled = False
-            if selected_array_option().is_rescaled:
-                row.prop(bpy.context.scene, 'MiN_pixel_sizes_are_rescaled', icon="FIXED_SIZE", icon_only=True)
-            # col.menu(menu='SCENE_MT_ArrayOptionMenu', text=selected_array_option().ui_text)
+            row.prop(scn, "MiN_selected_array_option", text="")
+            if option.is_rescaled and scn.MiN_selected_array_option != DYNAMIC:
+                row.prop(scn, "MiN_pixel_sizes_are_rescaled", icon="FIXED_SIZE", icon_only=True)
+
+        storage = prefs.cache_option if scn.MiN_enable_ui and option is not None else None
+        if storage:
+            row = source_col.row(align=True)
+            row.prop(prefs, "cache_option", text="")
+
         source_col.enabled = data_inputs_enabled
         
         
@@ -62,8 +65,8 @@ class TIFLoadPanel(bpy.types.Panel):
             size_fields = [("x", "MiN_x_size"), ("y", "MiN_y_size")]
         size_fields.append(("z", "MiN_z_size"))
 
-        option = selected_array_option()
-        rescaled = option is not None and option.is_rescaled and scn.MiN_pixel_sizes_are_rescaled
+        rescaled = (option is not None and scn.MiN_selected_array_option != DYNAMIC
+                    and option.is_rescaled and scn.MiN_pixel_sizes_are_rescaled)
         for axis, prop in size_fields:
             label = f"{axis} pixel size"
             if rescaled:
@@ -171,26 +174,22 @@ class TIFLoadPanel(bpy.types.Panel):
         )
         on_load_split.enabled = settings_inputs_enabled
 
-        row = box.row(align=True)
-        row.label(text="Data Storage:", icon="FILE_FOLDER")
-        row.prop(addon_preferences(context), 'cache_option', text="", icon="NONE", emboss=True)
-        row.enabled = data_inputs_enabled
-
-        prefs = addon_preferences(context)
-        if prefs.cache_option == "IN_RAM":
+        if storage == "IN_RAM":
             settings = box.column(align=True)
-            settings.prop(prefs, "ram_pixel_ratio")
+            settings.enabled = data_inputs_enabled
+            if scn.MiN_selected_array_option == DYNAMIC:
+                settings.prop(prefs, "ram_pixel_ratio")
             settings.prop(prefs, "ram_limit_mib")
             settings.prop(prefs, "ram_view")
             if reload_object_is_valid:
                 box.label(text="Clear Reload to start a new RAM import", icon="INFO")
             if any(ch.labelmask for ch in scn.MiN_channelList):
                 box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
-        if prefs.cache_option == 'PATH':
+        if storage == 'PATH':
             row = box.row()
-            row.prop(addon_preferences(context), 'cache_path', text="")
+            row.prop(prefs, 'cache_path', text="")
             row.enabled = data_inputs_enabled
-        if addon_preferences().cache_option == 'WITH_PROJECT' and bpy.path.abspath('//') == '':
+        if storage == 'WITH_PROJECT' and bpy.path.abspath('//') == '':
             row = box.row()
             row.label(text = "Don't forget to save your blend file :)")
 

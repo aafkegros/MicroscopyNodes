@@ -27,13 +27,98 @@ For **local files**, you can use the file explorer {{ svg("file_folder") }}.
 
 ## 2. Select scale *(optional)*
 
-Microscopy Nodes **automatically** selects the smallest scale of data available. 
+**Cache in RAM** starts with **Dynamic Data Scale**. Choose a specific scale
+for a fixed resolution. Switching to file storage hides Dynamic Data Scale
+and selects the smallest scale. Switching back restores Dynamic Data Scale.
 
 If the source data is larger than **1 GiB per timepoint**, Microscopy Nodes automatically offers additional downscaled versions. This applies to both **TIFF** and **OME-Zarr** sources. For OME-Zarr, any multiscale levels already stored in the source are shown as well.
 
 ![example scales](<../figures/tutorials/Screenshot 2025-07-02 at 18.07.14.png>)
 
-Any scale with a volume icon  {{ svg("outliner_data_volume") }} will easily work in any part of Blender. The `1` icon is of a size where a single channel will definitely work. For larger datasets, check out the [large data tutorial](./large_data.md).
+For larger datasets, check out the [large data tutorial](./large_data.md).
+
+### Data Storage
+
+Once the source is ready, choose **Data Storage** directly below **Scale**. The RAM controls and custom cache path appear under **On load**, below the **Load** button.
+
+- Temporary
+  > Puts the data in a temporary file, you can check the temporary path in the [preferences](./preferences.md)
+- Path
+  > Gives a field to put in a location.
+- With Project
+  > Will create a folder next to the project location. Requires that the project is saved
+
+- Cache in RAM (default)
+  > Streams Dask blocks for volumes and surfaces directly into Blender. No VDB or histogram files are created.
+
+### Cache in RAM
+
+For a fresh import, leave Reload empty and deselect label masks.
+
+**Dynamic Data Scale** prefers native pyramid levels. If the coarsest level
+still has more detail than the view needs, or no native level fits in RAM,
+the reader samples that level at intervals of 2, 4, 8 and so on. This also
+works for single-resolution TIFF and Zarr images. With culling off, only
+the RAM limit drives the choice. **Static Scale** keeps the chosen scale
+fixed while still applying culling and the RAM limit.
+
+Sampling starts at the same voxel as you pan. The reader allows a 10% margin
+when zooming in to avoid switching back and forth near a resolution boundary.
+Sampling skips voxels without averaging, so fine structures can disappear at
+coarse scales. Smaller previews may still require decoding every visible chunk.
+
+* **Pixels per Voxel** targets the projected size of a voxel near the center
+  of the visible blocks. Try 1 for detail or 2 for a faster preview.
+* **RAM Limit (MiB)** sets an estimated streaming budget per dataset. Enabled
+  channels split it equally. A quarter is reserved for recently used blocks.
+  The reader reduces the Dask batch size so that the dense sample buffers and
+  the full source chunks being decoded fit the remaining estimate. Blender,
+  Dask task overhead, generated surfaces and GPU allocations can use additional
+  memory. When no level fits, the preview clears until you zoom in or raise the limit.
+* **Culling** follows the largest 3D viewport in the loading window, the
+  active camera, or the whole dataset with Off. In background mode Viewport
+  uses the whole dataset. Camera uses the render resolution and clip planes.
+  Offscreen data can affect lighting and surfaces, so consider Off for a final render.
+
+The RAM controls apply live to active RAM imports. Moving the view selects
+intersecting source blocks before Dask computes them. Whole chunks are read
+at boundaries. After the initial import, interactive reads run in a separate
+Python process using Blender's bundled interpreter. Dask schedules missing
+blocks across channels together, up to 32 blocks per batch. For HTTP and S3
+sources, up to 16 tasks can run at once across all selected channels, even
+when only one channel is enabled. Local reads use up to four tasks.
+The worker transfers the
+changed channels in one shared memory buffer. The holder updates once when
+the whole batch is ready. A cancelled or failed read discards the batch,
+so no partial channel update appears. The last preview stays visible while
+reading. Fully cached selections skip the 40 ms settling delay. During
+navigation Blender checks for changes every 10 ms, subject to its event loop.
+Moving within the same blocks keeps an active read. Changing the selection
+discards the old result and stops further work between Dask batches. A read
+already in progress can finish and populate the cache. If the worker has
+not acknowledged cancellation after one second, Blender stops it and starts
+a fresh worker when needed. No temporary sample files are
+written. Initial loading, background mode and render-time frame changes are
+synchronous. Mesh updates and Geometry Nodes evaluation can still pause the UI.
+Contrast uses the first visible data, so later brighter samples may clip.
+
+Each channel uses **Import Multiscale Grid** in the volume and surface trees.
+Its **Scale Mode** menu switches between **Multiscale** and **Static Scale**.
+The volume and surface share this setting per channel. Static Scale returns
+to the scale chosen at import, or the smallest scale for a Dynamic Data Scale import.
+Its **Source** menu defaults to **VDB** for file imports. The loader sets it
+to **In RAM** for streaming. Changing the menu alone does not start a stream
+or generate a file. In RAM mode, the holder stores three consecutive
+float32 intensities per vertex in XYZ order. Each channel starts at a new
+vertex and shares this buffer between its volume and surface. The holder
+passes the samples through its Geometry Nodes bundle and displays one point
+at the origin so intensities do not affect viewport framing. Keep the
+holder modifier enabled and avoid Edit Mode on the holder. Its underlying
+vertices are data and change as you navigate.
+The stream runs for the current session only. Saving a blend can retain the
+current samples but does not restore streaming. Use file storage for reloads.
+
+The storage choice and default slicing mode persist in the add-on preferences.
 
 ## 3. Check metadata
 
@@ -90,7 +175,7 @@ Defaults can be changed in the [preferences](./preferences.md).
 ## 5. Extra import settings (optional)
 These settings are below the **Load** button. Most users can leave them at their defaults for a first load.
 
-![On-load scene and slicing controls followed by Data Storage](<../figures/on load settings.png>)
+![On-load scene and slicing controls](<../figures/on load settings.png>)
 
 The panel is ordered as follows:
 
@@ -100,73 +185,7 @@ The panel is ordered as follows:
 2. **On load – Slicing**
     - {{ svg("geometry_nodes") }} **Geometry** adds a **Mask Grid** or **Mask Mesh** node to each loaded data object. This supports arbitrary masks and sparse reloading, but its voxelized boundaries can look stepped.
     - {{ svg("material") }} **Shader** clips the rendered material with the Slice Cube. It gives a clean box boundary but does not mask the underlying data.
-3. **Data Storage** chooses how to load the selected channels.
 
-- Temporary (Default)
-  > Puts the data in a temporary file, you can check the temporary path in the [preferences](./preferences.md)
-- Path
-  > Gives a field to put in a location. 
-- With Project
-  > Will create a folder next to the project location. Requires that the project is saved
-
-- In RAM
-  > Streams Dask blocks for volumes and surfaces directly into Blender. No VDB or histogram files are created.
-
-### In RAM
-
-Choose **In RAM** for a fresh import. Leave Reload empty and deselect label masks.
-Select a resolution to define the reference coordinates. The loader chooses
-among the native pyramid levels for the current view. With one native level,
-only the spatial region can change.
-
-* **Pixels per Voxel** targets the projected size of a voxel near the center
-  of the visible blocks. Try 1 for detail or 2 for a faster preview.
-* **RAM Limit (MiB)** sets an estimated streaming budget per dataset. Enabled
-  channels split it equally. A quarter is reserved for recently used blocks.
-  Source blocks and the dense sample box must fit the remainder. Blender,
-  Dask task overhead, generated surfaces and GPU allocations can use additional
-  memory. When no level fits, the preview clears until you zoom in or raise the limit.
-* **Culling** follows the largest 3D viewport in the loading window, the
-  active camera, or the whole dataset with Off. In background mode Viewport
-  uses the whole dataset. Camera uses the render resolution and clip planes.
-  Offscreen data can affect lighting and surfaces, so consider Off for a final render.
-
-The controls apply live to active RAM imports. Moving the view selects
-intersecting source blocks before Dask computes them. Whole chunks are read
-at boundaries. After the initial import, interactive reads run in a separate
-Python process using Blender's bundled interpreter. Dask schedules missing
-blocks across channels together, up to 32 blocks per batch. For HTTP and S3
-sources, up to 16 tasks can run at once across all selected channels, even
-when only one channel is enabled. Local reads use up to four tasks.
-The worker transfers the
-changed channels in one shared memory buffer. The holder updates once when
-the whole batch is ready. A cancelled or failed read discards the batch,
-so no partial channel update appears. The last preview stays visible while
-reading. Fully cached selections skip the 40 ms settling delay. During
-navigation Blender checks for changes every 10 ms, subject to its event loop.
-Moving within the same blocks keeps an active read. Changing the selection
-discards the old result and stops further work between Dask batches. A read
-already in progress can finish and populate the cache. If the worker has
-not acknowledged cancellation after one second, Blender stops it and starts
-a fresh worker when needed. No temporary sample files are
-written. Initial loading, background mode and render-time frame changes are
-synchronous. Mesh updates and Geometry Nodes evaluation can still pause the UI.
-Contrast uses the first visible data, so later brighter samples may clip.
-
-Each channel uses **Import Multiscale Grid** in the volume and surface trees.
-Its **Source** menu defaults to **VDB** for file imports. The loader sets it
-to **In RAM** for streaming. Changing the menu alone does not start a stream
-or generate a file. In RAM mode, the holder stores three consecutive
-float32 intensities per vertex in XYZ order. Each channel starts at a new
-vertex and shares this buffer between its volume and surface. The holder
-passes the samples through its Geometry Nodes bundle and displays one point
-at the origin so intensities do not affect viewport framing. Keep the
-holder modifier enabled and avoid Edit Mode on the holder. Its underlying
-vertices are data and change as you navigate.
-The stream runs for the current session only. Saving a blend can retain the
-current samples but does not restore streaming. Use file storage for reloads.
-
-The storage choice and default slicing mode persist in the add-on preferences.
 
 ## 6. Set coordinate scale and location
 

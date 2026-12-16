@@ -1,7 +1,8 @@
 """Plan a Blender preview from pyramid metadata before reading any samples."""
 from collections import OrderedDict, deque
 from dataclasses import dataclass
-from math import prod
+from itertools import product
+from math import floor, log2, prod
 
 import numpy as np
 import dask
@@ -21,10 +22,17 @@ class Frustum:
         self.planes = np.concatenate((m[3] + m[:3], m[3] - m[:3]))
 
     def __call__(self, bounds):
-        lower, upper = np.asarray(bounds, dtype=float).T - 0.5
+        return self.classify(*np.asarray(bounds, dtype=float).T) >= 0
+
+    def classify(self, lower, upper):
+        """Return -1 outside, 0 intersecting, or 1 fully inside the frustum."""
         normals = self.planes[:, :3]
-        corners = np.where(normals >= 0, upper + self.halo, lower - self.halo)
-        return bool(np.all((normals * corners).sum(axis=1) + self.planes[:, 3] >= -1e-6))
+        center = (lower + upper - 1.) * .5
+        distances = normals @ center + self.planes[:, 3]
+        radius = np.abs(normals) @ ((upper - lower) * .5 + self.halo)
+        if np.any(distances + radius < -1e-6):
+            return -1
+        return int(np.all(distances - radius >= -1e-6))
 
     def pixel_size(self, center):
         """Longest projected voxel edge at the center of the selected chunk box."""
@@ -55,10 +63,32 @@ class Level:
     offset: tuple
     block_bytes: int
     source: dict | None = None
+    # Extra stride applied to a native level. Defer Dask slicing until a
+    # synchronous read. Interactive requests build the graph in the worker.
+    stride: tuple = (1, 1, 1)
 
     def __post_init__(self):
         # Dask supports ragged chunks, including interior chunks after slicing.
-        self.edges = [np.cumsum((0, *axis)) for axis in self.array.chunks[1:]]
+        self.edges = []
+        for chunks, stride in zip(self.array.chunks[1:], self.stride):
+            edges = np.cumsum((0, *chunks))
+            if stride > 1:
+                # A global slice starts at voxel zero. Skip chunks containing
+                # no sampled indices, exactly as Dask does for array[::stride].
+                edges = np.unique((edges + stride - 1) // stride)
+            self.edges.append(edges)
+
+    def sampled(self, stride):
+        if stride == (1, 1, 1):
+            return self
+        step = tuple(s * k for s, k in zip(self.step, stride))
+        source = dict(self.source, stride=stride) if self.source else None
+        return Level(f"{self.name}@{stride}", self.array, step, self.offset,
+                     self.block_bytes, source, stride)
+
+    def frame(self, index):
+        x, y, z = self.stride
+        return self.array[index, ::x, ::y, ::z]
 
     @classmethod
     def from_channel(cls, data, reference):
@@ -69,9 +99,15 @@ class Level:
         if min(step) <= 0 or not np.allclose(relative[:3, :3], np.diag(step)):
             raise ValueError("In RAM requires aligned multiscale levels")
         source = data._source_array
-        return cls(str(data.internal_path or data.dataset_resolution), array, step,
-                   tuple(relative[:3, 3]), prod(source.chunksize) * source.dtype.itemsize,
-                   dict(source=data.source, path=data.internal_path, axes=axes, channel=data.ix))
+        name = str(data.internal_path or data.dataset_resolution)
+        stride = tuple(map(int, data.min_rescale_xyz))
+        if stride != (1, 1, 1):
+            # Generated scales share a Zarr path, but have different block grids.
+            name += f"@{stride}"
+        return cls(name, array, step,
+                   tuple(relative[:3, 3]),
+                   data._source_chunk_bytes or prod(source.chunksize) * source.dtype.itemsize,
+                   dict(source=data.source, path=data.internal_path, axes=axes, channel=data.ix, stride=stride))
 
 
 class BlockCache:
@@ -98,6 +134,7 @@ class Plan:
     hi: tuple
     blocks: tuple
     pixels: float
+    batch_size: int = 32
 
     def read(self, frame, cache, cache_bytes, *, workers=1, cancelled=None):
         """Single-plan entry point used by synchronous imports and renders."""
@@ -116,6 +153,7 @@ class Plan:
 def read_plans(reads, *, workers=1, cancelled=None):
     """Fill zeroed XYZ buffers with visible blocks, interleaving misses across channels."""
     pending = deque()
+    batch_size = 32
     for plan, frame, cache, limit, values in reads:
         if cancelled and cancelled():
             return False
@@ -129,7 +167,8 @@ def read_plans(reads, *, workers=1, cancelled=None):
             else:
                 missing.append(key)
         if missing:
-            pending.append((plan.level.array[frame], missing, plan, cache, limit, values))
+            batch_size = min(batch_size, plan.batch_size)
+            pending.append((plan.level.frame(frame), missing, plan, cache, limit, values))
 
     # Bound total tasks across all channels so cancellation and memory use
     # do not scale with the number of enabled channels.
@@ -137,7 +176,7 @@ def read_plans(reads, *, workers=1, cancelled=None):
         if cancelled and cancelled():
             return False
         tasks, targets = [], []
-        while pending and len(tasks) < 32:
+        while pending and len(tasks) < batch_size:
             item = pending.popleft()
             xyz, missing, plan, cache, limit, values = item
             key = missing.popleft()
@@ -162,36 +201,40 @@ def _candidate(level, view, budget):
     transform[:3, 3] = level.offset
     local = Frustum(view.clip @ transform, view.pixels, view.halo) if view else None
     # Reject whole subtrees of offscreen blocks before building compute tasks.
-    pending = [(np.zeros(3, dtype=int), np.array(level.array.numblocks[1:]))]
+    pending = [(np.zeros(3, dtype=int), np.array([len(e)-1 for e in level.edges]))]
     blocks = []
-    lower = np.array(level.array.shape[1:])
+    lower = np.array([e[-1] for e in level.edges])
     upper = np.zeros(3, dtype=int)
     while pending:
         first, stop = pending.pop()
         a = np.array([edges[i] for edges, i in zip(level.edges, first)])
         b = np.array([edges[i] for edges, i in zip(level.edges, stop)])
-        if local and not local(np.column_stack((a, b))):
+        visibility = local.classify(a, b) if local else 1
+        if visibility < 0:
             continue
         axis = int(np.argmax(stop-first))
-        if stop[axis]-first[axis] > 1:
+        if visibility == 0 and stop[axis]-first[axis] > 1:
             left, right = stop.copy(), first.copy()
             left[axis] = right[axis] = (first[axis]+stop[axis])//2
             pending.extend(((first, left), (right, stop)))
             continue
-        blocks.append(tuple(map(int, first)))
         lower, upper = np.minimum(lower, a), np.maximum(upper, b)
-        # Allow 1/4 for cache. Estimate packed positions, previous samples,
-        # transfer and staging. Charge full chunks even for one time/channel.
+        # Reserve 1/4 for the LRU. The dense staging/transfer/mesh buffers
+        # stay resident, but only one batch of decoded source chunks does.
         dense_bytes = prod(map(int, upper-lower)) * 24
-        if dense_bytes + len(blocks)*level.block_bytes > budget * 3 // 4:
+        remaining = budget * 3 // 4 - dense_bytes
+        if remaining < level.block_bytes:
             raise ViewBudgetExceeded(level.name)
+        # Entirely visible ranges need no more per-block plane tests.
+        blocks.extend(product(*(range(i, j) for i, j in zip(first, stop))))
     if not blocks:
         return None
     pixels = local.pixel_size((lower+upper-1)/2) if local else 0.
-    return Plan(level, tuple(map(int, lower)), tuple(map(int, upper)), tuple(blocks), pixels)
+    return Plan(level, tuple(map(int, lower)), tuple(map(int, upper)), tuple(blocks), pixels,
+                min(32, remaining // max(level.block_bytes, 1)))
 
 
-def plan_view(levels, view, budget, pixels_per_voxel):
+def plan_view(levels, view, budget, pixels_per_voxel, *, previous=None):
     """Levels are finest first. Budget takes priority over projected voxel size."""
     best = None
     exceeded = False
@@ -204,8 +247,51 @@ def plan_view(levels, view, budget, pixels_per_voxel):
         if candidate is None:
             continue
         best = candidate
-        if view and candidate.pixels <= pixels_per_voxel:
+        # Keep the current native level through small zoom fluctuations.
+        threshold = pixels_per_voxel * (1.1 if previous is level else 1.)
+        if view and candidate.pixels <= threshold:
             break
     if best is None and exceeded:
         raise ViewBudgetExceeded("No visible level fits. Increase RAM Limit or narrow the view.")
     return best
+
+
+def plan_dynamic(levels, view, budget, pixels_per_voxel, previous=None):
+    """Use native pyramid levels first, then sample the coarsest source."""
+    base = levels[-1]
+    try:
+        native = plan_view(levels, view, budget, pixels_per_voxel, previous=previous)
+    except ViewBudgetExceeded:
+        native = None
+    else:
+        if native is None or native.level is not base or not view:
+            return native
+
+    # Whole powers of two keep sample indices aligned as the view changes.
+    # Preserve at least two samples along each non-singleton axis.
+    caps = tuple(1 << max(0, (int(n)-1).bit_length()-1) for n in base.array.shape[1:])
+    factor = 2
+    if native:
+        target = pixels_per_voxel / native.pixels if native.pixels else max(caps)
+        # Only relax the target to retain the current stride when zooming in.
+        if previous is not None:
+            current = max(previous.stride)
+            if target < current <= target * 1.1:
+                target = current
+        factor = 1 << floor(log2(max(1., min(target, max(caps)))))
+        if factor == 1:
+            return native
+
+    # Retry over-budget views using only chunk boundaries. No graph or pixel
+    # data is needed. Stop once the next stride would exceed the pixel target.
+    while factor <= max(caps):
+        stride = tuple(min(factor, cap) for cap in caps)
+        try:
+            plan = _candidate(base.sampled(stride), view, budget)
+        except ViewBudgetExceeded:
+            factor *= 2
+            continue
+        if plan is None or not view or factor == max(caps) or plan.pixels * 2 > pixels_per_voxel:
+            return plan
+        factor *= 2
+    raise ViewBudgetExceeded("No visible level fits. Increase RAM Limit or narrow the view.")

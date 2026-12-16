@@ -49,7 +49,7 @@ class PreviewProcess:
             shape = tuple(b-a for a, b in zip(plan.lo, plan.hi))
             self.shapes.append(shape)
             jobs.append(dict(**level.source, name=level.name, lo=plan.lo, hi=plan.hi,
-                             blocks=plan.blocks, frame=frame, limit=limit))
+                             blocks=plan.blocks, frame=frame, limit=limit, batch_size=plan.batch_size))
         size = sum(prod(shape) for shape in self.shapes) * np.dtype("f4").itemsize
         # Independently launched interpreters must not race to unlink the segment.
         # Reserve one byte after the float arrays for cooperative cancellation.

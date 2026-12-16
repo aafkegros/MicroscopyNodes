@@ -6,8 +6,9 @@ import numpy as np
 import databpy as db
 from mathutils import Matrix
 
+from ..file_to_array.arrayoptions import DYNAMIC
 from ..handle_blender_structs.keyframe_handling import holder_frame_socket
-from ..io.multiscale import BlockCache, Frustum, Level, ViewBudgetExceeded, plan_view
+from ..io.multiscale import BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view
 from ..io.preview_process import PreviewProcess
 from ..io.volume import NR_HIST_BINS, volume_metadata
 from ..ui.preferences import addon_preferences
@@ -49,13 +50,16 @@ def viewport_filter(window, grid_to_world, halo=0):
 class ChannelStream:
     """One sample buffer and one chunk cache, even when both outputs are enabled."""
 
-    def __init__(self, channel, options):
+    def __init__(self, channel, options, dynamic):
         self.channel = channel
         data = channel.data
         reference = next(item for item in options
                          if item.dataset_resolution == data.dataset_resolution)
-        self.levels = [Level.from_channel(item, reference) for item in options
-                       if item.min_rescale_xyz == (1., 1., 1.)]
+        self.mode = "Multiscale" if dynamic else "Static Scale"
+        self.previous_level = None
+        self.static_level = Level.from_channel(reference, reference)
+        self.levels = [self.static_level if item is reference else Level.from_channel(item, reference)
+                       for item in options if item.min_rescale_xyz == (1., 1., 1.)]
         self.levels.sort(key=lambda level: np.prod(level.step))
         self.pending = None
         self.vertex_offset = 0
@@ -69,12 +73,27 @@ class ChannelStream:
     def refresh(self, view, offset, budget, ratio, *, interactive=False):
         data = self.channel.data
         frame = min(data.frame_start + offset, data.frame_end)
-        state = (frame, budget, ratio, view.pixels if view else None,
+        # A channel has one packed buffer shared between volume and surface.
+        # Editing either import node changes the reader for both.
+        sockets = [node.inputs["Scale Mode"] for node in self.nodes]
+        for socket in sockets:
+            if socket.default_value != self.mode:
+                self.mode = socket.default_value
+                for other in sockets:
+                    if other.default_value != self.mode:
+                        other.default_value = self.mode
+                break
+        state = (self.mode, frame, budget, ratio, view.pixels if view else None,
                  view.clip.tobytes() if view else None)
         if state == self.last_view and (interactive or self.pending is None):
             return
         try:
-            plan = plan_view(self.levels, view, budget, ratio)
+            if self.mode == "Multiscale":
+                plan = plan_dynamic(self.levels, view, budget, ratio, self.previous_level)
+                self.previous_level = plan.level if plan else None
+            else:
+                self.previous_level = None
+                plan = plan_view([self.static_level], view, budget, ratio)
             self.error = None
         except ViewBudgetExceeded as exc:
             self.error = str(exc)
@@ -120,7 +139,8 @@ class ChannelStream:
             for kind in ("volume", "surface"):
                 if getattr(self.channel.viz, kind):
                     artifact = getattr(self.channel.generated, kind)
-                    artifact.constructors = [{"Source": "In RAM"}]
+                    artifact.constructors = [{"Source": "In RAM", "Scale Mode": self.mode,
+                                              "scale": self.channel.data.dataset_resolution}]
                     artifact.metadata = meta.copy()
             for node in self.nodes:
                 node.inputs["VDB Minimum"].default_value = meta["vdb_min"]
@@ -150,10 +170,11 @@ class StreamingDataset:
         self.channels = []
         if any(ch.viz.labelmask for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
+        dynamic = self.scene.MiN_selected_array_option == DYNAMIC
         for ch in model.channels:
             if ch.viz.volume or ch.viz.surface:
                 choices = [option.channels[ch.data.ix].data for option in options]
-                self.channels.append(ChannelStream(ch, choices))
+                self.channels.append(ChannelStream(ch, choices, dynamic))
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
@@ -167,7 +188,9 @@ class StreamingDataset:
             for kind in ("volume", "surface"):
                 if getattr(channel.channel.viz, kind):
                     tree = getattr(dataset, kind).node_group
-                    channel.nodes.append(tree.nodes["IMPORT_" + channel.channel.identifier])
+                    node = tree.nodes["IMPORT_" + channel.channel.identifier]
+                    node.inputs["Scale Mode"].hide = False
+                    channel.nodes.append(node)
             channel.apply_inputs()
         _streams.append(self)
         if not bpy.app.background and not bpy.app.timers.is_registered(_poll):

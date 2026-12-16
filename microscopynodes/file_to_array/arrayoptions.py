@@ -59,21 +59,43 @@ class ArrayOption(bpy.types.PropertyGroup):
         if self.path:
             self.ui_text = f"{self.path}: {self.ui_text}"
         self.description = "Native dataset option."
-        self.icon = 'VOLUME_DATA' if self.is_rescaled else 'OUTLINER_OB_VOLUME'
+        self.icon = 'VIEW_ORTHO'
         return self
+
+
+DYNAMIC = "DYNAMIC"
+
+
+def default_scale(scene, prefs):
+    if prefs.cache_option == "IN_RAM":
+        return DYNAMIC
+    return str(len(scene.MiN_array_options) - 1)
+
+
+def selected_index(scene, count):
+    # Dynamic uses the smallest option as its coordinate and metadata reference.
+    selection = scene.MiN_selected_array_option
+    return int(selection) if selection.isdigit() and int(selection) < count else count - 1
 
 
 def selected_array_option():
     try:
-        return bpy.context.scene.MiN_array_options[int(bpy.context.scene.MiN_selected_array_option)]
+        scene = bpy.context.scene
+        return scene.MiN_array_options[selected_index(scene, len(scene.MiN_array_options))]
     except (IndexError, ValueError):
         return None
 
 
 def get_array_options(scene, context):
-    if len(context.scene.MiN_array_options) == 0:
+    from ..ui.preferences import addon_preferences
+
+    if not scene.MiN_array_options:
         return [('0', '', '', '', 0)]
-    return [
+    items = []
+    if addon_preferences(context).cache_option == "IN_RAM":
+        items.append((DYNAMIC, "Dynamic Data Scale", "Choose a level using the view and RAM limit", "VIEW_PERSPECTIVE", -1))
+    # Keep stored numeric IDs stable when Dynamic is hidden.
+    return items + [
         (
             str(ix),
             option.ui_text,
@@ -81,7 +103,7 @@ def get_array_options(scene, context):
             option.icon,
             ix,
         )
-        for ix, option in enumerate(context.scene.MiN_array_options)
+        for ix, option in enumerate(scene.MiN_array_options)
     ]
 
 

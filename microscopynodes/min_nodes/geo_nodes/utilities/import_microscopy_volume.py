@@ -12,7 +12,7 @@ from nodebpy.types import (
     InputString,
 )
 
-from .import_multiscale_grid import sample_volume
+from .import_multiscale_grid import PackedVolume
 from ..nodeHolderBundleInputs import HolderBundleInputs
 
 
@@ -40,6 +40,7 @@ class ImportMicroscopyVolume(CustomGeometryGroup):
         original_path: InputString = "",
         channel_affine_matrix: InputMatrix = None,
         source: InputMenu = "VDB",
+        scale_mode: InputMenu = "Static Scale",
         vertex_offset: InputInteger = 0,
         size_x: InputInteger = 1,
         size_y: InputInteger = 1,
@@ -52,6 +53,7 @@ class ImportMicroscopyVolume(CustomGeometryGroup):
             Source=source,
 
             **{
+                "Scale Mode": scale_mode,
                 "Vertex Offset": vertex_offset,
                 "Size X": size_x,
                 "Size Y": size_y,
@@ -86,6 +88,11 @@ def _build_import_microscopy_volume(tree):
     tree.tree.show_modifier_manage_panel = True
 
     source = tree.inputs.menu("Source", default_value="VDB")
+    mode = tree.inputs.menu("Scale Mode", default_value="Static Scale")
+    # The menu defines the socket choices. The stream reads this setting
+    # before scheduling Dask work, outside Geometry Nodes evaluation.
+    selector = g.MenuSwitch.boolean(menu=mode, items={"Static Scale": False, "Multiscale": True})
+    selector.node.label = "Scale mode for the RAM reader"
     holder = tree.inputs.object("Holder")
     grid_name = tree.inputs.string("Grid Name", default_value="data")
     normalized = tree.inputs.boolean("Normalized", default_value=True)
@@ -133,7 +140,8 @@ def _build_import_microscopy_volume(tree):
     ).o.string
     # Switch before reading the grid so the unused source stays unevaluated.
     in_ram = g.MenuSwitch.boolean(menu=source, items={"VDB": False, "In RAM": True}).o.output
-    sampled, local = sample_volume(holder, vertex_offset, size, origin, step, grid_name)
+    sampled = PackedVolume(holder, vertex_offset, size, grid_name).o.volume
+    local = g.CombineTransform(translation=origin, scale=step).o.transform
     imported_volume = g.Switch.geometry(
         switch=in_ram, false=g.ImportVDB(path=path).o.volume, true=sampled,
     ).o.output
@@ -238,9 +246,9 @@ def _build_import_microscopy_volume(tree):
 def import_microscopy_volume_node_group():
     node_group = bpy.data.node_groups.get(GROUP_NAME)
     if node_group is not None:
-        if "Vertex Offset" in node_group.interface.items_tree:
+        if "Scale Mode" in node_group.interface.items_tree:
             return node_group
-        # Older previews still reference their original sample layout.
+        # Keep existing imports connected to their original group.
         node_group.name = GROUP_NAME + " (legacy samples)"
 
     with TreeBuilder.geometry(GROUP_NAME, arrange="simple") as tree:

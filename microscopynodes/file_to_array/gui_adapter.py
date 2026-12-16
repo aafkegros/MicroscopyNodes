@@ -2,7 +2,7 @@ from pathlib import Path
 
 import bpy
 
-from .arrayoptions import selected_array_option
+from .arrayoptions import DYNAMIC, default_scale, selected_array_option, selected_index
 from .rescaling import with_default_rescalings
 from .tif import TifLoader
 from .zarr import ZarrLoader
@@ -52,10 +52,7 @@ def selected_dataset_model():
         options = dataset_options(path)
     if not options:
         return None
-    try:
-        return options[int(bpy.context.scene.MiN_selected_array_option)]
-    except (IndexError, ValueError):
-        return options[-1]
+    return options[selected_index(bpy.context.scene, len(options))]
 
 
 def change_path(self, context):
@@ -94,7 +91,7 @@ def change_path(self, context):
 
         apply_import_defaults(options, addon_preferences(context))
         _fill_array_options(options, scn)
-        scn.MiN_selected_array_option = str(len(options) - 1)
+        scn.MiN_selected_array_option = default_scale(scn, addon_preferences(context))
         _set_active_options(scn.MiN_input_file, _source_axes_order(options[-1]), options)
         _apply_dataset_to_scene(options[-1], scn)
         scn.MiN_enable_ui = True
@@ -165,9 +162,10 @@ def change_channel_ax(self, context):
             if was_valid:
                 for dataset_model in options:
                     _overwrite_channel_viz_from_scene(dataset_model, scn)
-            selected_ix = _selected_option_ix(scn, len(options))
+            dynamic = scn.MiN_selected_array_option == DYNAMIC
+            selected_ix = selected_index(scn, len(options))
             _fill_array_options(options, scn, axes_order_override=scn.MiN_axes_order)
-            scn.MiN_selected_array_option = str(selected_ix)
+            scn.MiN_selected_array_option = DYNAMIC if dynamic else str(selected_ix)
             _set_active_options(scn.MiN_input_file, scn.MiN_axes_order, options)
             _apply_dataset_to_scene(
                 options[selected_ix], scn, axes_order_override=scn.MiN_axes_order,
@@ -253,13 +251,6 @@ def _source_axes_order(dataset_model):
 
 def _channel_axis_ix(axes_order):
     return axes_order.find("c") if axes_order else -1
-
-
-def _selected_option_ix(scene, option_count):
-    try:
-        return min(int(scene.MiN_selected_array_option), option_count - 1)
-    except (TypeError, ValueError):
-        return option_count - 1
 
 
 def _set_active_options(path, axes_order, options):
