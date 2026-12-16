@@ -180,7 +180,7 @@ class TIFLoadPanel(bpy.types.Panel):
             box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
 
         if storage:
-            row = layout.row(align=True)
+            row = layout.split(factor=0.17, align=True)
             row.label(text="Cache:")
             if storage == "IN_RAM":
                 row.prop(prefs, "ram_limit_mib")
