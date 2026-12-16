@@ -47,7 +47,7 @@ def _channel_model(channel_index, object_type):
             emission=True,
         ),
     )
-    channel.files_for(object_type).metadata = {
+    channel.import_for(object_type).metadata = {
         "histogram": np.ones(2, dtype=float),
         "threshold": 0.0,
         "max": 1,

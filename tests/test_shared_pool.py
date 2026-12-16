@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 import tifffile
 
-from microscopynodes.blender_state.in_memory import (
-    _budgets, _pool, _refresh_scene, _streams, stop_streams,
+from microscopynodes.blender_state.streams import (
+    _budgets, pool, _refresh_scene, _streams, stop_streams,
 )
 from microscopynodes.ui.preferences import addon_preferences
 
@@ -57,12 +57,12 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
 
         for stream in _streams:
             request(stream, 1)
-        process = _pool.reader.process
-        assert _pool.owner is _streams[0] and len(_pool.waiting) == 9
+        process = pool.reader.process
+        assert pool.owner is _streams[0] and len(pool.waiting) == 9
         request(_streams[1], 2)
-        assert _pool.owner is _streams[0]
+        assert pool.owner is _streams[0]
         request(_streams[0], 2)
-        assert list(_pool.waiting)[-1] is _streams[0]
+        assert list(pool.waiting)[-1] is _streams[0]
         deadline = time.monotonic() + 30
         while any(s.channels[0].pending for s in _streams):
             assert time.monotonic() < deadline
@@ -73,25 +73,30 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
             channel, = stream.channels
             assert channel.key[0] == (2 if i < 2 else 1)
             assert stream.holder.data.vertices[0].co.x == pytest.approx((i + (51 if i < 2 else 1)) / 100)
-        assert _pool.reader.buffer is None
+        assert pool.reader.buffer is None
         # Replacing one file must invalidate its old cache without taking
         # a second share or terminating the other nine files' reader.
         old = _streams[-1]
         assert scene.MiN_reload == old.holder
         scene.MiN_update_data = True
         assert bpy.ops.microscopynodes.load() == {"FINISHED"}
-        assert len(_streams) == 10 and old.registration not in _pool.limits
+        assert len(_streams) == 10 and old.registration not in pool.limits
         assert _streams[-1].holder == old.holder
         assert all(s.last_budget == 1 << 20 for s in _streams)
         removed = _streams[0]
         bpy.data.objects.remove(removed.holder, do_unlink=True)
         _refresh_scene(scene)
-        assert len(_streams) == 9 and removed.registration not in _pool.limits
+        assert len(_streams) == 9 and removed.registration not in pool.limits
         assert all(s.last_budget == (10 << 20) // 9 for s in _streams)
         prefs.ram_limit_mib = 45
         _refresh_scene(scene)
         assert all(s.channels[0].shape == (64, 64, 16) for s in _streams)
-        assert _pool.reader.process is process
+        assert pool.reader.process is process
+        for stream in _streams:
+            bpy.data.objects.remove(stream.holder, do_unlink=True)
+        _refresh_scene(scene)
+        assert not _streams and pool.reader.process is None
+        assert stop_streams not in bpy.app.handlers.load_pre
     finally:
         stop_streams()
         scene.MiN_reload = None

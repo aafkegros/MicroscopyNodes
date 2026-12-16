@@ -4,6 +4,7 @@ from pathlib import Path
 import time
 import numpy as np
 
+from .artifacts import ChannelImportModel
 from .base import DataIO
 from ..handle_blender_structs.array_handling import len_axis, to_xyz
 from ..handle_blender_structs.progress_handling import log
@@ -22,6 +23,40 @@ def get_leading_trailing_zero_float(arr):
 
 def lerp(left, right, amount):
     return left + (right - left) * amount
+
+
+def volume_histogram(values, bounds):
+    hist = np.histogram(values, bins=NR_HIST_BINS, range=bounds)[0]
+    # Exclude the background bin for both unsigned and signed volumes.
+    hist[0 if bounds[0] == 0 else NR_HIST_BINS // 2] = 0
+    return hist
+
+
+def normalize_preview(values, scale):
+    """Normalize in place. Keep the first nonzero peak across views and frames."""
+    np.nan_to_num(values, copy=False, nan=0., posinf=0., neginf=0.)
+    if scale is not None:
+        values /= scale
+        return scale, None
+
+    low = float(values.min())
+    scale = max(abs(low), abs(float(values.max()))) or None
+    if scale:
+        values /= scale
+    lower = -1. if low < 0 else 0.
+    hist = volume_histogram(values, (lower, 1.))
+    metadata = volume_metadata(hist, lower, 1., scale or 1.)
+    if not np.any(hist):
+        # The shader curve needs a populated bin even for an empty view.
+        metadata["histogram"][0] = values.size
+    return scale, metadata
+
+
+def preview_import(data, mode, metadata):
+    return ChannelImportModel(constructors=[{
+        "Source": "In RAM", "Scale Mode": mode, "scale": data.dataset_resolution,
+        "channel_ix": data.ix, "original_path": data.source,
+    }], metadata=metadata)
 
 
 class VolumeIO(DataIO):
@@ -71,9 +106,7 @@ class VolumeIO(DataIO):
                 else:
                     histogram_values = self.make_masked_vdb(vdbfname, ch, constructor, original_max)
 
-                histogram = np.histogram(histogram_values, bins=NR_HIST_BINS, range=hist_range)[0]
-                zero_bin = int(np.searchsorted(np.linspace(*hist_range, NR_HIST_BINS + 1), 0.0, side="right") - 1)
-                histogram[max(zero_bin, 0)] = 0
+                histogram = volume_histogram(histogram_values, hist_range)
                 np.savez(
                     histfname,
                     data=histogram,

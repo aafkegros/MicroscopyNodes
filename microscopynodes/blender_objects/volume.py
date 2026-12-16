@@ -10,8 +10,6 @@ from ..min_nodes.shader_nodes.nodeMicroscopyShading import microscopy_shading_no
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch, volume_alpha_node
 
 
-NR_HIST_BINS = 2**16
-
 class VolumeObject(ChannelObject):
     min_type = min_keys.VOLUME
     shader_y_step = 750
@@ -55,15 +53,6 @@ class VolumeObject(ChannelObject):
 
         self.add_channel_to_bundle(ch, masked_grid, "FLOAT")
         self.frame_gn_nodes([import_node, affine_node, mask_grid])
-        return
-
-    def update_import_node(self, import_node, file_constructors, ch):
-        super().update_import_node(import_node, file_constructors, ch)
-        metadata = ch.files_for(self.min_type).metadata
-        ch_to_node = {"VDB Maximum":"vdb_max","VDB Minimum":"vdb_min", "Original Maximum":"data_max"}
-        for key, val in ch_to_node.items():
-            import_node.inputs.get(key).default_value = metadata[val]
-        import_node.inputs.get('Grid Name').default_value = 'data' # TEMPORARY
         return
 
     def infer_visibility(self):
@@ -146,7 +135,7 @@ class VolumeObject(ChannelObject):
 
     def update_material(self, mat, ch):
         nodes = mat.node_tree.nodes
-        metadata = ch.files_for(self.min_type).metadata
+        metadata = ch.import_for(self.min_type).metadata
 
         color_lut = nodes.get(f'[color_lut_{ch.identifier}]')
         if color_lut is not None:
@@ -168,7 +157,7 @@ class VolumeObject(ChannelObject):
 
     def init_channel_shader(self, mat, ch):
         mat.use_nodes = True
-        metadata = ch.files_for(self.min_type).metadata
+        metadata = ch.import_for(self.min_type).metadata
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
         y_offset = -self.shader_y_step * ch.data.ix

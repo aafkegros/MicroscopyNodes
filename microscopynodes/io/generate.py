@@ -8,7 +8,7 @@ def generate_local_files(dataset_model):
             if not getattr(channel.viz, output_type.name.lower(), False):
                 continue
             data_io = DataIOFactory(output_type)
-            generated = channel.files_for(output_type)
+            generated = channel.import_for(output_type)
             generated.constructors = data_io.make_local_files(channel)
             generated.metadata = data_io.get_metadata(generated.constructors)
     return dataset_model

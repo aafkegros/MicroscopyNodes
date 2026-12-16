@@ -4,7 +4,7 @@ import numpy as np
 from cmap import Color, Colormap
 from .handle_blender_structs.min_keys import min_keys
 from .handle_blender_structs.units import output_scale_for_import_scale, unit_label_from_value, unit_value
-from .io.artifacts import GeneratedChannelFilesModel, write_mask
+from .io.artifacts import GeneratedImportsModel, write_mask
 
 #######
 #
@@ -268,7 +268,7 @@ class ChannelModel(BaseModel):
     source_name: str | None = None
     cache_path: str
     force_remaking_files: bool = False
-    generated: GeneratedChannelFilesModel = Field(default_factory=GeneratedChannelFilesModel)
+    generated: GeneratedImportsModel = Field(default_factory=GeneratedImportsModel)
 
     @property
     def identifier(self):
@@ -278,7 +278,7 @@ class ChannelModel(BaseModel):
     def name(self):
         return self.viz.name
 
-    def files_for(self, min_type):
+    def import_for(self, min_type):
         return self.generated.for_type(min_type)
 
     def store_mask(self, mask):
@@ -322,8 +322,7 @@ class DatasetModel(BaseModel):
         for channel in self.channels:
             for min_type in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
                 if getattr(channel.viz, min_type.name.lower(), False):
-                    constructors = channel.files_for(min_type).constructors
-                    if not constructors or "template_str" not in constructors[0]:
+                    if not channel.import_for(min_type).file_backed:
                         return False
         return True
 

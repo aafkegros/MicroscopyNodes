@@ -84,7 +84,7 @@ def test_dataset_model_round_trips_generated_files_and_file_backed_mask(tmp_path
     mask[1, 2, 3] = True
     channel.store_mask(mask)
 
-    volume_files = channel.files_for(min_keys.VOLUME)
+    volume_files = channel.import_for(min_keys.VOLUME)
     volume_files.constructors = [{"template_str": "cache/{t}.vdb", "t": 0}]
     volume_files.metadata = {
         "histogram": np.array([0, 2, 1]),
@@ -95,8 +95,8 @@ def test_dataset_model_round_trips_generated_files_and_file_backed_mask(tmp_path
     restored = DatasetModel.model_validate_json(dataset.model_dump_json())
 
     assert restored.local_files_exist
-    assert restored.channels[0].files_for(min_keys.VOLUME).constructors == volume_files.constructors
-    assert restored.channels[0].files_for(min_keys.VOLUME).metadata == {
+    assert restored.channels[0].import_for(min_keys.VOLUME).constructors == volume_files.constructors
+    assert restored.channels[0].import_for(min_keys.VOLUME).metadata == {
         "histogram": [0, 2, 1],
         "threshold": 0.25,
     }

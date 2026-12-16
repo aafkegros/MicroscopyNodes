@@ -1,4 +1,5 @@
 import bpy
+import databpy as db
 import numpy as np
 from databpy import create_object, vec3
 from nodebpy import TreeBuilder, geometry as g
@@ -51,6 +52,41 @@ class Holder(MiNObject):
         self.object["_MiN_cache_path"] = model.cache_path
         self.object["_MiN_source"] = data.source
         self.object["_MiN_scale"] = "DYNAMIC" if model.dynamic_scale else str(data.dataset_resolution)
+
+    @staticmethod
+    def pack_samples(holder, channels):
+        """Pack three X-fastest samples per vertex, aligning each channel to XYZ."""
+        mesh = holder.data
+        sizes = [int(np.prod(channel.shape)) for channel in channels]
+        count = sum((n + 2) // 3 for n in sizes)
+        if count != len(mesh.vertices):
+            if mesh.edges or mesh.polygons or mesh.shape_keys or any(
+                    not attr.name.startswith(".") and attr.name not in {"position", "sharp_face"}
+                    for attr in mesh.attributes):
+                raise ValueError("Cannot resize a stream holder with custom geometry or attributes")
+
+        # A partial async update can shift every subsequent channel. Read the
+        # previous positions once before changing offsets or resizing the mesh.
+        previous = None
+        packed = np.zeros((count, 3), dtype="f4")
+        offset = 0
+        for channel, size in zip(channels, sizes):
+            end = offset + (size + 2) // 3
+            if channel.values is None:
+                if previous is None:
+                    previous = db.named_attribute(holder, "position")
+                start = channel.vertex_offset
+                packed[offset:end] = previous[start:start + end - offset]
+            else:
+                packed[offset:end].reshape(-1)[:size] = channel.values
+            channel.vertex_offset = offset
+            offset = end
+
+        if count < len(mesh.vertices):
+            mesh.clear_geometry()
+        if count > len(mesh.vertices):
+            mesh.vertices.add(count - len(mesh.vertices))
+        db.store_named_attribute(holder, packed, "position", atype="FLOAT_VECTOR", domain="POINT")
 
     def enable_packed_samples(self, enabled=True):
         if bool(self.object.get(self.PACKED)) == enabled:

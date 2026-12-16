@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from dask import delayed
 
-from microscopynodes.blender_state.in_memory import _streams, stop_streams
+from microscopynodes.blender_state.streams import _streams, stop_streams
 from microscopynodes.io.multiscale import BlockCache, Frustum, Level, ViewBudgetExceeded, plan_view
 from microscopynodes.ui.preferences import addon_preferences
 
@@ -235,7 +235,7 @@ def test_async_preview_replaces_pending_reads():
             time.sleep(.005)
         assert stream.reader.process is worker
     finally:
-        stream.close()
+        stop_streams()
         bpy.data.meshes.remove(stream.holder.data, do_unlink=True)
     assert worker.poll() is not None
 
@@ -643,3 +643,22 @@ def test_dynamic_pan_keeps_global_sample_alignment():
         plans.append(plan)
     assert plans[0].lo[0] < plans[1].lo[0] < plans[2].lo[0]
     assert set(plans[0].blocks) & set(plans[1].blocks)
+
+
+def test_preview_normalization_waits_for_signal_and_keeps_signed_scale():
+    from microscopynodes.io.volume import normalize_preview
+
+    empty = np.array([0, np.inf, np.nan], dtype="f4")
+    scale, metadata = normalize_preview(empty, None)
+    assert scale is None and metadata["histogram"][0] == 3
+    np.testing.assert_array_equal(empty, [0, 0, 0])
+
+    first = np.array([-4, 0, 2], dtype="f4")
+    scale, metadata = normalize_preview(first, scale)
+    assert scale == metadata["data_max"] == 4
+    assert metadata["histogram"].sum() == 2
+    np.testing.assert_array_equal(first, [-1, 0, .5])
+
+    later = np.array([1, 8], dtype="f4")
+    assert normalize_preview(later, scale) == (4, None)
+    np.testing.assert_array_equal(later, [.25, 2])

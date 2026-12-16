@@ -85,7 +85,7 @@ class Dataset():
                 if stream is not None:
                     stream.store_samples()
                 if not initialize:
-                    from .in_memory import detach_stream
+                    from .streams import detach_stream
                     detach_stream(min_obj.object, replacing=stream is not None)
             elif not update_settings:
                 # New representations still need their data links on data-only reloads.

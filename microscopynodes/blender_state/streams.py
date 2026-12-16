@@ -1,0 +1,124 @@
+"""Blender timers, shared reader and budgets for active RAM imports."""
+from itertools import count
+import time
+
+import bpy
+
+from ..io.preview_process import PreviewPool
+from ..ui.preferences import addon_preferences
+
+
+_streams = []
+registrations = count(1)
+pool = PreviewPool()
+
+
+def register(stream):
+    _streams.append(stream)
+    _refresh_scene(stream.scene, budget_only=True)
+    if not bpy.app.background and not bpy.app.timers.is_registered(_poll):
+        bpy.app.timers.register(_poll, first_interval=0.05)
+    if _frame_changed not in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.append(_frame_changed)
+    if stop_streams not in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.append(stop_streams)
+
+
+def budget_for(stream):
+    # Count the replacement once, before committing changes to its holder.
+    others = [s for s in _streams if s.holder != stream.holder]
+    return _budgets([*others, stream])[stream]
+
+
+def _budgets(streams):
+    """Split the shared limit by dataset, then by enabled channel."""
+    share = (addon_preferences().ram_limit_mib << 20) // max(1, len(streams))
+    return {stream: share // len(stream.channels) for stream in streams}
+
+
+def _rebalance():
+    budgets = _budgets(_streams)
+    pool.configure({s.registration: budget // 4 for s, budget in budgets.items()})
+    return budgets
+
+
+def _poll():
+    if not bpy.app.is_job_running("RENDER"):
+        _refresh_scene(bpy.context.scene)
+    if _streams:
+        now = time.monotonic()
+        if pool.reader.buffer is not None or pool.waiting or any(s.fast_until > now for s in _streams):
+            return .01
+        return .04
+    return None
+
+
+def _frame_changed(scene, *_):
+    _refresh_scene(scene)
+
+
+def _refresh_scene(scene, *, budget_only=False):
+    for stream in list(_streams):
+        try:
+            if (stream.scene.objects.get(stream.holder.name) == stream.holder and
+                    (not stream.window or stream.window in bpy.context.window_manager.windows[:])):
+                continue
+        except ReferenceError:
+            pass
+        _streams.remove(stream)
+        pool.release(stream)
+
+    budgets = _rebalance()
+    failure = None
+    for stream in list(_streams):
+        if stream.scene != scene:
+            pool.release(stream)
+            continue
+        if budget_only and stream.last_budget == budgets[stream]:
+            continue
+        try:
+            stream.refresh(interactive=not bpy.app.background and not bpy.app.is_job_running("RENDER"),
+                           budget=budgets[stream])
+        except ReferenceError:
+            _streams.remove(stream)
+            pool.release(stream)
+        except Exception as error:
+            pool.release(stream)
+            for channel in stream.channels:
+                if channel.pending is not None:
+                    channel.pending = None
+                    channel.error = str(error)
+            failure = str(error)
+
+    channels = [c for s in _streams if s.scene == scene for c in s.channels]
+    error = failure or next((c.error for c in channels if c.error), None)
+    loading = any(c.pending is not None for c in channels)
+    message = f"In RAM: {error}" if error else ("In RAM: loading…" if loading else "")
+    current = scene.MiN_progress_str
+    if current != message and (not current or current.startswith("In RAM:")):
+        scene.MiN_progress_str = message
+    if not _streams:
+        stop_streams()
+
+
+def detach_stream(holder, *, replacing=False):
+    """Stop only this holder's reader, including any unfinished batch."""
+    for stream in list(_streams):
+        if stream.holder == holder:
+            _streams.remove(stream)
+            pool.release(stream)
+    if not _streams:
+        stop_streams()
+    elif not replacing:
+        _refresh_scene(bpy.context.scene, budget_only=True)
+
+
+def stop_streams(*_):
+    _streams.clear()
+    pool.close()
+    if bpy.app.timers.is_registered(_poll):
+        bpy.app.timers.unregister(_poll)
+    for handlers, callback in ((bpy.app.handlers.frame_change_post, _frame_changed),
+                               (bpy.app.handlers.load_pre, stop_streams)):
+        if callback in handlers:
+            handlers.remove(callback)

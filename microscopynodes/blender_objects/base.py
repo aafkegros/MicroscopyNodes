@@ -17,6 +17,13 @@ from databpy import BlenderObject
 import numpy as np
 
 
+def apply_volume_metadata(node, metadata):
+    node.inputs["VDB Minimum"].default_value = metadata["vdb_min"]
+    node.inputs["VDB Maximum"].default_value = metadata["vdb_max"]
+    node.inputs["Original Maximum"].default_value = metadata["data_max"]
+    node.inputs["Grid Name"].default_value = "data"
+
+
 class MiNObject(BlenderObject):
     min_type = None # needs to be of type min_keys
 
@@ -200,8 +207,8 @@ class ChannelObject(MiNObject):
                 self.update_ch_data(ch)
 
     def update_ch_data(self, ch):
-        file_constructors = ch.files_for(self.min_type).constructors
-        if not file_constructors:
+        artifact = ch.import_for(self.min_type)
+        if not artifact.constructors:
             return
         new = not self.ch_present(ch)
         if new:
@@ -212,15 +219,14 @@ class ChannelObject(MiNObject):
             importnode.pop("_MiN_unloaded", None)
             socket = get_socket(self.node_group, ch, min_type="SWITCH")
             set_modifier_input_socket(self.gn_mod, socket, True)
-        if "Source" in importnode.inputs:
-            # File constructors historically rely on defaults of new nodes.
-            # Reset both menus when reusing an existing RAM import node.
-            options = {"Source": "VDB", "Scale Mode": "Static Scale", **file_constructors[0]}
-            file_constructors = [options]
+        inputs = artifact.constructors[0]
+        if self.min_type in (min_keys.VOLUME, min_keys.SURFACE):
+            # Reset both menus when reusing an existing RAM node for a VDB.
+            inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **inputs}
             if "Scale Mode" in importnode.inputs:
-                importnode.inputs["Scale Mode"].hide = options["Source"] != "In RAM"
-        self.update_import_node(importnode, file_constructors, ch)
-        return
+                importnode.inputs["Scale Mode"].hide = artifact.file_backed
+            apply_volume_metadata(importnode, artifact.metadata)
+        self.update_import_node(importnode, inputs, ch)
 
     def set_settings(self, dataset_model):
         self.dataset_name = dataset_model.name
@@ -259,8 +265,8 @@ class ChannelObject(MiNObject):
         return
     
 
-    def update_import_node(self, import_node, file_constructors, ch):
-        for key,val in file_constructors[0].items():
+    def update_import_node(self, import_node, inputs, ch):
+        for key, val in inputs.items():
             if key == 't':
                 key = 'Frame'
             if import_node.inputs.get(key) is None:

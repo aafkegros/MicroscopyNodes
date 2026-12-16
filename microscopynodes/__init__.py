@@ -80,7 +80,7 @@ def register():
     return
 
 def unregister():
-    from .blender_state.in_memory import stop_streams
+    from .blender_state.streams import stop_streams
     stop_streams()
     for prop in ("MiN_array_options", "MiN_channelList"):
         try:

@@ -22,7 +22,7 @@ def _cache_dir_written_to_import_node(cache_dir):
     ChannelObject.update_import_node(
         ImportObject(),
         import_node,
-        [constructor],
+        constructor,
         channel,
     )
     return socket.default_value, constructor
