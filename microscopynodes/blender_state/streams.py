@@ -53,11 +53,16 @@ def _poll():
     return None
 
 
-def _frame_changed(scene, *_):
-    _refresh_scene(scene)
+def _frame_changed(scene, depsgraph=None):
+    # Blender evaluates a render graph even for a still at the current frame.
+    # Its animated camera and holder can differ from the viewport graph.
+    if depsgraph is not None and depsgraph.mode == "RENDER":
+        _refresh_scene(scene, render_graph=depsgraph)
+    elif not bpy.app.is_job_running("RENDER"):
+        _refresh_scene(scene)
 
 
-def _refresh_scene(scene, *, budget_only=False):
+def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     for stream in list(_streams):
         try:
             if (stream.scene.objects.get(stream.holder.name) == stream.holder and
@@ -77,8 +82,8 @@ def _refresh_scene(scene, *, budget_only=False):
         if budget_only and stream.last_budget == budgets[stream]:
             continue
         try:
-            stream.refresh(interactive=not bpy.app.background and not bpy.app.is_job_running("RENDER"),
-                           budget=budgets[stream])
+            stream.refresh(interactive=not bpy.app.background and render_graph is None,
+                           budget=budgets[stream], render_graph=render_graph)
         except ReferenceError:
             _streams.remove(stream)
             pool.release(stream)

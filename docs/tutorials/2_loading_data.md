@@ -84,10 +84,13 @@ coarse scales. Smaller previews may still require decoding every visible chunk.
   the full source chunks being decoded fit the remaining estimate. Blender,
   Dask task overhead, generated surfaces and GPU allocations can use additional
   memory. When no level fits, the preview clears until you zoom in or raise the limit.
-* **Culling** follows the largest 3D viewport in the loading window, the
-  active camera, or the whole dataset with Off. In background mode Viewport
-  uses the whole dataset. Camera uses the render resolution and clip planes.
-  Offscreen data can affect lighting and surfaces, so consider Off for a final render.
+* **RAM Culling** lives in the Microscopy Nodes add-on preferences.
+  **Automatic** (default) follows the largest 3D viewport in the loading window,
+  including rendered shading. Still and animation renders use the active camera,
+  its clip planes and the output resolution for each frame. Background imports
+  start with the whole dataset within budget. **Camera** follows the camera
+  even while editing. **Off** keeps the entire dataset in view, which can help
+  when offscreen data affects lighting or surfaces.
 
 The RAM controls apply live to active RAM imports. Moving the view selects
 intersecting source blocks before Dask computes them. Whole chunks are read

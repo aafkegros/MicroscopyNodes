@@ -324,11 +324,14 @@ class StreamingDataset:
         if store:
             self.store_samples()
 
-    def refresh(self, *, interactive, store=True, budget=None):
+    def refresh(self, *, interactive, store=True, budget=None, render_graph=None):
         if not interactive:
             streams.pool.release(self)
         prefs = addon_preferences()
-        deps = bpy.context.evaluated_depsgraph_get()
+        deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
+        culling = prefs.ram_view
+        if culling == "AUTO":
+            culling = "CAMERA" if render_graph is not None else "VIEWPORT"
         if self.holder is None:
             placement = self.placement
             offset = max(0, min(self.scene.frame_current, self.frame_end) - self.frame_start)
@@ -344,9 +347,9 @@ class StreamingDataset:
         for channel in self.channels:
             matrix = placement @ Matrix(channel.channel.data.affine)
             view = None
-            if prefs.ram_view == "CAMERA":
+            if culling == "CAMERA":
                 view = camera_filter(self.scene, deps, matrix)
-            elif prefs.ram_view == "VIEWPORT" and not bpy.app.background:
+            elif culling == "VIEWPORT" and not bpy.app.background:
                 view = viewport_filter(self.window, matrix)
                 if view is None:
                     if channel.key is None:

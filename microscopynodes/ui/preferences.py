@@ -78,11 +78,11 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
     ram_view: EnumProperty(
         name="Culling",
         items=[
-            ("VIEWPORT", "Viewport", "Follow the largest 3D viewport in this window"),
+            ("AUTO", "Automatic", "Follow the largest 3D viewport while working and the active camera for final renders"),
             ("CAMERA", "Camera", "Follow the active scene camera"),
             ("NONE", "Off", "Fit the full volume into the streaming budget"),
         ],
-        default="VIEWPORT",
+        default="AUTO",
     )
 
     channels : bpy.props.CollectionProperty(type=ChannelDescriptor)
@@ -124,6 +124,7 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         # col.label(text="Transformations upon import:")
         col.prop(self, "surf_resolution")
         col.prop(self, "rescale_trigger_gib")
+        col.prop(self, "ram_view", text="RAM Culling")
         col.prop(self, "invert_color")
         col.prop(self, "always_show_xyz_pixel_sizes")
         row = layout.row()
@@ -146,7 +147,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 extra_channel_slots=2,
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
-                ram_pixel_ratio=1.0, ram_limit_mib=512, ram_view="VIEWPORT",
+                ram_pixel_ratio=1.0, ram_limit_mib=512, ram_view="AUTO",
                 channels=[default_channel(ix) for ix in range(8)],
             )
         return DEFAULT_PREFERENCES

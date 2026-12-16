@@ -349,3 +349,55 @@ def test_cancel_pending_ram_preview(reload_scene):
     preview.cancel_preview()
     assert pool.owner is None and pool.reader.process is process
     assert _streams == [old] and scene.MiN_reload == old.holder
+
+
+def test_automatic_culling_still_and_animation(reload_scene, tmp_path, monkeypatch):
+    from mathutils import Matrix, Vector
+
+    scene, prefs = reload_scene
+    prefs.ram_view = "AUTO"
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    stream, = _streams
+    channel, = stream.channels
+    transform = stream.holder.matrix_world @ Matrix(channel.channel.data.affine)
+    unit = transform.to_scale().x
+    camera = bpy.data.cameras.new("Culling test")
+    obj = bpy.data.objects.new(camera.name, camera)
+    scene.collection.objects.link(obj)
+    previous_camera, previous_frame = scene.camera, scene.frame_current
+    scene.camera = obj
+    camera.type = 'ORTHO'
+    camera.ortho_scale = 10 * unit
+    camera.clip_start, camera.clip_end = .01 * unit, 100 * unit
+    for frame, x in [(1, 1), (2, 50), (3, 1)]:
+        obj.location = transform @ Vector((x, 1, 20))
+        obj.keyframe_insert(data_path="location", frame=frame)
+
+    rendered = []
+
+    def capture(scene, *_):
+        rendered.append((scene.frame_current, channel.key and channel.key[0], channel.last_view[4]))
+
+    bpy.app.handlers.render_post.append(capture)
+    try:
+        monkeypatch.setattr(scene, "frame_start", 1)
+        monkeypatch.setattr(scene, "frame_end", 3)
+        monkeypatch.setattr(scene.render, "engine", "CYCLES")
+        monkeypatch.setattr(scene.cycles, "samples", 1)
+        monkeypatch.setattr(scene.render, "resolution_x", 64)
+        monkeypatch.setattr(scene.render, "resolution_y", 48)
+        monkeypatch.setattr(scene.render, "resolution_percentage", 50)
+        monkeypatch.setattr(scene.render, "filepath", str(tmp_path / "frame-"))
+        scene.frame_set(2)
+        assert channel.key
+        bpy.ops.render.render()
+        bpy.ops.render.render(animation=True)
+        # Camera points away at frame 2, including the still with no frame change.
+        assert rendered == [(2, (), (32, 24)), (1, 1, (32, 24)),
+                            (2, (), (32, 24)), (3, 3, (32, 24))]
+    finally:
+        bpy.app.handlers.render_post.remove(capture)
+        scene.camera = previous_camera
+        bpy.data.objects.remove(obj, do_unlink=True)
+        bpy.data.cameras.remove(camera)
+        scene.frame_set(previous_frame)

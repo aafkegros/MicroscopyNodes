@@ -189,7 +189,6 @@ class TIFLoadPanel(bpy.types.Panel):
             if scn.MiN_selected_array_option == DYNAMIC:
                 settings.prop(prefs, "ram_pixel_ratio")
             settings.prop(prefs, "ram_limit_mib")
-            settings.prop(prefs, "ram_view")
             if data_inputs_enabled and any(ch.labelmask for ch in scn.MiN_channelList):
                 box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
         if storage == 'PATH':
