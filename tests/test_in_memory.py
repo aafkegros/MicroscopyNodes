@@ -243,6 +243,21 @@ def test_async_preview_replaces_pending_reads():
             stream.pump()
             time.sleep(.005)
         assert stream.reader.process is worker
+
+        # A dead worker must not leave the current view waiting for another pan.
+        channel.refresh(None, 4, 1 << 20, interactive=True)
+        channel.ready_at = time.monotonic() + 60
+        stream.pump()
+        worker.kill()
+        worker.wait(timeout=5)
+        channel.ready_at = 0
+        deadline = time.monotonic() + 15
+        while channel.pending:
+            assert time.monotonic() < deadline
+            stream.pump()
+            time.sleep(.005)
+        assert stream.reader.process is not worker
+        assert channel.key[0] == 4
     finally:
         stop_streams()
         bpy.data.meshes.remove(stream.holder.data, do_unlink=True)

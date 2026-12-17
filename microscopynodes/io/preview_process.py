@@ -22,6 +22,17 @@ class PreviewProcess:
         self.discard_until = None
         self.buffer = None
         self.request = None
+        self.failed = False
+
+    @property
+    def stopped(self):
+        return self.failed or (self.process is not None and self.process.poll() is not None)
+
+    def restart(self):
+        self.cancel()
+        self.failed = True
+        self._launch()
+        self.failed = False
 
     def _launch(self):
         version = f"{sys.version_info.major}.{sys.version_info.minor}"
@@ -79,8 +90,7 @@ class PreviewProcess:
         if self.buffer is not None:
             raise RuntimeError("Preview reader already busy")
         if self.process is None or self.process.poll() is not None:
-            self.cancel()
-            self._launch()
+            self.restart()
         # Independently launched interpreters must not race to unlink the segment.
         # Reserve one byte after the float arrays for cooperative cancellation.
         self.buffer = SharedMemory(create=True, size=size + 1, track=False)
@@ -96,7 +106,8 @@ class PreviewProcess:
             self.header = bytearray()
             self.active = owner
             self._send()
-        except Exception:
+        except Exception as error:
+            self.failed |= isinstance(error, ConnectionError)
             self.cancel()
             raise
 
@@ -163,7 +174,9 @@ class PreviewProcess:
                     if self.discard_until is not None:
                         self.cancel()
                         return
-                    raise RuntimeError("Preview worker exited or sent an invalid response")
+                    if not chunk:
+                        raise ConnectionError("Preview worker exited during a read")
+                    raise RuntimeError("Preview worker sent an invalid response")
                 if self.header.endswith(b"\n"):
                     if self.discard_until is not None:
                         self._release()
@@ -175,7 +188,8 @@ class PreviewProcess:
                     self._release()
                     self.active = None
                     return results
-        except Exception:
+        except Exception as error:
+            self.failed |= isinstance(error, ConnectionError)
             self.cancel()
             raise
 
@@ -183,7 +197,9 @@ class PreviewProcess:
         # A blocked HTTP request cannot be interrupted by a Dask callback.
         # Discard its entire pipe so a late reply can never reach the next view.
         if self.process is not None:
-            if self.process.poll() is None:
+            if self.process.poll() is not None:
+                self.failed = True
+            else:
                 self.process.kill()
             self.process.stdin.close()
             self.process.stdout.close()
@@ -201,6 +217,7 @@ class PreviewProcess:
         for proc in self.retired:
             proc.wait(timeout=2)
         self.retired.clear()
+        self.failed = False
 
 
 class PreviewPool:

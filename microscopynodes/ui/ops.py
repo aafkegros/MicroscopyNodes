@@ -223,6 +223,26 @@ class TifLoadBackgroundOperator(bpy.types.Operator):
             return {'CANCELLED'}
 
 
+class RestartReaderOperator(Operator):
+    """Restart the shared RAM reader and resume the current view without reloading datasets"""
+    bl_idname = "microscopynodes.restart_reader"
+    bl_label = "Restart RAM Reader"
+
+    @classmethod
+    def poll(cls, context):
+        from ..blender_state import streams
+        return not context.window_manager.MiN_load_running and streams.reader_stopped()
+
+    def execute(self, context):
+        from ..blender_state import streams
+        try:
+            streams.restart_reader()
+        except OSError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 class ArrayOptionSelectOperator(bpy.types.Operator):
     """Select Zarr dataset"""
     bl_idname = "microscopynodes.arrayselection"
@@ -275,4 +295,4 @@ class SelectPathOperator(Operator):
         return {'RUNNING_MODAL'}
 
 
-CLASSES = [TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]
+CLASSES = [RestartReaderOperator, TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]

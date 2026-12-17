@@ -178,6 +178,7 @@ class StreamingDataset:
         self.slice_cube = None
         self.registration = next(streams.registrations)
         self.reader = streams.pool.reader
+        self.retrying_read = False
         self.last_budget = None
         self.fast_until = 0.
         self.channels = []
@@ -236,16 +237,46 @@ class StreamingDataset:
         self.refresh(interactive=False, store=False)
 
     def attach(self, dataset):
-        self.volume = dataset.volume
-        self.slice_cube = dataset.slicecube.object
+        self.scene_uid = self.scene.session_uid
+        self.holder_uid = self.holder.session_uid
+        self.holder["_MiN_stream_id"] = self.registration
+        self.needs_rebind = False
+        self._bind_nodes(dataset)
         for channel in self.channels:
+            channel.apply_inputs()
+        streams.register(self)
+
+    def _bind_nodes(self, dataset):
+        self.volume = dataset.volume
+        self.slice_cube = dataset.slicecube.object if dataset.slicecube else None
+        for channel in self.channels:
+            channel.nodes.clear()
             for kind in ("volume", "surface"):
                 if getattr(channel.channel.viz, kind):
                     tree = getattr(dataset, kind).node_group
                     node = tree.nodes["IMPORT_" + channel.channel.identifier]
                     channel.nodes.append(node)
-            channel.apply_inputs()
-        streams.register(self)
+
+    def rebind(self):
+        """Undo can replace every RNA reference, including the import nodes."""
+        from .dataset import Dataset
+
+        scene = next((s for s in bpy.data.scenes if s.session_uid == self.scene_uid), None)
+        if scene is None:
+            return False
+        holder = next((o for o in scene.objects if o.session_uid == self.holder_uid), None)
+        if (holder is None or holder.get("_MiN_stream_id") != self.registration
+                or holder.get("_MiN_cache_option") != "IN_RAM"):
+            return False
+        self.scene, self.holder, self.window = scene, holder, bpy.context.window
+        self._bind_nodes(Dataset(holder=holder, scene=scene))
+        # The restored mesh and offsets may belong to a different view.
+        for channel in self.channels:
+            channel.pending = channel.last_view = channel.key = None
+            channel.refine = channel.values = channel.scale_label = None
+            channel.scale = channel.error = None
+        self.needs_rebind = False
+        return True
 
     def store_samples(self):
         if not any(channel.values is not None for channel in self.channels):
@@ -301,6 +332,7 @@ class StreamingDataset:
                     channel.pending is not request for channel, request in reader.active):
                 pool.release(self)
         if not batch:
+            self.retrying_read = False
             pool.release(self)
             self.refine_histogram()
             return
@@ -323,10 +355,19 @@ class StreamingDataset:
                 results = reader.poll()
                 if results is None:
                     return
+            except ConnectionError:
+                # The pipe closed mid-read. Keep the pending view for one fresh worker.
+                pool.release(self)
+                if self.retrying_read:
+                    self.retrying_read = False
+                    raise
+                self.retrying_read = True
+                return
             except Exception:
                 pool.release(self)
                 raise
             pool.release(self)
+        self.retrying_read = False
         samples = iter(results)
         for channel, (key, _, plan) in batch:
             channel.apply(key, plan, next(samples) if plan is not None else None)

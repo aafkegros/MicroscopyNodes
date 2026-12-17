@@ -8,7 +8,7 @@ import tifffile
 
 from microscopynodes.blender_state.in_memory import _scale_label
 from microscopynodes.blender_state.streams import (
-    _budgets, _loaded_scale, pool, _refresh_scene, _streams, stop_streams,
+    _budgets, _loaded_scale, _poll, pool, _refresh_scene, _streams, stop_streams,
 )
 from microscopynodes.ui.preferences import addon_preferences
 
@@ -116,3 +116,70 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         stop_streams()
         scene.MiN_reload = None
     assert process.poll() is not None
+
+
+def test_stream_survives_undo_redo(tmp_path):
+    scene = bpy.context.scene
+    path = tmp_path / "test.tif"
+    tifffile.imwrite(path, np.ones((8, 32, 32), dtype="u1"),
+                     metadata={"axes": "ZYX"}, photometric="minisblack")
+    scene.MiN_reload = None
+    scene.MiN_cache_option = "IN_RAM"
+    scene.MiN_input_file = str(path)
+    scene.MiN_channelList[0].volume = True
+    try:
+        assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+        stream, = _streams
+        bpy.ops.ed.undo_push(message="loaded")
+        stream.holder.location.x += 1
+        bpy.ops.ed.undo_push(message="moved")
+        for operation in (bpy.ops.ed.undo, bpy.ops.ed.redo):
+            assert operation() == {"FINISHED"}
+            assert _poll() is not None
+            assert stream.scene.MiN_progress_str.startswith("In RAM:")
+            assert stream.channels[0].key
+            assert stream.channels[0].nodes[0].inputs["Holder"].default_value == stream.holder
+        bpy.data.objects.remove(stream.holder, do_unlink=True)
+        assert _poll() is None
+    finally:
+        stop_streams()
+
+
+def test_restart_stopped_reader(tmp_path):
+    scene = bpy.context.scene
+    path = tmp_path / "restart.tif"
+    tifffile.imwrite(path, np.ones((3, 8, 32, 32), dtype="u1"),
+                     metadata={"axes": "TZYX"}, photometric="minisblack")
+    scene.MiN_reload = None
+    scene.MiN_cache_option = "IN_RAM"
+    scene.MiN_input_file = str(path)
+    scene.MiN_channelList[0].volume = True
+    restart = bpy.ops.microscopynodes.restart_reader
+    try:
+        assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+        stream, = _streams
+        channel, = stream.channels
+        holder = stream.holder
+        assert not restart.poll()
+        pool.reader.restart()
+        worker = pool.reader.process
+        worker.kill()
+        worker.wait(timeout=5)
+        _poll()
+        assert "Reader stopped" in scene.MiN_progress_str
+        assert restart.poll()
+        assert restart() == {"FINISHED"}
+        assert not restart.poll()
+        _poll()
+        assert "Reader stopped" not in scene.MiN_progress_str
+        assert stream.holder == holder == scene.MiN_reload
+        channel.refresh(None, 1, stream.last_budget, interactive=True)
+        deadline = time.monotonic() + 15
+        while channel.pending:
+            assert time.monotonic() < deadline
+            stream.pump()
+            time.sleep(.005)
+        assert channel.key[0] == 1
+        assert pool.reader.process is not worker
+    finally:
+        stop_streams()

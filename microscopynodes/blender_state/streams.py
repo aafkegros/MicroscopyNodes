@@ -1,6 +1,7 @@
 """Blender timers, shared reader and budgets for active RAM imports."""
 from itertools import count
 import time
+import traceback
 
 import bpy
 
@@ -16,12 +17,42 @@ pool = PreviewPool()
 def register(stream):
     _streams.append(stream)
     _refresh_scene(stream.scene, budget_only=True)
-    if not bpy.app.background and not bpy.app.timers.is_registered(_poll):
-        bpy.app.timers.register(_poll, first_interval=0.05)
+    _ensure_timer()
     if _frame_changed not in bpy.app.handlers.frame_change_post:
         bpy.app.handlers.frame_change_post.append(_frame_changed)
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if _history_changed not in handlers:
+            handlers.append(_history_changed)
     if stop_streams not in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.append(stop_streams)
+
+
+def _ensure_timer():
+    if not bpy.app.background and not bpy.app.timers.is_registered(_poll):
+        bpy.app.timers.register(_poll, first_interval=0.05)
+
+
+def reader_stopped():
+    return bool(_streams) and (pool.reader.stopped or (
+        not bpy.app.background and not bpy.app.timers.is_registered(_poll)))
+
+
+def restart_reader():
+    """Keep the displayed grids and replan interrupted reads on the next tick."""
+    _ensure_timer()
+    if pool.owner is not None:
+        pool.release(pool.owner)
+    pool.reader.restart()
+    for stream in _streams:
+        stream.retrying_read = False
+        for channel in stream.channels:
+            channel.last_view = channel.error = None
+
+
+def _history_changed(*_):
+    # Defer Blender data access until the next refresh.
+    for stream in _streams:
+        stream.needs_rebind = True
 
 
 def budget_for(stream):
@@ -44,7 +75,12 @@ def _rebalance():
 
 def _poll():
     if not bpy.app.is_job_running("RENDER"):
-        _refresh_scene(bpy.context.scene)
+        try:
+            _refresh_scene(bpy.context.scene)
+        except Exception:
+            # Blender unregisters timers that let an exception escape.
+            traceback.print_exc()
+            return 1. if _streams else None
     if _streams:
         now = time.monotonic()
         if pool.reader.buffer is not None or pool.waiting or any(s.fast_until > now for s in _streams):
@@ -75,10 +111,14 @@ def _loaded_scale(channels):
 def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     for stream in list(_streams):
         try:
-            if (stream.scene.objects.get(stream.holder.name) == stream.holder and
+            if stream.needs_rebind:
+                pool.release(stream)
+                if stream.rebind():
+                    continue
+            elif (stream.scene.objects.get(stream.holder.name) == stream.holder and
                     (not stream.window or stream.window in bpy.context.window_manager.windows[:])):
                 continue
-        except ReferenceError:
+        except (ReferenceError, AttributeError, KeyError):
             pass
         _streams.remove(stream)
         pool.release(stream)
@@ -111,6 +151,10 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
     scale = _loaded_scale(selected.channels) if selected else ""
     status = error or " · ".join(filter(None, (scale, "loading…" if loading else "")))
+    if any(s.retrying_read for s in _streams):
+        status = "Reader exited · retrying…"
+    elif pool.reader.stopped and channels:
+        status = "Reader stopped · restart next to slice culling"
     message = f"In RAM: {status}" if status else ""
     current = scene.MiN_progress_str
     if current != message and (not current or current.startswith("In RAM:")):
@@ -137,6 +181,8 @@ def stop_streams(*_):
     if bpy.app.timers.is_registered(_poll):
         bpy.app.timers.unregister(_poll)
     for handlers, callback in ((bpy.app.handlers.frame_change_post, _frame_changed),
+                               (bpy.app.handlers.undo_post, _history_changed),
+                               (bpy.app.handlers.redo_post, _history_changed),
                                (bpy.app.handlers.load_pre, stop_streams)):
         if callback in handlers:
             handlers.remove(callback)
