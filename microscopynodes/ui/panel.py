@@ -31,7 +31,7 @@ class TIFLoadPanel(bpy.types.Panel):
         settings_inputs_enabled = not reload_object_is_valid or scn.MiN_update_settings
 
         source_col = layout.column(align=True)
-        source_col.label(text="TIFF, OME-Zarr, MRC, BDV or Imaris")
+        source_col.label(text="TIFF, OME-Zarr (or MRC, BDV-H5, IMS, ND2)")
         row = source_col.row(align=True)
         row.prop(bpy.context.scene, 'MiN_input_file', text= '')
         row.operator("microscopynodes.select_path", text="", icon='FILEBROWSER')

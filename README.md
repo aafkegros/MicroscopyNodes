@@ -8,7 +8,7 @@ Usage questions are mainly answered on the [image.sc forum](https://forum.image.
 
 ## <img src="./docs/grey_icons/blender_icon_settings.svg" width="20" style="vertical-align:-0.2em;"/>  What It Does
 
-Microscopy Nodes supports importing **up to 5D** microscopy datasets (XYZ + time + channels) from TIFF, OME-Zarr, MRC, BigDataViewer HDF5 and Imaris IMS files.
+Microscopy Nodes supports importing **up to 5D** microscopy datasets (XYZ + time + channels) from TIFF, OME-Zarr, MRC, BigDataViewer HDF5, Imaris IMS and Nikon ND2 files.
 
 
 | Feature | Description |

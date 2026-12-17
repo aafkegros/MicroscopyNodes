@@ -15,6 +15,7 @@ Microscopy Nodes uses the same loading workflow for fluorescence, dense EM, segm
     - **OME-Zarr** supports local folders and remote URLs.
     - **MRC** supports real-valued maps and stacks (`.mrc`, `.map`, `.ccp4`, `.rec`, `.st`, `.mrcs`). Voxel sizes are in ångströms. Microscopy Nodes treats sections in `.mrcs` as frames and sections in ordinary `.mrc` maps as depth. You can edit the axis order.
     - **BigDataViewer** accepts a local `.xml` descriptor or its `.h5` or `.hdf5` file. Keep the matching XML alongside the HDF5 file for setup names and physical voxel sizes. Without XML, check the voxel sizes manually. Each setup becomes a channel on the same grid. The importer does not apply view registrations or stitch tiles.
+    - **Nikon ND2** supports local, single-position `.nd2` images, including Z stacks, time series and multiple channels. RGB images appear as red, green and blue channels. Check the voxel sizes in µm if the file lacks calibration. For multi-position acquisitions, export a single position first.
     - **Imaris** reads the image pyramid in `.ims`, including channel names, timepoints and physical extents.
 
 For BigDataViewer and Imaris, use the resolution menu to choose a native level.
