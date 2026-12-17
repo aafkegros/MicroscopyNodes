@@ -76,7 +76,9 @@ def test_hdf5_levels_and_reopen(tmp_path, suffix):
         assert data.dataset_resolution == index
         np.testing.assert_allclose(data.affine_matrix.diagonal(), [2*(index+1), 3*(index+1), 4, 1])
         if suffix == ".ims":
-            np.testing.assert_allclose(data.affine_matrix[:3, 3], [0, 1, 2])
+            np.testing.assert_allclose(data.affine_matrix[:3, 3], [1 + index, 2.5 + 1.5 * index, 4])
+            np.testing.assert_allclose(model.intermediate_bbox[0], [0, 1, 2])
+            np.testing.assert_allclose(model.intermediate_bbox[1], [16, 19, 18])
         expected = pixels[:, 1, :, ::index+1, ::index+1]
         np.testing.assert_array_equal(data.data.compute(), expected)
         restored = type(data).model_validate_json(data.model_dump_json())
@@ -222,3 +224,54 @@ def test_load_error_can_be_copied_after_report():
     assert reports == [message]
     CopyLoadMessageOperator.execute(None, context)
     assert context.window_manager.clipboard == "Load failed: " + message
+
+
+@pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
+def test_translated_ims_fits_axes_and_slice_cube(tmp_path, storage):
+    from mathutils import Vector
+    from microscopynodes.blender_state import Dataset
+    from microscopynodes.blender_state.streams import stop_streams
+    from microscopynodes.ui.preferences import addon_preferences
+    from .utils import do_load, prep_load
+
+    path = tmp_path / "cropped.ims"
+    origin = np.array([1000000., -600000., 250000.])
+    extent = np.array([4., 8., 2.])
+    with h5py.File(path, "w") as file:
+        image = file.create_group("DataSetInfo/Image")
+        for i in range(3):
+            image.attrs[f"ExtMin{i}"] = str(origin[i])
+            image.attrs[f"ExtMax{i}"] = str(origin[i] + extent[i])
+        file["DataSet/ResolutionLevel 0/TimePoint 0/Channel 0/Data"] = (
+            np.arange(1, 1025, dtype="u2").reshape(8, 8, 16))
+
+    prep_load()
+    scene = bpy.context.scene
+    prefs = addon_preferences()
+    old = prefs.ram_view, prefs.ram_slice_cube
+    try:
+        prefs.ram_view, prefs.ram_slice_cube = "NONE", True
+        scene.MiN_cache_option = storage
+        scene.MiN_cache_path = str(tmp_path)
+        scene.MiN_input_file = str(path)
+        scene.MiN_channelList[0].volume = True
+        do_load()
+        dataset = Dataset(holder=scene.MiN_reload)
+        np.testing.assert_allclose(dataset.holder.dataset_intermediate_bbox[0], origin)
+        for placement, fraction in [("XY_CENTER", [.5, .5, 0]), ("XYZ_CENTER", [.5]*3), ("ZERO", [0]*3)]:
+            scene.MiN_import_loc = placement
+            bpy.context.view_layer.update()
+            deps = bpy.context.evaluated_depsgraph_get()
+            size = extent * np.asarray(dataset.holder.object.scale)
+            lower = -size * fraction
+            for part in (dataset.volume, dataset.axes, dataset.slicecube):
+                obj = part.object.evaluated_get(deps)
+                corners = np.array([obj.matrix_world @ Vector(v) for v in obj.bound_box])
+                # Axes include the width of the lines around the image.
+                tolerance = size.max() * .005 if part is dataset.axes else 2e-5
+                np.testing.assert_allclose(corners.min(0), lower, atol=tolerance)
+                np.testing.assert_allclose(corners.max(0), lower + size, atol=tolerance)
+    finally:
+        stop_streams()
+        prefs.ram_view, prefs.ram_slice_cube = old
+        scene.MiN_reload = None

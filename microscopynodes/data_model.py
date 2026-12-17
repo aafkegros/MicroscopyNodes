@@ -217,11 +217,20 @@ class ChannelDataModel(BaseModel):
     @property
     def intrinsic_bbox(self) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
         upper_bound = [self.data_shape[self.axes_order.find(dim)] if dim in self.axes_order else 1 for dim in 'xyz']
-        return tuple((0.0, float(u)) for u in upper_bound)
+        # Index coordinates denote voxel centers. Transform the outer faces
+        # so the first and last half voxels are included in the box.
+        return tuple((-0.5, float(u) - 0.5) for u in upper_bound)
 
     @property
     def affine_matrix(self):
         return np.asarray(self.affine)
+
+    def holder_affine(self, dataset_origin):
+        # Apply the same offset to every channel before Blender converts
+        # coordinates to single precision. Keep the source affine unchanged.
+        affine = np.array(self.affine, dtype=float)
+        affine[:3, 3] += dataset_origin
+        return affine
 
     @property
     def transformed_bbox(self):

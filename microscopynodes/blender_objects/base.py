@@ -14,7 +14,6 @@ from ..min_nodes.geo_nodes.masking.nodeMaskMesh import mask_mesh_node_group
 from ..min_nodes.shader_nodes import add_shaders_node, filter_geometry_by_attribute_node
 from ..ui.preferences import addon_preferences
 from databpy import BlenderObject
-import numpy as np
 
 
 def apply_volume_metadata(node, metadata):
@@ -188,6 +187,9 @@ class ChannelObject(MiNObject):
         self.dataset_name = dataset_model.name
         self.slice_cube_mode = dataset_model.slice_cube_mode
         self.set_channel_capacity(dataset_model)
+        # Axes and slice cube span [0, extent] in holder space. Keep the
+        # channel affines intact and move all representations together.
+        origin = dataset_model.dataset_origin_world
         enabled = {ch.identifier for ch in dataset_model.channels
                    if getattr(ch.viz, self.min_type.name.lower(), False)}
         # Offsets are rebuilt when channels change. An omitted channel must
@@ -204,9 +206,9 @@ class ChannelObject(MiNObject):
                         break
         for ch in dataset_model.channels:
             if ch.identifier in enabled:
-                self.update_ch_data(ch)
+                self.update_ch_data(ch, origin)
 
-    def update_ch_data(self, ch):
+    def update_ch_data(self, ch, origin):
         artifact = ch.import_for(self.min_type)
         if not artifact.constructors:
             return
@@ -227,6 +229,7 @@ class ChannelObject(MiNObject):
                 importnode.inputs["Scale Mode"].hide = artifact.file_backed
             apply_volume_metadata(importnode, artifact.metadata)
         self.update_import_node(importnode, inputs, ch)
+        self.update_import_affine(ch, origin)
 
     def set_settings(self, dataset_model):
         self.dataset_name = dataset_model.name
@@ -236,7 +239,6 @@ class ChannelObject(MiNObject):
             self.update_ch_settings(ch)
         ch = next((ch for ch in dataset_model.channels if getattr(ch.viz, self.min_type.name.lower(), False)), None)
         if ch is not None:
-            # self.object.location = dataset_model.dataset_origin_world
             self.object.rotation_euler = (0.0, 0.0, 0.0)
             self.object.scale = (1.0, 1.0, 1.0)
 
@@ -285,11 +287,10 @@ class ChannelObject(MiNObject):
             except Exception:
                 import_node.inputs.get(key).default_value = str(val)
         import_node.label = ch.name
-        self.update_import_affine(import_node, ch)
         return
 
-    def update_import_affine(self, import_node, ch):
-        affine = np.array(ch.data.affine, dtype=float)
+    def update_import_affine(self, ch, origin):
+        affine = ch.data.holder_affine(origin)
         affine_node = self.node_group.nodes.get(f"channel_affine_{ch.identifier}")
         if affine_node is None:
             return

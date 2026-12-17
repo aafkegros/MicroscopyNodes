@@ -176,6 +176,7 @@ class StreamingDataset:
     def __init__(self, context, model):
         self.scene, self.window = context.scene, context.window
         self.slice_cube = None
+        self.dataset_origin = model.dataset_origin_world
         self.registration = next(streams.registrations)
         self.reader = streams.pool.reader
         self.retrying_read = False
@@ -468,7 +469,7 @@ class StreamingDataset:
         for channel in self.channels:
             view = None
             if holder_clips:
-                affine = Matrix(channel.channel.data.affine)
+                affine = Matrix(channel.channel.data.holder_affine(self.dataset_origin))
                 view = Frustum([clip @ affine for clip in holder_clips])
             previous_view = channel.last_view
             channel.plan(view, offset, budget, preview=preview)

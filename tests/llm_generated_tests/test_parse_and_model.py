@@ -115,10 +115,10 @@ def test_dataset_bbox_and_center_properties():
     )
 
     mins, maxs, extent = dataset_model.intermediate_bbox
-    np.testing.assert_allclose(mins, np.array([0.0, 0.0, 0.0]))
-    np.testing.assert_allclose(maxs, np.array([4.0, 6.0, 8.0]))
+    np.testing.assert_allclose(mins, np.array([-0.5, -0.5, -0.5]))
+    np.testing.assert_allclose(maxs, np.array([3.5, 5.5, 7.5]))
     np.testing.assert_allclose(extent, np.array([4.0, 6.0, 8.0]))
-    np.testing.assert_allclose(dataset_model.dataset_origin_world, np.array([0.0, 0.0, 0.0]))
+    np.testing.assert_allclose(dataset_model.dataset_origin_world, np.array([0.5, 0.5, 0.5]))
     np.testing.assert_allclose(dataset_model.dataset_center_world, np.array([2.0, 3.0, 4.0]))
 
 

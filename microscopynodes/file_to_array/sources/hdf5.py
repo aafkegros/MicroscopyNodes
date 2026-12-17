@@ -204,7 +204,9 @@ def _imaris(file, selected):
             continue
         paths = [[f"DataSet/{level}/{time}/{ch}/Data" for ch in channels] for time in times]
         array = _stack(file, paths, imaris=True)
-        options.append(_option(level, array, extent / array.shape[-3:][::-1], origin))
+        # Imaris ExtMin/ExtMax describe the outer faces, not sample centers.
+        sizes = extent / array.shape[-3:][::-1]
+        options.append(_option(level, array, sizes, origin + sizes / 2))
     return names, unit, options
 
 
@@ -246,5 +248,7 @@ def _bdv(file, xml, selected):
             factors = np.divide(first[levels[0]]["cells"].shape[::-1], array.shape[-3:][::-1])
         else:
             factors = resolutions[int(level)]
-        options.append(_option(level, array, factors * spacing))
+        # A downsampled BDV voxel is centered over its source block.
+        sizes = factors * spacing
+        options.append(_option(level, array, sizes, (sizes - spacing) / 2))
     return names, unit, options
