@@ -15,6 +15,8 @@ import numpy as np
 import zarr
 from zarr.core.sync import sync
 
+from .chunks import read_chunks
+
 if TYPE_CHECKING:
     import clearscale as cs
 
@@ -41,12 +43,22 @@ async def _open_levels(group, paths):
     return {path: zarr.Array(array) for path, array in zip(paths, arrays)}
 
 
+def _dask_array(array, axes):
+    # Zarr exposes inner chunks separately from the optional v3 shard.
+    # Bound fan-out for unsharded stores where each chunk is a separate key.
+    shards = array.shards
+    chunks = read_chunks(array.shape, array.chunks, array.dtype.itemsize, axes,
+                         shards=shards, max_chunks=None if shards else 64)
+    return da.from_zarr(array, chunks=chunks)
+
+
 class ZarrLoader:
     suffixes = (".zarr",)
 
-    def open_array(self, source, internal_path=None):
+    def open_array(self, source, internal_path=None, *, axes_order=None):
         group = self.open_zarr(source)
-        return da.from_zarr(group[internal_path] if internal_path else group)
+        array = group[internal_path] if internal_path else group
+        return _dask_array(array, axes_order or getattr(array.metadata, "dimension_names", None) or ())
 
     def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
         from ...data_model import DatasetModel
@@ -54,7 +66,7 @@ class ZarrLoader:
         metadata = metadata or self.metadata(input_file)
         return [
             DatasetModel.from_array(
-                da.from_zarr(option["array"]),
+                _dask_array(option["array"], axes_order or metadata["axes_order"]),
                 name=f"{Path(str(input_file)).name}:{option['path']}",
                 source=input_file,
                 axes_order=axes_order or metadata["axes_order"],

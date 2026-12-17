@@ -15,8 +15,10 @@ def get_loader(path):
     return None
 
 
-def open_source_array(source, internal_path=None):
+def open_source_array(source, internal_path=None, *, axes_order=None):
     loader = get_loader(source)
     if loader is None:
         raise ValueError(f"Could not infer array loader from source path: {source}")
+    if isinstance(loader, ZarrLoader):
+        return loader.open_array(source, internal_path, axes_order=axes_order)
     return loader.open_array(source, internal_path)

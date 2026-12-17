@@ -185,7 +185,12 @@ def test_ram_worker_reads_hdf5_pyramid(tmp_path, suffix):
 
 
 @pytest.mark.parametrize("shuffle", [False, True])
-def test_ims_lz4_partial_chunks_without_hdf5_plugin(tmp_path, monkeypatch, shuffle):
+@pytest.mark.parametrize("grouped", [False, True])
+def test_ims_lz4_partial_chunks_without_hdf5_plugin(tmp_path, monkeypatch, shuffle, grouped):
+    from microscopynodes.file_to_array.sources import chunks
+
+    if grouped:
+        monkeypatch.setattr(chunks, "TARGET_BLOCKS", 1)
     import imagecodecs
 
     path = tmp_path / "lz4.ims"
@@ -208,6 +213,7 @@ def test_ims_lz4_partial_chunks_without_hdf5_plugin(tmp_path, monkeypatch, shuff
     pixels[2:4] = 42
     monkeypatch.setattr(h5py.h5z, "filter_avail", lambda filter_id: False)
     array = open_source_array(path)[0, 0]
+    assert array.numblocks == ((1, 1, 1) if grouped else (3, 1, 1))
     np.testing.assert_array_equal(array.compute(), pixels[:5, :, :7])
     np.testing.assert_array_equal(array[1::2, :, ::2].compute(), pixels[1:5:2, :, :7:2])
 

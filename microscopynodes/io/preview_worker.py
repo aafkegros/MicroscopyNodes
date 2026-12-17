@@ -37,13 +37,13 @@ def main():
     def prepare(job, sources, levels, caches):
         channel = job["channel"]
         name = job["name"]
-        source = job["source"], job["path"]
+        source = job["source"], job["path"], job["axes"]
         # Keep just one Dask graph per channel and source level. Sample
         # cache keys still include the stride, so zooming back is safe.
         key = channel, source
         if key not in levels or levels[key].name != name:
             if source not in sources:
-                sources[source] = open_source_array(*source)
+                sources[source] = open_source_array(*source[:2], axes_order=job["axes"])
             array = as_txyz(sources[source], job["axes"], channel)
             stride = job.get("stride", (1, 1, 1))
             array = array[:, ::stride[0], ::stride[1], ::stride[2]]

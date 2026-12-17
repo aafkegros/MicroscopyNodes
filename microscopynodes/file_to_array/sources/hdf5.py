@@ -1,10 +1,13 @@
 """Local BigDataViewer and Imaris pyramids, exposed as TCZYX arrays."""
-from pathlib import Path
+from itertools import product
 from math import prod
+from pathlib import Path
 from xml.etree import ElementTree
 
 import dask.array as da
 import numpy as np
+
+from .chunks import read_chunks
 
 LZ4_FILTER = 32004
 SHUFFLE_FILTER = 2
@@ -31,51 +34,51 @@ def _attr(group, name, default=""):
 
 class _Volume:
     """Keep only a file and dataset path in the graph, never a live HDF5 handle."""
-    ndim = 3
+    def __init__(self, dataset, shape, unsigned):
+        import h5py
 
-    def __init__(self, dataset, shape):
         self.filename = dataset.file.filename
         self.path = dataset.name
         self.shape = shape
-        self.dtype = dataset.dtype
-
-    def __getitem__(self, index):
-        import h5py
-
-        with h5py.File(self.filename, "r") as file:
-            return file[self.path][index]
-
-    def lazy_array(self, dataset):
-        import h5py
-
-        chunks = dataset.chunks or tuple(min(n, 128) for n in self.shape)
-        meta = np.empty((0, 0, 0), dtype=self.dtype)
+        self.dtype = np.dtype("u2") if unsigned else dataset.dtype
+        self.chunks = dataset.chunks or tuple(min(n, 128) for n in shape)
         props = dataset.id.get_create_plist()
         filters = tuple(props.get_filter(i)[0] for i in range(props.get_nfilters()))
+        self.raw_filters = ()
         if LZ4_FILTER in filters and not h5py.h5z.filter_avail(LZ4_FILTER):
             if filters not in ((LZ4_FILTER,), (SHUFFLE_FILTER, LZ4_FILTER)):
                 raise ValueError(f"Unsupported HDF5 filter combination {filters} at {self.path}")
-            # Direct reads must start at a physical chunk boundary, even for
-            # cropped Imaris edges or a strided preview of part of a chunk.
-            return da.map_blocks(
-                self._lz4_block, filters=filters, dtype=self.dtype, meta=meta,
-                chunks=da.core.normalize_chunks(chunks, shape=self.shape),
-            )
-        return da.from_array(self, chunks=chunks, name=False, meta=meta)
+            self.raw_filters = filters
 
-    def _lz4_block(self, filters, block_info=None):
+    def read(self, index):
         import h5py
-        import imagecodecs
 
-        info = block_info[None]
-        start = tuple(lo for lo, hi in info["array-location"])
-        shape = info["chunk-shape"]
         with h5py.File(self.filename, "r") as file:
             dataset = file[self.path]
-            chunks = dataset.chunks
-            if dataset.id.get_chunk_info_by_coord(start).size == 0:
-                return np.full(shape, dataset.fillvalue, dtype=self.dtype)
-            mask, raw = dataset.id.read_direct_chunk(start)
+            if not self.raw_filters:
+                return dataset[index].astype(self.dtype, copy=False)
+
+            # The fallback decoder needs each physical chunk, even when a
+            # Dask task reads several chunks or the image ends inside one.
+            out = np.empty(tuple(s.stop - s.start for s in index), dtype=self.dtype)
+            offsets = [range(s.start // n * n, s.stop, n) for s, n in zip(index, self.chunks)]
+            for start in product(*offsets):
+                block = self._lz4_chunk(dataset, start)
+                overlap = [(max(s.start, a), min(s.stop, a + n))
+                           for s, a, n in zip(index, start, self.chunks)]
+                src = tuple(slice(lo - a, hi - a) for (lo, hi), a in zip(overlap, start))
+                dst = tuple(slice(lo - s.start, hi - s.start) for (lo, hi), s in zip(overlap, index))
+                out[dst] = block[src]
+            return out
+
+    def _lz4_chunk(self, dataset, start):
+        import imagecodecs
+
+        chunks = self.chunks
+        filters = self.raw_filters
+        if dataset.id.get_chunk_info_by_coord(start).size == 0:
+            return np.broadcast_to(dataset.fillvalue, chunks)
+        mask, raw = dataset.id.read_direct_chunk(start)
 
         # A set bit means the writer skipped that filter for this chunk.
         nbytes = prod(chunks) * self.dtype.itemsize
@@ -86,8 +89,15 @@ class _Volume:
         if SHUFFLE_FILTER in filters and not mask & 1 and self.dtype.itemsize > 1:
             planes = np.frombuffer(raw, dtype="u1").reshape(self.dtype.itemsize, -1)
             raw = planes.T.copy()
-        block = np.frombuffer(raw, dtype=self.dtype).reshape(chunks)
-        return block[tuple(slice(n) for n in shape)]
+        return np.frombuffer(raw, dtype=dataset.dtype).reshape(chunks)
+
+
+def _read_block(volumes, spatial_chunks, output_dtype, block_id=None):
+    t, c, *zyx = block_id
+    volume = volumes[t][c]
+    index = tuple(slice(i * n, min((i + 1) * n, size))
+                  for i, n, size in zip(zyx, spatial_chunks, volume.shape))
+    return volume.read(index).astype(output_dtype, copy=False)[None, None]
 
 
 def _stack(file, paths, *, imaris=False):
@@ -111,14 +121,22 @@ def _stack(file, paths, *, imaris=False):
             if shape is not None and size != shape:
                 raise ValueError(f"Timepoints and channels must share a grid at {path}")
             shape = size
-            array = _Volume(dataset, size).lazy_array(dataset)
-            if not imaris and dataset.dtype.kind == "i" and dataset.dtype.itemsize == 2:
-                # Legacy BDV writes unsigned intensities into signed shorts.
-                if _attr(file.get(path.split("/")[1]), "dataType", "uint16").lower() == "uint16":
-                    array = array.astype("uint16")
-            channels.append(array)
-        frames.append(da.stack(channels))
-    return da.stack(frames)
+            # Legacy BDV writes unsigned intensities into signed shorts.
+            unsigned = (not imaris and dataset.dtype.kind == "i" and dataset.dtype.itemsize == 2
+                        and _attr(file.get(path.split("/")[1]), "dataType", "uint16").lower() == "uint16")
+            channels.append(_Volume(dataset, size, unsigned))
+        frames.append(channels)
+
+    # da.stack materializes a task per chunk twice (channels, then time).
+    # A single block_id layer selects the right volume only at read time.
+    dtype = np.result_type(*(v.dtype for row in frames for v in row))
+    full_shape = (len(frames), len(frames[0]), *shape)
+    chunks = read_chunks(full_shape, (1, 1, *frames[0][0].chunks), dtype.itemsize, "tczyx")
+    return da.map_blocks(
+        _read_block, volumes=frames, spatial_chunks=chunks[2:], output_dtype=dtype,
+        chunks=da.core.normalize_chunks(chunks, shape=full_shape),
+        dtype=dtype, meta=np.empty((0,) * 5, dtype=dtype),
+    )
 
 
 def _option(level, array, sizes, origin=(0, 0, 0)):
