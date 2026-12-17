@@ -32,6 +32,11 @@ def _ensure_timer():
         bpy.app.timers.register(_poll, first_interval=0.05)
 
 
+def can_restart_reader(context):
+    # A stalled reader may still have a live process and a registered timer.
+    return bool(_streams) and not context.window_manager.MiN_load_running
+
+
 def reader_stopped():
     return bool(_streams) and (pool.reader.stopped or (
         not bpy.app.background and not bpy.app.timers.is_registered(_poll)))

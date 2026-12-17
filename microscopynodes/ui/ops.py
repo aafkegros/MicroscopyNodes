@@ -231,7 +231,7 @@ class RestartReaderOperator(Operator):
     @classmethod
     def poll(cls, context):
         from ..blender_state import streams
-        return not context.window_manager.MiN_load_running and streams.reader_stopped()
+        return streams.can_restart_reader(context)
 
     def execute(self, context):
         from ..blender_state import streams

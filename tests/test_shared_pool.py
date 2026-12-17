@@ -163,7 +163,7 @@ def test_restart_stopped_reader(tmp_path):
         stream, = _streams
         channel, = stream.channels
         holder = stream.holder
-        assert not restart.poll()
+        assert restart.poll()  # A stall may not look like a crash.
         pool.reader.restart()
         worker = pool.reader.process
         worker.kill()
@@ -172,7 +172,7 @@ def test_restart_stopped_reader(tmp_path):
         assert "Reader stopped" in scene.MiN_progress_str
         assert restart.poll()
         assert restart() == {"FINISHED"}
-        assert not restart.poll()
+        assert restart.poll()
         _poll()
         assert "Reader stopped" not in scene.MiN_progress_str
         assert stream.holder == holder == scene.MiN_reload
@@ -186,3 +186,4 @@ def test_restart_stopped_reader(tmp_path):
         assert pool.reader.process is not worker
     finally:
         stop_streams()
+    assert not restart.poll()
