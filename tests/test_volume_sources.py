@@ -288,3 +288,38 @@ def test_translated_ims_fits_axes_and_slice_cube(tmp_path, storage):
         stop_streams()
         prefs.ram_view, prefs.ram_slice_cube = old
         scene.MiN_reload = None
+
+
+@pytest.mark.parametrize("suffix", [".mrc", ".rec", ".h5", ".xml", ".IMS", ".nd2"])
+def test_experimental_metadata_error(tmp_path, suffix):
+    scene = bpy.context.scene
+    scene.MiN_input_file = str(tmp_path / ("missing" + suffix))
+    assert not scene.MiN_enable_ui
+    assert scene.MiN_progress_str.startswith("Error loading file:")
+    assert "experimental" in scene.MiN_progress_str
+    assert "example file" in scene.MiN_progress_str
+    assert "https://github.com/aafkegros/MicroscopyNodes/issues/new" in scene.MiN_progress_str
+
+
+@pytest.mark.parametrize("path", ["sample.tif", "sample.ome.tiff", "sample.ome.zarr/0", "unknown.xyz"])
+def test_stable_and_unknown_formats_keep_original_error(path):
+    from microscopynodes.file_to_array.gui_adapter import load_error_message
+
+    assert load_error_message(path, ValueError("Invalid metadata")) == "Invalid metadata"
+
+
+def test_experimental_error_uses_active_import_and_copies_notice():
+    from types import SimpleNamespace
+    from microscopynodes.ui.ops import CopyLoadMessageOperator, report_load_error
+
+    reports = []
+    channel = SimpleNamespace(data=SimpleNamespace(source="sample.ims"))
+    operator = SimpleNamespace(dataset_model=SimpleNamespace(channels=[channel]),
+                               report=lambda flags, message: reports.append(message))
+    context = SimpleNamespace(scene=SimpleNamespace(MiN_input_file="changed.tif"),
+                              window_manager=SimpleNamespace())
+    report_load_error(operator, context, RuntimeError("Cannot read data"))
+    CopyLoadMessageOperator.execute(None, context)
+    assert reports[0].startswith("Cannot read data")
+    assert "experimental" in reports[0]
+    assert context.window_manager.clipboard == "Load failed: " + reports[0]

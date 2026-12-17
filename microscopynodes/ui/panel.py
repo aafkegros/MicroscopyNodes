@@ -3,6 +3,7 @@ import textwrap
 import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
+from ..file_to_array.gui_adapter import EXPERIMENTAL_NOTICE, ISSUE_URL
 from .gui_to_data_model import get_cache_dir
 from .preferences import addon_preferences
 
@@ -123,14 +124,20 @@ class TIFLoadPanel(bpy.types.Panel):
         elif stopped:
             layout.operator("microscopynodes.restart_reader", text="RAM reader stopped · Restart", icon="FILE_REFRESH")
         message = scn.MiN_progress_str
-        failed = message.startswith("Load failed:") or not scn.MiN_enable_ui
+        experimental_error = message.endswith(EXPERIMENTAL_NOTICE)
+        failed = experimental_error or message.startswith("Load failed:") or not scn.MiN_enable_ui
         if message and failed and not wm.MiN_load_running:
             # Loading failed. Show the message in full, a disabled field would truncate it.
             error = layout.column(align=True)
             error.alert = True
+            if experimental_error:
+                message = message.removesuffix(ISSUE_URL).rstrip()
             for ix, line in enumerate(wrapped(message, context.region.width, context.preferences.system.ui_scale)):
                 error.label(text=line, icon="ERROR" if ix == 0 else "BLANK1")
-            layout.operator("microscopynodes.copy_load_message", text="Copy Error", icon="COPYDOWN")
+            actions = layout.row(align=True)
+            actions.operator("microscopynodes.copy_load_message", text="Copy Error", icon="COPYDOWN")
+            if experimental_error:
+                actions.operator("wm.url_open", text="Open GitHub Issue", icon="URL").url = ISSUE_URL
         elif not stopped:
             status = action.row(align=True)
             status.prop(scn, 'MiN_progress_str', emboss=False)

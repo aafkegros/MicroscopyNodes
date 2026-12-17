@@ -2,11 +2,22 @@ import bpy
 
 from .arrayoptions import DYNAMIC, default_scale, selected_array_option, selected_index
 from .rescaling import with_default_rescalings
-from .sources import get_loader
+from .sources import Hdf5Loader, MrcLoader, Nd2Loader, get_loader
 from ..handle_blender_structs.progress_handling import log
 from ..handle_blender_structs.units import unit_name
 
 _ACTIVE_OPTIONS = {}
+ISSUE_URL = "https://github.com/aafkegros/MicroscopyNodes/issues/new"
+EXPERIMENTAL_NOTICE = (
+    "Support for this file format is experimental. Please open a GitHub issue "
+    "and include an example file or a link to one. " + ISSUE_URL
+)
+
+
+def load_error_message(path, error):
+    if isinstance(get_loader(path), (MrcLoader, Hdf5Loader, Nd2Loader)):
+        return f"{error}\n{EXPERIMENTAL_NOTICE}"
+    return str(error)
 
 
 def _is_syncing_path(scene):
@@ -66,7 +77,7 @@ def change_path(self, context):
             options = dataset_options(path, metadata=metadata)
         except Exception as e:
             print(e)
-            log(f"Error loading file: {e}")
+            log(load_error_message(scn.MiN_input_file, f"Error loading file: {e}"))
             return
         if not options:
             return
@@ -163,7 +174,7 @@ def change_channel_ax(self, context):
             )
         except Exception as e:
             print(e)
-            log(f"Error loading file: {e}")
+            log(load_error_message(scn.MiN_input_file, f"Error loading file: {e}"))
             return
         scn.MiN_enable_ui = True
         log("")

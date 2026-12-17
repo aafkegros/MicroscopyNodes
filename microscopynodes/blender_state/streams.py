@@ -5,6 +5,7 @@ import traceback
 
 import bpy
 
+from ..file_to_array.gui_adapter import load_error_message
 from ..io.preview_process import PreviewPool
 from ..ui.preferences import addon_preferences
 
@@ -146,11 +147,11 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
             pool.release(stream)
         except Exception as error:
             pool.release(stream)
+            failure = load_error_message(stream.channels[0].channel.data.source, error)
             for channel in stream.channels:
                 if channel.pending is not None:
                     channel.pending = None
-                    channel.error = str(error)
-            failure = str(error)
+                    channel.error = failure
 
     channels = [c for s in _streams if s.scene == scene for c in s.channels]
     error = failure or next((c.error for c in channels if c.error), None)

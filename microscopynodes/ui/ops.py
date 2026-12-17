@@ -1,6 +1,7 @@
 import bpy
 from bpy.types import Operator
 from ..data_model import DatasetModel
+from ..file_to_array.gui_adapter import load_error_message
 from ..io.local_file_process import LocalFileProcess
 from ..io.generate import generate_local_files
 from ..blender_state import Scene, Dataset
@@ -10,8 +11,11 @@ from ..data_model import channel_name_error
 
 
 def report_load_error(operator, context, error):
-    context.scene.MiN_progress_str = f"Load failed: {error}"
-    operator.report({'ERROR'}, str(error))
+    model = getattr(operator, "dataset_model", None)
+    path = model.channels[0].data.source if model and model.channels else getattr(context.scene, "MiN_input_file", "")
+    message = load_error_message(path, error)
+    context.scene.MiN_progress_str = f"Load failed: {message}"
+    operator.report({'ERROR'}, message)
 
 
 class CopyLoadMessageOperator(Operator):
