@@ -76,7 +76,7 @@ and the RAM limit.
   datasets get about 51.2 MiB each at the default 512 MiB.
   Adding or removing a dataset adjusts the shares automatically. A quarter
   of each share is reserved for recently used blocks.
-  The reader reduces the Dask batch size so that the dense sample buffers and
+  The reader reduces the Dask batch size so that the dense volume buffers and
   the full source chunks being decoded fit the remaining estimate. Blender,
   Dask task overhead, generated surfaces and GPU allocations can use additional
   memory. When no level fits, the preview clears until you zoom in or raise the limit.
@@ -116,7 +116,7 @@ Moving within the same blocks keeps an active read. Changing the selection
 discards the old result and stops further work between Dask batches. A read
 already in progress can finish and populate the cache. If the worker has
 not acknowledged cancellation after one second, Blender stops it and starts
-a fresh worker when needed. No temporary sample files are
+a fresh worker when needed. No temporary volume files are
 written. Interactive imports and reloads use the same worker for the first
 preview. You can navigate or press Esc to cancel while it reads. A reload
 keeps the previous data visible until the new preview is ready.
@@ -136,12 +136,12 @@ to **In RAM** for streaming. Changing the menu alone does not start a stream
 or generate a file. In RAM mode, the holder stores three consecutive
 float32 intensities per vertex in XYZ order. Each channel starts at a new
 vertex and shares this buffer between its volume and surface. The holder
-passes the samples through its Geometry Nodes bundle and displays one point
+passes **Packed Volume Data** through its Geometry Nodes bundle and displays one point
 at the origin so intensities do not affect viewport framing. Keep the
 holder modifier enabled and avoid Edit Mode on the holder. Its underlying
 vertices are data and change as you navigate.
 The stream runs for the current session only. Saving a blend can retain the
-current samples. After reopening, select **Cache in RAM**, enable **Update data**
+current voxel values. After reopening, select **Cache in RAM**, enable **Update data**
 and press **Reload** to reconnect to the source.
 
 Selecting a holder in the Reload field fills in its last loaded source,

@@ -140,10 +140,10 @@ def _build_import_microscopy_volume(tree):
     ).o.string
     # Switch before reading the grid so the unused source stays unevaluated.
     in_ram = g.MenuSwitch.boolean(menu=source, items={"VDB": False, "In RAM": True}).o.output
-    sampled = PackedVolume(holder, vertex_offset, size, grid_name).o.volume
+    unpacked = PackedVolume(holder, vertex_offset, size, grid_name).o.volume
     local = g.CombineTransform(translation=origin, scale=step).o.transform
     imported_volume = g.Switch.geometry(
-        switch=in_ram, false=g.ImportVDB(path=path).o.volume, true=sampled,
+        switch=in_ram, false=g.ImportVDB(path=path).o.volume, true=unpacked,
     ).o.output
     transform = g.Switch.matrix(
         switch=in_ram, false=channel_affine_matrix,

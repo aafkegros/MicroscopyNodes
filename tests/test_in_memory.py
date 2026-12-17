@@ -142,7 +142,7 @@ def test_switch_grid_source(tmp_path):
 
     from microscopynodes.blender_objects.holder import Holder
     holder = Holder()
-    holder.enable_packed_samples()
+    holder.enable_packed_volume_data()
     samples = holder.object
     obj = db.create_mesh_object(name="Probe", collection=bpy.context.scene.collection)
     try:
@@ -188,7 +188,7 @@ def test_async_preview_replaces_pending_reads():
     channel, = stream.channels
     from microscopynodes.blender_objects.holder import Holder
     holder = Holder()
-    holder.enable_packed_samples()
+    holder.enable_packed_volume_data()
     stream.holder = holder.object
 
     def request(frame):
@@ -296,12 +296,12 @@ def test_holder_keeps_other_channels_and_transform_on_resize():
         assert before.max() > 0
         # Simulate one async result arriving while the other channel stays live.
         a.apply((), None, None)
-        session.store_samples()
+        session.store_volume_data()
         assert b.vertex_offset == 1
         assert all(n.inputs["Vertex Offset"].default_value == 1 for n in b.nodes)
         np.testing.assert_array_equal(packed_values(holder, b), before)
         b.apply((), None, None)
-        session.store_samples()
+        session.store_volume_data()
         assert len(holder.data.vertices) == 2
         np.testing.assert_allclose(holder[transform], expected)
         scene.frame_set(2)
@@ -310,7 +310,7 @@ def test_holder_keeps_other_channels_and_transform_on_resize():
         np.testing.assert_allclose(holder[transform], expected)
         # Extreme coordinates must not affect bounds, even for signed intensities.
         a.values = np.linspace(-1.e6, 1.e6, 125, dtype="f4")
-        session.store_samples()
+        session.store_volume_data()
         np.testing.assert_array_equal(packed_values(holder, a), np.linspace(-1.e6, 1.e6, 125, dtype="f4"))
         evaluated = holder.evaluated_get(bpy.context.evaluated_depsgraph_get())
         np.testing.assert_array_equal(np.array(evaluated.bound_box), np.zeros((8, 3)))
@@ -347,13 +347,13 @@ def test_shared_preview_commits_one_complete_batch(monkeypatch):
         a, b = session.channels
         before = db.named_attribute(session.holder, "position").copy()
         writes = []
-        store = session.store_samples
+        store = session.store_volume_data
 
         def commit():
             writes.append((a.key, b.key))
             store()
 
-        monkeypatch.setattr(session, "store_samples", commit)
+        monkeypatch.setattr(session, "store_volume_data", commit)
 
         def request(frame):
             for channel in session.channels:

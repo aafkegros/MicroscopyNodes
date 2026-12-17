@@ -82,9 +82,9 @@ class Dataset():
                     self.scene.update_dataset_scale(self, dataset_model)
                 if stream is not None:
                     stream.prepare(min_obj.object)
-                min_obj.enable_packed_samples(stream is not None)
+                min_obj.enable_packed_volume_data(stream is not None)
                 if stream is not None:
-                    stream.store_samples()
+                    stream.store_volume_data()
                 if not initialize:
                     from .streams import detach_stream
                     detach_stream(min_obj.object, replacing=stream is not None,

@@ -67,7 +67,7 @@ def test_reload_roundtrip(reload_scene, settings):
         assert scene.MiN_reload == holder and set(holder.children) == children
         assert nodes_for(holder) == nodes
         ram = storage == "IN_RAM"
-        assert bool(holder.get("_MiN_packed_samples")) == ram
+        assert bool(holder.get("_MiN_packed_volume_data")) == ram
         assert len(_streams) == int(ram)
         assert len(holder.data.vertices) == (42 if ram else 1)
         assert ("scene import transform" in holder.data.attributes) != ram
@@ -524,7 +524,7 @@ def test_cached_frame_reversal(reload_scene, monkeypatch):
         raise RuntimeError("interrupted mesh write")
 
     with monkeypatch.context() as patch:
-        patch.setattr(Holder, "pack_samples", staticmethod(interrupted))
+        patch.setattr(Holder, "pack_volume_data", staticmethod(interrupted))
         with pytest.raises(RuntimeError, match="interrupted mesh write"):
             visit(1)
     assert holder_frame_socket(holder)[1].value == 2

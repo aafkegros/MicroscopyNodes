@@ -32,7 +32,7 @@ class Holder(MiNObject):
     min_type = min_keys.HOLDER
     DATASET_INTERMEDIATE_BBOX = "_MiN_dataset_intermediate_bbox"
     DATASET_INPUT_SCALE = "_MiN_dataset_input_scale"
-    PACKED = "_MiN_packed_samples"
+    PACKED = "_MiN_packed_volume_data"
     SCENE_IMPORT_OFFSET = "_MiN_scene_import_offset"
     SCENE_IMPORT_TRANSFORM_ATTRIBUTE = "scene import transform"
 
@@ -54,8 +54,8 @@ class Holder(MiNObject):
         self.object["_MiN_scale"] = "DYNAMIC" if model.dynamic_scale else str(data.dataset_resolution)
 
     @staticmethod
-    def pack_samples(holder, channels):
-        """Pack three X-fastest samples per vertex, aligning each channel to XYZ."""
+    def pack_volume_data(holder, channels):
+        """Pack three X-fastest voxel values per vertex, aligning each channel to XYZ."""
         mesh = holder.data
         sizes = [int(np.prod(channel.shape)) for channel in channels]
         count = sum((n + 2) // 3 for n in sizes)
@@ -88,7 +88,7 @@ class Holder(MiNObject):
             mesh.vertices.add(count - len(mesh.vertices))
         db.store_named_attribute(holder, packed, "position", atype="FLOAT_VECTOR", domain="POINT")
 
-    def enable_packed_samples(self, enabled=True):
+    def enable_packed_volume_data(self, enabled=True):
         if bool(self.object.get(self.PACKED)) == enabled:
             return
         mesh = self.object.data
@@ -101,7 +101,7 @@ class Holder(MiNObject):
 
         if enabled:
             # The disk holder stores one transform vector on its single point.
-            # The packed holder keeps it on the object, independent of sample count.
+            # The packed holder keeps it on the object, independent of voxel count.
             if transform in mesh.attributes:
                 mesh.attributes.remove(mesh.attributes[transform])
             self.object[self.PACKED] = True
@@ -267,8 +267,8 @@ def _build_holder_bundle_from_inputs(tree, inputs, geometry, packed):
     visible = inputs["Geometry"]
     if packed:
         # Keep intensity coordinates out of the evaluated bounds and viewport.
-        combine.node.bundle_items.new("GEOMETRY", "Packed Samples")
-        tree.tree.links.new(inputs["Geometry"].socket, combine.node.inputs["Packed Samples"])
+        combine.node.bundle_items.new("GEOMETRY", "Packed Volume Data")
+        tree.tree.links.new(inputs["Geometry"].socket, combine.node.inputs["Packed Volume Data"])
         visible = g.MeshLine(count=1).o.mesh
 
     g.SetGeometryBundle(

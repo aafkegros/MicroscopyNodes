@@ -135,7 +135,7 @@ def ensure_dataset_frame_animation(holder_obj, dataset_model):
             socket.value = 0
         holder_obj["_MiN_frame_range"] = bounds
 
-    # File grids follow the request immediately. RAM commits Frame with the samples.
+    # File grids follow the request immediately. RAM commits Frame with the volume data.
     animation = holder_obj.animation_data
     driver = animation and animation.drivers.find(socket_path)
     if length and dataset_model.cache_option != "IN_RAM":

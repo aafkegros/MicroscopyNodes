@@ -18,10 +18,10 @@ class PackedVolume(CustomGeometryGroup):
         offset = tree.inputs.integer("Vertex Offset", 0, min_value=0)
         size = [tree.inputs.integer("Size " + axis, 1, min_value=1) for axis in "XYZ"]
         name = tree.inputs.string("Grid Name", default_value="data")
-        sample_volume(holder, offset, size, name) >> tree.outputs.geometry("Volume")
+        unpack_volume_data(holder, offset, size, name) >> tree.outputs.geometry("Volume")
 
 
-def sample_volume(holder, vertex_offset, size, grid_name):
+def unpack_volume_data(holder, vertex_offset, size, grid_name):
     topology = g.CubeGridTopology(
         resolution_x=size[0], resolution_y=size[1], resolution_z=size[2],
         bounds_min=(0., 0., 0.), bounds_max=g.CombineXYZ(*size).o.vector,
@@ -31,11 +31,11 @@ def sample_volume(holder, vertex_offset, size, grid_name):
     row = g.IntegerMath.add(voxel.y, g.IntegerMath.multiply(voxel.z, size[1]).o.value).o.value
     index = g.IntegerMath.add(voxel.x, g.IntegerMath.multiply(row, size[0]).o.value).o.value
     bundle = g.GetGeometryBundle(geometry=g.ObjectInfo(object=holder).o.geometry)
-    samples = g.SeparateBundle(bundle=bundle.o.bundle, define_signature=True)
-    samples.node.bundle_items.new("GEOMETRY", "Packed Samples")
+    volume_data = g.SeparateBundle(bundle=bundle.o.bundle, define_signature=True)
+    volume_data.node.bundle_items.new("GEOMETRY", "Packed Volume Data")
     vertex = g.IntegerMath.add(vertex_offset, g.IntegerMath.divide_floor(index, 3).o.value).o.value
     packed = g.SampleIndex.point.vector(
-        geometry=samples.node.outputs["Packed Samples"],
+        geometry=volume_data.node.outputs["Packed Volume Data"],
         value=g.Position().o.position,
         index=vertex,
     ).o.value

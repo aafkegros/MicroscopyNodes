@@ -63,7 +63,7 @@ def _scale_label(data, level):
 
 
 class ChannelStream:
-    """One sample buffer and one chunk cache, even when both outputs are enabled."""
+    """One volume buffer and one chunk cache, even when both outputs are enabled."""
 
     def __init__(self, channel, options, dynamic):
         self.channel = channel
@@ -282,10 +282,10 @@ class StreamingDataset:
         self.needs_rebind = False
         return True
 
-    def store_samples(self):
+    def store_volume_data(self):
         if not any(channel.values is not None for channel in self.channels):
             return
-        Holder.pack_samples(self.holder, self.channels)
+        Holder.pack_volume_data(self.holder, self.channels)
         if REQUESTED_FRAME in self.holder:
             _, frame = holder_frame_socket(self.holder)
             if frame.value != self.frame_offset:
@@ -347,7 +347,7 @@ class StreamingDataset:
             pool.release(self)
             # A cached result may already be staged if a Blender write failed.
             if store and any(c.values is not None for c in self.channels):
-                self.store_samples()
+                self.store_volume_data()
             self.refine_histogram()
             return
 
@@ -382,12 +382,12 @@ class StreamingDataset:
                 raise
             pool.release(self)
         self.retrying_read = False
-        samples = iter(results)
+        volumes = iter(results)
         for channel, (key, _, plan) in batch:
-            channel.apply(key, plan, next(samples) if plan is not None else None)
+            channel.apply(key, plan, next(volumes) if plan is not None else None)
             channel.pending = None
         if store:
-            self.store_samples()
+            self.store_volume_data()
 
     def _world_to_cube(self, deps):
         # A reload can request a preview before the new stream is attached.
@@ -452,4 +452,4 @@ class StreamingDataset:
         if interactive or initial:
             self.pump(initial=initial, store=store)
         elif store:
-            self.store_samples()
+            self.store_volume_data()
