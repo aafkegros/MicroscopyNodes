@@ -395,6 +395,13 @@ def test_automatic_culling_still_and_animation(reload_scene, tmp_path, monkeypat
         # Camera points away at frame 2, including the still with no frame change.
         assert rendered == [(2, (), None), (1, 1, None),
                             (2, (), None), (3, 3, None)]
+        from microscopynodes.handle_blender_structs.keyframe_handling import REQUESTED_PATH
+        curve = stream.holder.animation_data.action.fcurve_ensure_for_datablock(
+            stream.holder, data_path=REQUESTED_PATH)
+        curve.keyframe_points.insert(3, 1)
+        scene.frame_set(3)
+        bpy.ops.render.render()
+        assert rendered[-1] == (3, 1, None)
     finally:
         bpy.app.handlers.render_post.remove(capture)
         scene.camera = previous_camera
@@ -445,3 +452,82 @@ def test_ram_slice_cube_tracks_dataset_and_reload(reload_scene, monkeypatch):
     prefs.ram_slice_cube = False
     stream.refresh(interactive=False)
     assert channel.shape == (5, 5, 5)
+
+
+def test_retimed_holder_roundtrip(reload_scene):
+    from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
+    from microscopynodes.handle_blender_structs.keyframe_handling import (
+        REQUESTED_FRAME, holder_frame_data_path, holder_frame_socket,
+    )
+
+    scene, _ = reload_scene
+    scene.frame_set(0)
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    holder = scene.MiN_reload
+    bag = animdata_get_channelbag_for_assigned_slot(holder.animation_data)
+    path = f'["{REQUESTED_FRAME}"]'
+    curve = bag.fcurves.find(path)
+    curve.keyframe_points[-1].co.x = 8
+    curve.update()
+    for storage in ("IN_RAM", "PATH", "IN_RAM"):
+        if storage != scene.MiN_cache_option:
+            scene.MiN_cache_option = storage
+            assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+        ram = storage == "IN_RAM"
+        assert curve.data_path == path
+        driver = holder.animation_data.drivers.find(holder_frame_data_path(holder))
+        assert (driver is None) == ram
+        assert curve.keyframe_points[-1].co.x == 8
+        scene.frame_set(0)
+        scene.frame_set(6)
+        assert holder_frame_socket(holder)[1].value == 3
+        if ram:
+            assert holder[REQUESTED_FRAME] == 3
+            assert _streams[0].channels[0].key[0] == 3
+
+
+def test_cached_frame_reversal(reload_scene, monkeypatch):
+    import time
+    import databpy as db
+    from microscopynodes.blender_objects.holder import Holder
+    from microscopynodes.blender_state.streams import _frame_changed
+    from microscopynodes.handle_blender_structs.keyframe_handling import holder_frame_socket
+
+    scene, _ = reload_scene
+    scene.frame_set(0)
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    stream, = _streams
+    channel, = stream.channels
+    holder = stream.holder
+    # Drive the viewport timer path instead of background synchronous reads.
+    bpy.app.handlers.frame_change_post.remove(_frame_changed)
+
+    def visit(frame):
+        scene.frame_set(frame)
+        deadline = time.monotonic() + 10
+        while True:
+            stream.refresh(interactive=True)
+            if channel.pending is None:
+                return db.named_attribute(holder, "position").copy()
+            assert time.monotonic() < deadline
+            time.sleep(.005)
+
+    first = visit(1)
+    second = visit(2)
+    assert not np.array_equal(first, second)
+    scene.frame_set(3)
+    stream.refresh(interactive=True)
+    assert channel.pending
+    assert holder_frame_socket(holder)[1].value == 2
+
+    def interrupted(*args):
+        raise RuntimeError("interrupted mesh write")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Holder, "pack_samples", staticmethod(interrupted))
+        with pytest.raises(RuntimeError, match="interrupted mesh write"):
+            visit(1)
+    assert holder_frame_socket(holder)[1].value == 2
+    stream.refresh(interactive=True)
+    assert holder_frame_socket(holder)[1].value == 1
+    np.testing.assert_array_equal(db.named_attribute(holder, "position"), first)

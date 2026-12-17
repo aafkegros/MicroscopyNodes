@@ -56,8 +56,8 @@ def register_scene_props():
     bpy.types.Scene.MiN_load_end_frame = bpy.props.IntProperty(
     name = "", 
     description = "Last timeframe to be loaded.",
-    default = 100,
-    soft_max= 10000,
+    default = 0,
+    soft_max=10000,
     min=0,
     )
 

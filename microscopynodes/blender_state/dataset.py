@@ -1,6 +1,7 @@
 import bpy
 
 from ..blender_objects.factories import MinObjectFactory
+from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..io.generate import generate_local_files
@@ -107,6 +108,11 @@ class Dataset():
             stream.attach(self)
         # Commit only after the data update succeeds, including modal exports.
         self.holder.store_reload_settings(dataset_model)
+        start_frame, end_frame = dataset_frame_bounds(dataset_model)
+        if start_frame < self.scene.scene.frame_start and any("t" in ch.data.axes_order for ch in dataset_model.channels):
+            self.scene.scene.frame_start = start_frame
+        if end_frame > self.scene.scene.frame_end:
+            self.scene.scene.frame_end = end_frame
         bpy.context.scene.MiN_reload = self.holder.object
         return
 

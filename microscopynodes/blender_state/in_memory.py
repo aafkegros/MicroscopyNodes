@@ -8,7 +8,9 @@ from mathutils import Matrix
 from ..blender_objects.holder import Holder
 from ..blender_objects.base import apply_volume_metadata
 from ..file_to_array import dataset_options
-from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds, holder_frame_socket
+from ..handle_blender_structs.keyframe_handling import (
+    REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
+)
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
@@ -282,9 +284,14 @@ class StreamingDataset:
         if not any(channel.values is not None for channel in self.channels):
             return
         Holder.pack_samples(self.holder, self.channels)
+        if REQUESTED_FRAME in self.holder:
+            _, frame = holder_frame_socket(self.holder)
+            if frame.value != self.frame_offset:
+                frame.value = self.frame_offset
+        for channel in self.channels:
+            channel.apply_inputs()
         for channel in self.channels:
             channel.values = None
-            channel.apply_inputs()
 
     def refine_histogram(self):
         # Run at lower priority than visible reads. No network access or ramp edits.
@@ -334,6 +341,9 @@ class StreamingDataset:
         if not batch:
             self.retrying_read = False
             pool.release(self)
+            # A cached result may already be staged if a Blender write failed.
+            if store and any(c.values is not None for c in self.channels):
+                self.store_samples()
             self.refine_histogram()
             return
 
@@ -404,8 +414,11 @@ class StreamingDataset:
         else:
             holder = self.holder.evaluated_get(deps)
             placement = holder.matrix_world
-            _, frame = holder_frame_socket(holder)
-            offset = int(frame.value)
+            if REQUESTED_FRAME in holder:
+                offset = max(0, int(holder[REQUESTED_FRAME]))
+            else:
+                offset = int(holder_frame_socket(holder)[1].value)
+        self.frame_offset = offset
         if budget is None:
             budget = streams.budget_for(self)
         initial = not interactive and not store and self.parallel

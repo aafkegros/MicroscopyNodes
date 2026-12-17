@@ -1,4 +1,9 @@
 import bpy
+from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
+
+
+REQUESTED_FRAME = "Requested Frame"
+REQUESTED_PATH = f'["{REQUESTED_FRAME}"]'
 
 
 def action_fcurves(action):
@@ -6,13 +11,10 @@ def action_fcurves(action):
 
 
 def timesequence_action(holder_obj):
-    action = bpy.data.actions.get(f"Time Sequence {holder_obj.name}")
-    if action is None:
-        action = bpy.data.actions.new(f"Time Sequence {holder_obj.name}")
-
-    holder_obj.animation_data_create()
-    holder_obj.animation_data.action = action
-    return action
+    animation = holder_obj.animation_data_create()
+    if not animation.action:
+        animation.action = bpy.data.actions.new(f"Time Sequence {holder_obj.name}")
+    return animation.action
 
 
 def set_keyframes_in_action(action_name, obj, data_path, keyframes, group_name="Default"):
@@ -100,29 +102,51 @@ def holder_frame_data_path(holder_obj):
 
 
 def ensure_dataset_frame_animation(holder_obj, dataset_model):
-    frame_start, frame_end = dataset_frame_bounds(dataset_model)
-    frame_offset_end = max(frame_end - frame_start, 0)
-    _, frame_socket = holder_frame_socket(holder_obj)
-    data_path = holder_frame_data_path(holder_obj)
+    """Keep the holder action editable, but defer the RAM grid's Frame until commit."""
+    bounds = dataset_frame_bounds(dataset_model)
+    length = max(0, bounds[1] - bounds[0])
+    changed = tuple(holder_obj.get("_MiN_frame_range", ())) != bounds
+    socket_path = holder_frame_data_path(holder_obj)
+    if changed or (length and REQUESTED_FRAME not in holder_obj):
+        _, socket = holder_frame_socket(holder_obj)
+        bag = animdata_get_channelbag_for_assigned_slot(holder_obj.animation_data)
+        # Migrate older file-backed holders once, keeping their edited keys.
+        old_path = REQUESTED_PATH if REQUESTED_FRAME in holder_obj else socket_path
+        curve = bag.fcurves.find(old_path) if bag else None
+        if changed and curve:
+            bag.fcurves.remove(curve)
+        if length:
+            holder_obj[REQUESTED_FRAME] = socket.value
+            holder_obj.id_properties_ui(REQUESTED_FRAME).update(
+                min=0, max=length, description="Time point offset to read from the dataset")
+            if changed:
+                action = timesequence_action(holder_obj)
+                curve = action.fcurve_ensure_for_datablock(holder_obj, data_path=REQUESTED_PATH)
+                for frame, value in zip(bounds, (0, length)):
+                    curve.keyframe_points.insert(frame, value).interpolation = "LINEAR"
+            elif curve:
+                curve.data_path = REQUESTED_PATH
+            if curve:
+                curve.update_autoflags(holder_obj)
+                holder_obj.animation_data.action.update_tag()
+        else:
+            if REQUESTED_FRAME in holder_obj:
+                del holder_obj[REQUESTED_FRAME]
+            socket.value = 0
+        holder_obj["_MiN_frame_range"] = bounds
 
-    clear_keyframes(holder_obj, data_path)
-
-    if frame_offset_end <= 0:
-        frame_socket.value = 0
-        return data_path
-
-    timesequence_action(holder_obj)
-    frame_socket.value = 0
-    holder_obj.keyframe_insert(data_path=data_path, frame=frame_start)
-    frame_socket.value = frame_offset_end
-    holder_obj.keyframe_insert(data_path=data_path, frame=frame_end)
-
-    action = holder_obj.animation_data.action
-    for fcurve in action_fcurves(action):
-        if fcurve.data_path == data_path:
-            for kp in fcurve.keyframe_points:
-                kp.interpolation = 'LINEAR'
-    return data_path
+    # File grids follow the request immediately. RAM commits Frame with the samples.
+    animation = holder_obj.animation_data
+    driver = animation and animation.drivers.find(socket_path)
+    if length and dataset_model.cache_option != "IN_RAM":
+        if not driver:
+            driver = holder_obj.driver_add(socket_path).driver
+            driver.type = "SUM"
+            target = driver.variables.new().targets[0]
+            target.id = holder_obj
+            target.data_path = REQUESTED_PATH
+    elif driver:
+        holder_obj.driver_remove(socket_path)
 
 
 def frame_socket_identifier(node_group):

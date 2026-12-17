@@ -113,7 +113,7 @@ def change_array_option(self, context):
         axes_order = context.scene.MiN_axes_order or None
         context.scene["_MiN_syncing_input_file"] = True
         try:
-            _apply_dataset_to_scene(dataset_model, context.scene, axes_order_override=axes_order)
+            _apply_dataset_to_scene(dataset_model, context.scene, axes_order_override=axes_order, keep_range=True)
         finally:
             context.scene["_MiN_syncing_input_file"] = False
 
@@ -206,7 +206,7 @@ def apply_import_defaults(dataset_models, preferences):
         dataset_model.apply_viz_defaults(defaults)
 
 
-def _apply_dataset_to_scene(dataset_model, scene, axes_order_override=None):
+def _apply_dataset_to_scene(dataset_model, scene, axes_order_override=None, *, keep_range=False):
     channel_data = dataset_model.channels[0].data
     axes_order = axes_order_override or _source_axes_order(dataset_model)
     selected = selected_array_option()
@@ -218,8 +218,8 @@ def _apply_dataset_to_scene(dataset_model, scene, axes_order_override=None):
     scene.MiN_channel_nr = len(dataset_model.channels)
 
     t_max = max(selected.len_axis('t') - 1, 0) if selected is not None else 0
-    scene.MiN_load_start_frame = 0
-    scene.MiN_load_end_frame = min(scene.MiN_load_end_frame, t_max)
+    scene.MiN_load_start_frame = min(scene.MiN_load_start_frame, t_max) if keep_range else 0
+    scene.MiN_load_end_frame = min(scene.MiN_load_end_frame, t_max) if keep_range else t_max
 
     _fill_channel_list(dataset_model, scene)
 

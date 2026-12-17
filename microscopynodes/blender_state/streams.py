@@ -94,8 +94,10 @@ def _frame_changed(scene, depsgraph=None):
     # Its animated camera and holder can differ from the viewport graph.
     if depsgraph is not None and depsgraph.mode == "RENDER":
         _refresh_scene(scene, render_graph=depsgraph)
-    elif not bpy.app.is_job_running("RENDER"):
+    elif bpy.app.background and not bpy.app.is_job_running("RENDER"):
         _refresh_scene(scene)
+    # In the UI the timer reads the evaluated holder and commits samples
+    # after Blender finishes changing frames, including for instant cache hits.
 
 
 def _loaded_scale(channels):

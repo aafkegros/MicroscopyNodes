@@ -7,7 +7,7 @@ from nodebpy.builder import CustomGeometryGroup
 from nodebpy.types import InputFloat, InputGeometry, InputInteger, InputVector
 
 from .base import MiNObject
-from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds, ensure_dataset_frame_animation
+from ..handle_blender_structs.keyframe_handling import REQUESTED_FRAME, ensure_dataset_frame_animation
 from ..handle_blender_structs.node_handling import set_modifier_input
 from ..handle_blender_structs.min_keys import min_keys
 
@@ -124,13 +124,12 @@ class Holder(MiNObject):
 
         self.object[self.DATASET_INPUT_SCALE] = float(dataset_model.channels[0].data.unit)
         set_modifier_input(self.gn_mod, "Dataset Input Scale", self.object[self.DATASET_INPUT_SCALE])
-        frame_range = dataset_frame_bounds(dataset_model)
-        if tuple(self.object.get("_MiN_frame_range", ())) != frame_range:
-            ensure_dataset_frame_animation(self.object, dataset_model)
-            self.object["_MiN_frame_range"] = frame_range
+        ensure_dataset_frame_animation(self.object, dataset_model)
+        # Render-hidden holders can skip animation of the time request.
+        # Packed holders output a single loose vertex, with no renderable faces.
+        self.object.hide_render = REQUESTED_FRAME not in self.object
 
     def set_settings(self, dataset_model):
-        self.object.hide_render = True
         self.object.display_type = 'WIRE'
         self.object.name = dataset_model.name
         self.object.rotation_euler = (0.0, 0.0, 0.0)
