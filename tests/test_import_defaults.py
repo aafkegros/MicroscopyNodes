@@ -83,9 +83,10 @@ def test_categorical_colormap_survives_resolution_switch(monkeypatch):
     scene.MiN_enable_ui = True
     monkeypatch.setattr(gui_adapter, "selected_array_option", lambda: None)
 
-    for option in (scaled, dataset):
+    for option, spacing in ((scaled, 2), (dataset, 1)):
         monkeypatch.setattr(gui_adapter, "selected_dataset_model", lambda: option)
         gui_adapter.change_array_option(scene, bpy.context)
+        assert (scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size) == (spacing,) * 3
         assert scene.MiN_channelList[0].cmap == "TAB10"
         assert option.channels[0].viz.cmap.interpolation == "nearest"
         assert option.channels[0].viz.cmap.lut(10).tolist() == Colormap("tableau:tab10").lut(10).tolist()

@@ -213,7 +213,7 @@ def _apply_dataset_to_scene(dataset_model, scene, axes_order_override=None, *, k
 
     scene["_MiN_channel_axis_ix"] = _channel_axis_ix(axes_order)
     scene.MiN_axes_order = axes_order
-    scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size = selected.pixel_size
+    scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size = channel_data.affine_matrix.diagonal()[:3]
     scene.MiN_unit = unit_name(channel_data.unit)
     scene.MiN_channel_nr = len(dataset_model.channels)
 
