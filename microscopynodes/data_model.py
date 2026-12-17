@@ -308,8 +308,8 @@ class ChannelModel(BaseModel):
 
         ix = self.data.ix
         template = defaults[ix % len(defaults)]
-        if self.source_name:
-            name = self.source_name
+        if self.source_name and self.source_name.strip():
+            name = sanitize_channel_name(self.source_name.strip())
         elif ix < len(defaults):
             name = template.name
         else:
@@ -358,8 +358,17 @@ class DatasetModel(BaseModel):
         return cls(name=name, channels=channels)
 
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
+        # Blender's name callback only runs in the UI. Keep source_name
+        # intact and disambiguate labels that sanitize to the same bundle key.
+        used = set()
         for channel in self.channels:
             channel.apply_viz_defaults(defaults)
+            name = channel.name
+            suffix = 2
+            while channel.name in used:
+                channel.viz.name = f"{name}_{suffix}"
+                suffix += 1
+            used.add(channel.name)
 
     @property
     def local_files_exist(self):
