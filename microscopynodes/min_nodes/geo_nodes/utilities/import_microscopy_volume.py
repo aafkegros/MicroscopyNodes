@@ -246,10 +246,7 @@ def _build_import_microscopy_volume(tree):
 def import_microscopy_volume_node_group():
     node_group = bpy.data.node_groups.get(GROUP_NAME)
     if node_group is not None:
-        if "Scale Mode" in node_group.interface.items_tree:
-            return node_group
-        # Keep existing imports connected to their original group.
-        node_group.name = GROUP_NAME + " (legacy samples)"
+        return node_group
 
     with TreeBuilder.geometry(GROUP_NAME, arrange="simple") as tree:
         _build_import_microscopy_volume(tree)
