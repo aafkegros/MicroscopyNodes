@@ -9,6 +9,21 @@ from ..handle_blender_structs.progress_handling import clear_progress
 from ..data_model import channel_name_error
 
 
+def report_load_error(operator, context, error):
+    context.scene.MiN_progress_str = f"Load failed: {error}"
+    operator.report({'ERROR'}, str(error))
+
+
+class CopyLoadMessageOperator(Operator):
+    """Copy the full load message to the clipboard"""
+    bl_idname = "microscopynodes.copy_load_message"
+    bl_label = "Copy Load Message"
+
+    def execute(self, context):
+        context.window_manager.clipboard = context.scene.MiN_progress_str
+        return {'FINISHED'}
+
+
 def channel_list_error(context):
     for channel in context.scene.MiN_channelList:
         error = channel_name_error(channel.name)
@@ -140,7 +155,7 @@ class TifLoadOperator(bpy.types.Operator):
                 return self._finish(context)
             except Exception as error:
                 self._cleanup(context)
-                self.report({'ERROR'}, str(error))
+                report_load_error(self, context, error)
                 return {'CANCELLED'}
         if event.type in {'RIGHTMOUSE', 'ESC'}:  # Cancel
             self._cleanup(context)
@@ -151,6 +166,7 @@ class TifLoadOperator(bpy.types.Operator):
 
     def execute(self, context):
         wm = context.window_manager
+        clear_progress()
         try:
             self.dataset_model = parse_blender_ui()
             # A modal export can finish after the panel selection changed.
@@ -173,7 +189,7 @@ class TifLoadOperator(bpy.types.Operator):
                 )
         except Exception as error:
             self._cleanup(context)
-            self.report({'ERROR'}, str(error))
+            report_load_error(self, context, error)
             return {'CANCELLED'}
         context.window_manager.MiN_cancel_load_requested = False
         context.window_manager.MiN_load_running = True
@@ -219,7 +235,7 @@ class TifLoadBackgroundOperator(bpy.types.Operator):
             return apply_import(context, dataset_model, context.active_object,
                                 **import_options(context.scene))
         except (ValueError, RuntimeError) as error:
-            self.report({'ERROR'}, str(error))
+            report_load_error(self, context, error)
             return {'CANCELLED'}
 
 
@@ -238,7 +254,7 @@ class RestartReaderOperator(Operator):
         try:
             streams.restart_reader()
         except OSError as error:
-            self.report({"ERROR"}, str(error))
+            report_load_error(self, context, error)
             return {"CANCELLED"}
         return {"FINISHED"}
 
@@ -295,4 +311,4 @@ class SelectPathOperator(Operator):
         return {'RUNNING_MODAL'}
 
 
-CLASSES = [RestartReaderOperator, TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]
+CLASSES = [CopyLoadMessageOperator, RestartReaderOperator, TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]

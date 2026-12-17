@@ -161,3 +161,64 @@ def test_reject_unrelated_hdf5(tmp_path):
         file["values"] = [1, 2, 3]
     with pytest.raises(ValueError, match="BigDataViewer"):
         open_source_array(path)
+
+
+@pytest.mark.parametrize("suffix", [".h5", ".ims"])
+def test_ram_worker_reads_hdf5_pyramid(tmp_path, suffix):
+    from types import SimpleNamespace
+    from microscopynodes.io.multiscale import plan_view
+    from microscopynodes.io.preview_process import PreviewPool
+
+    path = tmp_path / ("preview" + suffix)
+    pixels = write_pyramid(path)
+    fine, coarse = get_loader(path).native_options(path)
+    level = Level.from_channel(coarse.channels[1].data, fine.channels[1].data)
+    plan = plan_view([level], None, 1 << 20)
+    pool = PreviewPool()
+    try:
+        [result] = pool.read_initial(SimpleNamespace(registration=1), [(plan, 1, 0)])
+        np.testing.assert_array_equal(result, pixels[1, 1, :, ::2, ::2].T)
+    finally:
+        pool.close()
+
+
+@pytest.mark.parametrize("shuffle", [False, True])
+def test_ims_lz4_partial_chunks_without_hdf5_plugin(tmp_path, monkeypatch, shuffle):
+    import imagecodecs
+
+    path = tmp_path / "lz4.ims"
+    pixels = (np.arange(6 * 8 * 8, dtype="u2") * 317).reshape(6, 8, 8)
+    with h5py.File(path, "w") as file:
+        group = file.create_group("DataSet/ResolutionLevel 0/TimePoint 0/Channel 0")
+        group.attrs["ImageSizeX"] = "7"
+        group.attrs["ImageSizeZ"] = "5"
+        dataset = group.create_dataset(
+            "Data", shape=pixels.shape, chunks=(2, 8, 8), dtype=pixels.dtype,
+            compression=32004, allow_unknown_filter=True, shuffle=shuffle, fillvalue=42,
+        )
+        raw = pixels[:2].tobytes()
+        if shuffle:
+            raw = pixels[:2].view("u1").reshape(-1, 2).T.tobytes()
+        dataset.id.write_direct_chunk((0, 0, 0), imagecodecs.lz4h5_encode(raw))
+        # The middle chunk is unallocated, the last chunk skipped all filters.
+        dataset.id.write_direct_chunk((4, 0, 0), pixels[4:].tobytes(),
+                                      filter_mask=3 if shuffle else 1)
+    pixels[2:4] = 42
+    monkeypatch.setattr(h5py.h5z, "filter_avail", lambda filter_id: False)
+    array = open_source_array(path)[0, 0]
+    np.testing.assert_array_equal(array.compute(), pixels[:5, :, :7])
+    np.testing.assert_array_equal(array[1::2, :, ::2].compute(), pixels[1:5:2, :, :7:2])
+
+
+def test_load_error_can_be_copied_after_report():
+    from types import SimpleNamespace
+    from microscopynodes.ui.ops import CopyLoadMessageOperator, report_load_error
+
+    reports = []
+    operator = SimpleNamespace(report=lambda flags, message: reports.append(message))
+    context = SimpleNamespace(scene=SimpleNamespace(), window_manager=SimpleNamespace())
+    message = "Could not read dataset\n" + "long path " * 50
+    report_load_error(operator, context, RuntimeError(message))
+    assert reports == [message]
+    CopyLoadMessageOperator.execute(None, context)
+    assert context.window_manager.clipboard == "Load failed: " + message

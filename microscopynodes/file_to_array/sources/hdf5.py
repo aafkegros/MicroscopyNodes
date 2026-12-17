@@ -1,9 +1,13 @@
 """Local BigDataViewer and Imaris pyramids, exposed as TCZYX arrays."""
 from pathlib import Path
+from math import prod
 from xml.etree import ElementTree
 
 import dask.array as da
 import numpy as np
+
+LZ4_FILTER = 32004
+SHUFFLE_FILTER = 2
 
 
 def _numbered(group, prefix):
@@ -41,6 +45,50 @@ class _Volume:
         with h5py.File(self.filename, "r") as file:
             return file[self.path][index]
 
+    def lazy_array(self, dataset):
+        import h5py
+
+        chunks = dataset.chunks or tuple(min(n, 128) for n in self.shape)
+        meta = np.empty((0, 0, 0), dtype=self.dtype)
+        props = dataset.id.get_create_plist()
+        filters = tuple(props.get_filter(i)[0] for i in range(props.get_nfilters()))
+        if LZ4_FILTER in filters and not h5py.h5z.filter_avail(LZ4_FILTER):
+            if filters not in ((LZ4_FILTER,), (SHUFFLE_FILTER, LZ4_FILTER)):
+                raise ValueError(f"Unsupported HDF5 filter combination {filters} at {self.path}")
+            # Direct reads must start at a physical chunk boundary, even for
+            # cropped Imaris edges or a strided preview of part of a chunk.
+            return da.map_blocks(
+                self._lz4_block, filters=filters, dtype=self.dtype, meta=meta,
+                chunks=da.core.normalize_chunks(chunks, shape=self.shape),
+            )
+        return da.from_array(self, chunks=chunks, name=False, meta=meta)
+
+    def _lz4_block(self, filters, block_info=None):
+        import h5py
+        import imagecodecs
+
+        info = block_info[None]
+        start = tuple(lo for lo, hi in info["array-location"])
+        shape = info["chunk-shape"]
+        with h5py.File(self.filename, "r") as file:
+            dataset = file[self.path]
+            chunks = dataset.chunks
+            if dataset.id.get_chunk_info_by_coord(start).size == 0:
+                return np.full(shape, dataset.fillvalue, dtype=self.dtype)
+            mask, raw = dataset.id.read_direct_chunk(start)
+
+        # A set bit means the writer skipped that filter for this chunk.
+        nbytes = prod(chunks) * self.dtype.itemsize
+        if not mask & (1 << (len(filters) - 1)):
+            raw = imagecodecs.lz4h5_decode(raw, out=nbytes)
+        if len(raw) != nbytes:
+            raise ValueError(f"Invalid LZ4 chunk size in {self.path} at {start}")
+        if SHUFFLE_FILTER in filters and not mask & 1 and self.dtype.itemsize > 1:
+            planes = np.frombuffer(raw, dtype="u1").reshape(self.dtype.itemsize, -1)
+            raw = planes.T.copy()
+        block = np.frombuffer(raw, dtype=self.dtype).reshape(chunks)
+        return block[tuple(slice(n) for n in shape)]
+
 
 def _stack(file, paths, *, imaris=False):
     frames = []
@@ -63,10 +111,7 @@ def _stack(file, paths, *, imaris=False):
             if shape is not None and size != shape:
                 raise ValueError(f"Timepoints and channels must share a grid at {path}")
             shape = size
-            volume = _Volume(dataset, size)
-            chunks = dataset.chunks or tuple(min(n, 128) for n in size)
-            array = da.from_array(volume, chunks=chunks, name=False,
-                                  meta=np.empty((0, 0, 0), dtype=volume.dtype))
+            array = _Volume(dataset, size).lazy_array(dataset)
             if not imaris and dataset.dtype.kind == "i" and dataset.dtype.itemsize == 2:
                 # Legacy BDV writes unsigned intensities into signed shorts.
                 if _attr(file.get(path.split("/")[1]), "dataType", "uint16").lower() == "uint16":

@@ -122,14 +122,20 @@ class TIFLoadPanel(bpy.types.Panel):
             action.label(text="RAM reader stopped · Restart in Cache", icon="ERROR")
         elif stopped:
             layout.operator("microscopynodes.restart_reader", text="RAM reader stopped · Restart", icon="FILE_REFRESH")
-        elif scn.MiN_progress_str and not (wm.MiN_load_running or scn.MiN_enable_ui):
+        message = scn.MiN_progress_str
+        failed = message.startswith("Load failed:") or not scn.MiN_enable_ui
+        if message and failed and not wm.MiN_load_running:
             # Loading failed. Show the message in full, a disabled field would truncate it.
             error = layout.column(align=True)
             error.alert = True
-            for ix, line in enumerate(wrapped(scn.MiN_progress_str, context.region.width, context.preferences.system.ui_scale)):
+            for ix, line in enumerate(wrapped(message, context.region.width, context.preferences.system.ui_scale)):
                 error.label(text=line, icon="ERROR" if ix == 0 else "BLANK1")
-        else:
-            action.prop(scn, 'MiN_progress_str', emboss=False)
+            layout.operator("microscopynodes.copy_load_message", text="Copy Error", icon="COPYDOWN")
+        elif not stopped:
+            status = action.row(align=True)
+            status.prop(scn, 'MiN_progress_str', emboss=False)
+            if message and not wm.MiN_load_running:
+                status.operator("microscopynodes.copy_load_message", text="", icon="COPYDOWN")
 
         box = layout.box()
         on_load_split = box.split(factor=0.17, align=True)
