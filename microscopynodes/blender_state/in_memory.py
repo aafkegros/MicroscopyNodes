@@ -10,6 +10,7 @@ from ..blender_objects.base import apply_volume_metadata
 from ..file_to_array import dataset_options
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds, holder_frame_socket
 from ..handle_blender_structs.node_handling import get_min_gn
+from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
     BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
@@ -47,6 +48,18 @@ def viewport_filter(window, grid_to_world, halo=0):
     return Frustum(view.perspective_matrix @ grid_to_world, halo)
 
 
+def _scale_label(data, level):
+    # The applied step already includes the pyramid spacing and any extra stride.
+    xyz = np.linalg.norm(data.affine_matrix[:3, :3], axis=0) * level.step
+    unit = unit_label_from_value(data.unit)
+    if not unit:
+        xyz *= data.unit
+        unit = "m"
+    size = " × ".join(f"{value:.4g}" for value in xyz)
+    path = level.source["path"] if level.source else None
+    return f"{path} · {size} {unit}" if path else f"{size} {unit}"
+
+
 class ChannelStream:
     """One sample buffer and one chunk cache, even when both outputs are enabled."""
 
@@ -65,6 +78,7 @@ class ChannelStream:
         self.values = None
         self.nodes = []
         self.key = None
+        self.scale_label = None
         self.last_view = None
         self.scale = None
         self.refine = None
@@ -147,6 +161,7 @@ class ChannelStream:
             self.refine = (self.values, -1. if values.min() < 0 else 0.)
         self.shape = values.shape
         self.key = key
+        self.scale_label = _scale_label(self.channel.data, plan.level) if plan else "culled"
 
     def apply_inputs(self):
         for node in self.nodes:

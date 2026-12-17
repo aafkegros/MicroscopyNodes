@@ -62,6 +62,16 @@ def _frame_changed(scene, depsgraph=None):
         _refresh_scene(scene)
 
 
+def _loaded_scale(channels):
+    """Report the applied levels, even while the next view is pending."""
+    if not channels or all(c.scale_label is None for c in channels):
+        return ""
+    levels = [c.scale_label or "…" for c in channels]
+    if len(set(levels)) == 1:
+        return levels[0]
+    return ", ".join(f"{c.channel.name}: {level}" for c, level in zip(channels, levels))
+
+
 def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     for stream in list(_streams):
         try:
@@ -98,7 +108,10 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     channels = [c for s in _streams if s.scene == scene for c in s.channels]
     error = failure or next((c.error for c in channels if c.error), None)
     loading = any(c.pending is not None for c in channels)
-    message = f"In RAM: {error}" if error else ("In RAM: loading…" if loading else "")
+    selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
+    scale = _loaded_scale(selected.channels) if selected else ""
+    status = error or " · ".join(filter(None, (scale, "loading…" if loading else "")))
+    message = f"In RAM: {status}" if status else ""
     current = scene.MiN_progress_str
     if current != message and (not current or current.startswith("In RAM:")):
         scene.MiN_progress_str = message

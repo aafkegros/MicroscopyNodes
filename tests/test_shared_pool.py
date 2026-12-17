@@ -1,14 +1,28 @@
 import time
+from types import SimpleNamespace
 
 import bpy
 import numpy as np
 import pytest
 import tifffile
 
+from microscopynodes.blender_state.in_memory import _scale_label
 from microscopynodes.blender_state.streams import (
-    _budgets, pool, _refresh_scene, _streams, stop_streams,
+    _budgets, _loaded_scale, pool, _refresh_scene, _streams, stop_streams,
 )
 from microscopynodes.ui.preferences import addon_preferences
+
+
+def test_loaded_scale():
+    data = SimpleNamespace(affine_matrix=np.diag([0.1, 0.1, 0.5, 1]), unit=1e-6)
+    level = SimpleNamespace(source={"path": "s1"}, step=(2, 2, 1))
+    a, b = [SimpleNamespace(channel=SimpleNamespace(name=name), scale_label=_scale_label(data, level))
+            for name in ("DNA", "GFP")]
+    assert _loaded_scale([a, b]) == "s1 · 0.2 × 0.2 × 0.5 µm"
+    b.scale_label = _scale_label(data, SimpleNamespace(source={"path": "s1"}, step=(4, 4, 2)))
+    assert _loaded_scale([a, b]) == "DNA: s1 · 0.2 × 0.2 × 0.5 µm, GFP: s1 · 0.4 × 0.4 × 1 µm"
+    a.scale_label = "culled"
+    assert _loaded_scale([a]) == "culled"
 
 
 def test_dataset_shares_split_by_channel(monkeypatch):
@@ -47,6 +61,7 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         assert len(_streams) == 10
         assert all(s.last_budget == 1 << 20 for s in _streams)
         assert all(s.channels[0].shape == (32, 32, 8) for s in _streams)
+        assert _loaded_scale(_streams[0].channels) == "2 × 2 × 2 µm"
         assert len({id(s.reader) for s in _streams}) == 1
 
         def request(stream, frame):
