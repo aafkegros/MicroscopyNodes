@@ -99,10 +99,10 @@ class PreviewProcess:
         if self.process is None or self.process.poll() is not None:
             self.restart()
         # Independently launched interpreters must not race to unlink the segment.
-        # Reserve one byte after the float arrays for cooperative cancellation.
-        self.buffer = SharedMemory(create=True, size=size + 1, track=False)
+        # Separate flags so the worker cannot overwrite an early cancellation.
+        self.buffer = SharedMemory(create=True, size=size + 2, track=False)
         self.cancel_offset = size
-        self.buffer.buf[size] = 0
+        self.buffer.buf[size:size + 2] = b"\x00\x00"
         atexit.register(self._release)
         try:
             self.bins = batch.get("histogram")
@@ -151,7 +151,9 @@ class PreviewProcess:
         if self.active is not None:
             self.buffer.buf[self.cancel_offset] = 1
             self.active = None
-            self.discard_until = time.monotonic() + 1.
+            # Cold imports can take longer than the timeout for a blocked read.
+            started = self.buffer.buf[self.cancel_offset + 1]
+            self.discard_until = time.monotonic() + (1. if started else 15.)
 
     def drain(self):
         """Consume the stale reply before reusing its pipe. Never wait on Blender."""

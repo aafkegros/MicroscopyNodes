@@ -57,6 +57,9 @@ def main():
         def cancelled():
             return buffer.buf[batch["cancel_offset"]] != 0
 
+        buffer.buf[batch["cancel_offset"] + 1] = 1
+        if cancelled():
+            return
         if "histogram" in batch:
             values = np.ndarray(batch["count"], dtype="f4", buffer=buffer.buf)
             bins, lower = batch["histogram"], batch["lower"]

@@ -114,9 +114,10 @@ reading. Fully cached selections skip the 40 ms settling delay. During
 navigation Blender checks for changes every 10 ms, subject to its event loop.
 Moving within the same blocks keeps an active read. Changing the selection
 discards the old result and stops further work between Dask batches. A read
-already in progress can finish and populate the cache. If the worker has
-not acknowledged cancellation after one second, Blender stops it and starts
-a fresh worker when needed. No temporary volume files are
+already in progress can finish and populate the cache. Blender allows one
+second for an active read to acknowledge cancellation, or up to 15 seconds
+if the worker has yet to start the batch. After that it stops the worker
+and starts a fresh one when needed. No temporary volume files are
 written. Interactive imports and reloads use the same worker for the first
 preview. You can navigate or press Esc to cancel while it reads. A reload
 keeps the previous data visible until the new preview is ready.

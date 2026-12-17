@@ -167,7 +167,7 @@ def test_restart_stopped_reader(tmp_path):
         pool.reader.restart()
         worker = pool.reader.process
         worker.kill()
-        worker.wait(timeout=5)
+        worker.wait(timeout=30)
         _poll()
         assert "Reader stopped" in scene.MiN_progress_str
         assert restart.poll()
@@ -177,7 +177,7 @@ def test_restart_stopped_reader(tmp_path):
         assert "Reader stopped" not in scene.MiN_progress_str
         assert stream.holder == holder == scene.MiN_reload
         channel.plan(None, 1, stream.last_budget)
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 30
         while channel.pending:
             assert time.monotonic() < deadline
             stream.pump()

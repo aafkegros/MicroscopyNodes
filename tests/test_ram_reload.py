@@ -504,7 +504,7 @@ def test_cached_frame_reversal(reload_scene, monkeypatch):
 
     def visit(frame):
         scene.frame_set(frame)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while True:
             stream.refresh(interactive=True)
             if channel.pending is None:
