@@ -5,13 +5,13 @@ import traceback
 
 import bpy
 
-from ..io.preview_process import PreviewPool
+from ..io.reader_process import ReaderPool
 from ..ui.preferences import addon_preferences
 
 
 _streams = []
 registrations = count(1)
-pool = PreviewPool()
+pool = ReaderPool()
 
 
 def register(stream):

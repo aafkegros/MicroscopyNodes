@@ -189,7 +189,7 @@ class TIFLoadPanel(bpy.types.Panel):
                     restart.alert = stopped
                     restart.operator("microscopynodes.restart_reader", text="", icon="FILE_REFRESH")
                 if wm.MiN_load_running:
-                    layout.label(text="Loading first preview…")
+                    layout.label(text="Loading…")
                 elif stopped:
                     layout.label(text="RAM reader stopped · Restart above", icon="ERROR")
                 elif scn.MiN_ram_status:

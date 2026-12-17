@@ -329,27 +329,29 @@ def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
     assert generate_local_files(model, cached_only=True) is None
 
 
-def test_cancel_pending_ram_preview(reload_scene):
+def test_cancel_pending_ram_load(reload_scene):
     from microscopynodes.blender_state.in_memory import StreamingDataset
     from microscopynodes.blender_state.streams import pool
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
     scene, _ = reload_scene
     model = parse_blender_ui()
-    preview = StreamingDataset(bpy.context, model)
-    preview.begin_preview(None, model)
-    assert pool.owner is preview and not _streams
-    preview.cancel_preview()
+    stream = StreamingDataset(bpy.context, model)
+    stream.begin_load(None, model)
+    assert stream.channels[0].pending[2].level.name == "s0"
+    assert pool.owner is stream and not _streams
+    stream.cancel_load()
     assert pool.owner is None and scene.MiN_reload is None
 
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
     old, = _streams
     model = parse_blender_ui()
-    preview = StreamingDataset(bpy.context, model)
-    preview.begin_preview(old.holder, model)
-    assert pool.owner is preview
+    stream = StreamingDataset(bpy.context, model)
+    stream.begin_load(old.holder, model)
+    assert stream.channels[0].pending[2].level.name == "s0"
+    assert pool.owner is stream
     process = pool.reader.process
-    preview.cancel_preview()
+    stream.cancel_load()
     assert pool.owner is None and pool.reader.process is process
     assert _streams == [old] and scene.MiN_reload == old.holder
 
@@ -595,16 +597,16 @@ def test_ram_error_survives_idle_refresh(reload_scene, monkeypatch):
     stream, = _streams
 
     def fail(**kwargs):
-        raise RuntimeError("preview update failed")
+        raise RuntimeError("stream update failed")
 
     with monkeypatch.context() as patch:
         patch.setattr(stream, "refresh", fail)
         _refresh_scene(scene)
     _refresh_scene(scene)
-    assert "preview update failed" in scene.MiN_progress_str
+    assert "stream update failed" in scene.MiN_progress_str
     assert "t=0" in scene.MiN_ram_status
     scene.frame_set(1)
-    assert "preview update failed" not in scene.MiN_progress_str
+    assert "stream update failed" not in scene.MiN_progress_str
     assert "t=1" in scene.MiN_ram_status
     assert not scene.MiN_progress_str
     scene.MiN_progress_str = "Import log"

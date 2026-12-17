@@ -1,4 +1,4 @@
-"""Plan a Blender preview from pyramid metadata before reading any samples."""
+"""Select visible blocks and resolution from pyramid metadata before reading voxels."""
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from functools import cached_property

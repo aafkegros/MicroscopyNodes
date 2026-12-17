@@ -39,7 +39,7 @@ class Dataset():
                 setattr(self, key.name.lower(), min_obj)
         return
 
-    def set_state(self, dataset_model, update_data=True, update_settings=True, *, preview=None):
+    def set_state(self, dataset_model, update_data=True, update_settings=True, *, pending_stream=None):
         if self.holder is not None and not update_data:
             if update_settings:
                 for obj in (self.volume, self.surface, self.labelmask):
@@ -52,7 +52,7 @@ class Dataset():
         stream = None
         if dataset_model.cache_option == "IN_RAM":
             from .in_memory import StreamingDataset
-            stream = preview or StreamingDataset(bpy.context, dataset_model)
+            stream = pending_stream or StreamingDataset(bpy.context, dataset_model)
         elif not dataset_model.local_files_exist:
             generate_local_files(dataset_model)
         self.scene.resolve_auto_import_scale(dataset_model)
@@ -88,7 +88,7 @@ class Dataset():
                 if not initialize:
                     from .streams import detach_stream
                     detach_stream(min_obj.object, replacing=stream is not None,
-                                  keep_reader=preview is not None or (stream is not None and stream.remote))
+                                  keep_reader=pending_stream is not None or (stream is not None and stream.remote))
             elif not update_settings:
                 # New representations still need their data links on data-only reloads.
                 if initialize:

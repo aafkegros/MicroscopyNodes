@@ -16,7 +16,7 @@ from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
     BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
-from ..io.volume import NR_HIST_BINS, PREVIEW_SAMPLES, normalize_preview, preview_import, volume_metadata
+from ..io.volume import NR_HIST_BINS, HISTOGRAM_SAMPLE_SIZE, normalize_volume, ram_import, volume_metadata
 from ..ui.preferences import addon_preferences
 from . import streams
 
@@ -82,7 +82,6 @@ class ChannelStream:
         self.last_view = None
         self.scale = None
         self.refine = None
-        self.coarse = False
         self.error = None
 
     def _sync_mode(self):
@@ -97,7 +96,7 @@ class ChannelStream:
                         other.default_value = self.mode
                 break
 
-    def plan(self, view, offset, budget, *, preview=False):
+    def plan(self, view, offset, budget):
         """Queue a changed view without reading any voxels."""
         self._sync_mode()
         data = self.channel.data
@@ -114,16 +113,6 @@ class ChannelStream:
         except ViewBudgetExceeded as exc:
             self.error = str(exc)
             plan = None
-        self.coarse = False
-        # Only stage a coarse view if it saves actual source reads.
-        if preview and plan and self.mode == "Multiscale" and plan.level is not self.levels[-1]:
-            try:
-                coarse = plan_view(self.levels[-1:], view, budget)
-                if coarse and len(coarse.blocks) < len(plan.blocks):
-                    plan = coarse
-                    self.coarse = True
-            except ViewBudgetExceeded:
-                pass
         key = (frame, plan.level.name, plan.blocks) if plan else ()
         self.last_view = state
         if self.key == key:
@@ -142,20 +131,16 @@ class ChannelStream:
             self.step = (1., 1., 1.)
             self.origin = (0., 0., 0.)
 
-        sample = not bpy.app.background and values.size > PREVIEW_SAMPLES
-        self.scale, metadata = normalize_preview(values, self.scale, sample=sample)
+        sample = not bpy.app.background and values.size > HISTOGRAM_SAMPLE_SIZE
+        self.scale, metadata = normalize_volume(values, self.scale, sample=sample)
         if metadata is not None:
             for kind in ("volume", "surface"):
                 if getattr(self.channel.viz, kind):
-                    setattr(self.channel.generated, kind, preview_import(self.channel.data, self.mode, metadata))
+                    setattr(self.channel.generated, kind, ram_import(self.channel.data, self.mode, metadata))
             for node in self.nodes:
                 apply_volume_metadata(node, metadata)
         self.values = values.ravel(order="F")
-        if self.coarse:
-            # The next timer tick requests the target level with its own range.
-            self.coarse = False
-            self.last_view = self.scale = None
-        elif metadata and sample and self.scale:
+        if metadata and sample and self.scale:
             self.refine = (self.values, -1. if values.min() < 0 else 0.)
         self.shape = values.shape
         self.key = key
@@ -194,7 +179,7 @@ class StreamingDataset:
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
-    def begin_preview(self, holder, model):
+    def begin_load(self, holder, model):
         """Plan without changing an existing holder or creating a placeholder."""
         self.holder = holder
         self.deadline = time.monotonic() + 120
@@ -207,19 +192,19 @@ class StreamingDataset:
             self.placement = Matrix.Scale(scale, 4)
             extent = model.intermediate_bbox[2] * scale
             self.placement.translation = -np.asarray(scene.scene_model.import_transform) * extent
-        self.poll_preview()
+        self.poll_load()
 
-    def poll_preview(self):
+    def poll_load(self):
         if time.monotonic() >= self.deadline:
-            raise TimeoutError("Timed out reading the initial preview")
-        self._plan_channels(preview=True)
+            raise TimeoutError("Timed out loading the initial volume data")
+        self._plan_channels()
         self._poll_reads()
         return all(c.pending is None for c in self.channels)
 
-    def cancel_preview(self):
+    def cancel_load(self):
         streams.pool.release(self)
         if streams.pool.limits:
-            # Drop any partial cache for this unregistered preview.
+            # Drop any partial cache for this unregistered stream.
             self.reader.configure(streams.pool.limits)
         else:
             streams.pool.close()
@@ -405,7 +390,7 @@ class StreamingDataset:
         self._apply_batch(batch, results)
 
     def _world_to_cube(self, deps):
-        # A reload can request a preview before the new stream is attached.
+        # A reload can plan a read before the new stream is attached.
         if self.slice_cube is None and self.holder is not None:
             self.slice_cube = next((child for child in self.holder.children
                                     if (mod := get_min_gn(child)) and "slicecube" in mod.name.lower()), None)
@@ -427,7 +412,7 @@ class StreamingDataset:
             self._read_now()
             self.store_volume_data()
 
-    def _plan_channels(self, *, budget=None, render_graph=None, preview=False):
+    def _plan_channels(self, *, budget=None, render_graph=None):
         prefs = addon_preferences()
         deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
         culling = prefs.ram_view
@@ -473,6 +458,6 @@ class StreamingDataset:
                 affine = Matrix(channel.channel.data.affine)
                 view = Frustum([clip @ affine for clip in holder_clips])
             previous_view = channel.last_view
-            channel.plan(view, offset, budget, preview=preview)
+            channel.plan(view, offset, budget)
             if previous_view != channel.last_view:
                 self.fast_until = time.monotonic() + .5

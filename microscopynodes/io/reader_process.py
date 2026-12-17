@@ -1,4 +1,4 @@
-"""One persistent Dask reader shared by the RAM previews. Only the Blender timer calls this client."""
+"""One persistent Dask reader shared by all RAM imports."""
 import atexit
 import json
 from math import prod
@@ -14,7 +14,7 @@ import numpy as np
 import zarr
 
 
-class PreviewProcess:
+class ReaderProcess:
     def __init__(self):
         self.process = None
         self.active = None
@@ -45,7 +45,7 @@ class PreviewProcess:
 
     def _launch(self):
         wheels = dict.fromkeys(str(Path(m.__file__).resolve().parents[1]) for m in (dask, zarr))
-        script = Path(__file__).with_name("preview_worker.py")
+        script = Path(__file__).with_name("reader_worker.py")
         self.process = subprocess.Popen(
             [str(self._python()), "-I", str(script), *wheels],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
@@ -95,7 +95,7 @@ class PreviewProcess:
 
     def _submit(self, owner, size, batch, values=None):
         if self.buffer is not None:
-            raise RuntimeError("Preview reader already busy")
+            raise RuntimeError("RAM reader already busy")
         if self.process is None or self.process.poll() is not None:
             self.restart()
         # Independently launched interpreters must not race to unlink the segment.
@@ -184,8 +184,8 @@ class PreviewProcess:
                         self.cancel()
                         return
                     if not chunk:
-                        raise ConnectionError("Preview worker exited during a read")
-                    raise RuntimeError("Preview worker sent an invalid response")
+                        raise ConnectionError("RAM worker exited during a read")
+                    raise RuntimeError("RAM worker sent an invalid response")
                 if self.header.endswith(b"\n"):
                     if self.discard_until is not None:
                         self._release()
@@ -229,11 +229,11 @@ class PreviewProcess:
         self.failed = False
 
 
-class PreviewPool:
+class ReaderPool:
     """FIFO access to a single worker. Queued views own no shared memory."""
 
     def __init__(self):
-        self.reader = PreviewProcess()
+        self.reader = ReaderProcess()
         self.waiting = {}
         self.owner = None
         self.limits = {}
@@ -254,7 +254,7 @@ class PreviewPool:
         while (result := self.reader.poll()) is None:
             if time.monotonic() >= deadline:
                 self.reader.cancel()
-                raise TimeoutError("Timed out reading the initial preview")
+                raise TimeoutError("Timed out loading the initial volume data")
             time.sleep(.002)
         return result
 

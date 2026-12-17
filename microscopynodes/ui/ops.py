@@ -40,7 +40,7 @@ def select_post_load_object(context, dataset, previous_active_obj):
             continue
 
 
-def apply_import(context, model, previous, *, holder, update_data, update_settings, preview=None):
+def apply_import(context, model, previous, *, holder, update_data, update_settings, pending_stream=None):
     if not update_data and not update_settings:
         return {'FINISHED'}
     scene = Scene.from_blender_ui(context) if update_settings else Scene(context.scene)
@@ -48,7 +48,7 @@ def apply_import(context, model, previous, *, holder, update_data, update_settin
     if holder is not None and dataset.holder is None:
         raise ValueError("The reload holder is no longer available")
     clear_progress()
-    dataset.set_state(model, update_data, update_settings, preview=preview)
+    dataset.set_state(model, update_data, update_settings, pending_stream=pending_stream)
     select_post_load_object(context, dataset, previous)
     if update_settings:
         context.scene.MiN_overwrite_render_settings = False
@@ -66,7 +66,7 @@ class TifLoadOperator(bpy.types.Operator):
     bl_label = "Load"
 
     _timer = None
-    preview = None
+    pending_stream = None
     local_file_process = None
     dataset_model: DatasetModel = None
 
@@ -91,9 +91,9 @@ class TifLoadOperator(bpy.types.Operator):
 
     def _cleanup(self, context):
         self._remove_timer(context)
-        if self.preview is not None:
-            self.preview.cancel_preview()
-            self.preview = None
+        if self.pending_stream is not None:
+            self.pending_stream.cancel_load()
+            self.pending_stream = None
         if self.local_file_process is not None:
             self.local_file_process.close()
             self.local_file_process = None
@@ -128,15 +128,15 @@ class TifLoadOperator(bpy.types.Operator):
                 for region in context.area.regions:
                     region.tag_redraw()
             try:
-                if self.preview is not None:
-                    if context.scene != self.preview.scene:
+                if self.pending_stream is not None:
+                    if context.scene != self.pending_stream.scene:
                         self._cleanup(context)
                         return {'CANCELLED'}
-                    if bpy.app.is_job_running("RENDER") or not self.preview.poll_preview():
+                    if bpy.app.is_job_running("RENDER") or not self.pending_stream.poll_load():
                         return {'RUNNING_MODAL'}
                     result = apply_import(context, self.dataset_model, self.prev_active_obj,
-                                          preview=self.preview, **self.import_settings)
-                    self.preview = None
+                                          pending_stream=self.pending_stream, **self.import_settings)
+                    self.pending_stream = None
                     self._cleanup(context)
                     return result
                 self._read_progress(context)
@@ -168,8 +168,8 @@ class TifLoadOperator(bpy.types.Operator):
                 return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
             if ram:
                 from ..blender_state.in_memory import StreamingDataset
-                self.preview = StreamingDataset(context, self.dataset_model)
-                self.preview.begin_preview(self.import_settings["holder"], self.dataset_model)
+                self.pending_stream = StreamingDataset(context, self.dataset_model)
+                self.pending_stream.begin_load(self.import_settings["holder"], self.dataset_model)
                 clear_progress()
             else:
                 self.local_file_process = LocalFileProcess(
