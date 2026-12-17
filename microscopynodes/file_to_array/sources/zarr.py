@@ -42,60 +42,30 @@ async def _open_levels(group, paths):
 
 
 class ZarrLoader:
-    """Create DatasetModels for OME-Zarr inputs.
-
-    native_options() returns one DatasetModel for each native multiscale level.
-    Each dataset contains one ChannelModel per channel. The ChannelDataModels
-    store the dask array for that scale, channel index, source axes, affine pixel
-    scale, unit, source path, and native resolution id used by the importer.
-    """
-
     suffixes = (".zarr",)
 
     def open_array(self, source, internal_path=None):
         group = self.open_zarr(source)
         return da.from_zarr(group[internal_path] if internal_path else group)
 
-    def native_options(self, input_file, axes_order=None, unit=None, metadata=None, **data_kwargs):
-        from ...data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel
-        from ...handle_blender_structs.units import unit_value
+    def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
+        from ...data_model import DatasetModel
 
         metadata = metadata or self.metadata(input_file)
-        axes_order = axes_order or metadata["axes_order"]
-        unit = unit_value(unit if unit is not None else metadata["unit"])
-
-        datasets = []
-        for option in metadata["options"]:
-            array = self.load_array(option)
-            channel_count = array.shape[axes_order.find('c')] if 'c' in axes_order else 1
-            data_axes_order = axes_order.replace('c', '')
-
-            lazy = da.from_zarr(array)
-            channels = []
-            for ch_ix in range(channel_count):
-                channels.append(ChannelModel(
-                    cache_path="",
-                    source_name=self._channel_name(metadata["ch_names"], ch_ix),
-                    data=ChannelDataModel.model_validate(dict(
-                        dataset_resolution=option["identifier"],
-                        ix=ch_ix,
-                        axes_order=data_axes_order,
-                        source_axes_order=axes_order,
-                        internal_path=option["path"],
-                        affine=option["affine"],
-                        unit=unit,
-                        source=str(input_file),
-                        **data_kwargs,
-                    ), context={"source_array": lazy}),
-                    viz=ChannelVizModel(ix=ch_ix),
-                ))
-
-            datasets.append(DatasetModel(
+        return [
+            DatasetModel.from_array(
+                da.from_zarr(option["array"]),
                 name=f"{Path(str(input_file)).name}:{option['path']}",
-                channels=channels,
-            ))
-
-        return datasets
+                source=input_file,
+                axes_order=axes_order or metadata["axes_order"],
+                affine=option["affine"],
+                unit=unit if unit is not None else metadata["unit"],
+                channel_names=metadata["ch_names"],
+                dataset_resolution=option["identifier"],
+                internal_path=option["path"],
+            )
+            for option in metadata["options"]
+        ]
 
     def metadata(self, input_file):
         try:
@@ -115,11 +85,6 @@ class ZarrLoader:
             **file_globals,
             "options": options,
         }
-
-    def load_array(self, option):
-        if "array" in option:
-            return option["array"]
-        return self.open_zarr(option["store"])[option["path"]]
 
     def open_zarr(self, uri):
         uri = str(uri)
@@ -171,23 +136,14 @@ class ZarrLoader:
             sizes = [pixel_size.get(axis, default_size) for axis in "xyz"]
             affine = np.diag([*sizes, 1.0])
             affine[:3, 3] = [scale.translation.get(axis, 0.0) for axis in "xyz"]
-            zarray = zarrays[path]
-            option = {
+            options.append({
                 "identifier": len(options),
-                "store": uri,
                 "path": path,
                 "affine": affine.tolist(),
-                "array": zarray,
-                "shape": zarray.shape,
-            }
-            options.append(option)
+                "array": zarrays[path],
+            })
 
         return file_globals, options
-
-    def _channel_name(self, ch_names, ch_ix):
-        if ch_ix < len(ch_names) and ch_names[ch_ix]:
-            return ch_names[ch_ix]
-        return None
 
 
 def _loadable_multiscale(ome_group) -> cs.Multiscale:

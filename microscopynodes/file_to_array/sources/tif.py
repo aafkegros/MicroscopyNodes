@@ -6,53 +6,23 @@ import tifffile
 
 
 class TifLoader:
-    """Create DatasetModels for TIFF inputs.
-
-    native_options() returns a list containing one DatasetModel for the TIFF
-    series. The dataset contains one ChannelModel per channel. Each
-    ChannelDataModel stores the dask array, channel index, source axes, affine
-    pixel scale, unit, and source path needed by the importer.
-    """
-
     suffixes = (".tif", ".tiff")
 
     def open_array(self, source, internal_path=None):
         return da.from_zarr(tifffile.imread(source, aszarr=True))
 
-    def native_options(self, input_file, axes_order=None, unit=None, metadata=None, **data_kwargs):
-        from ...data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel
-        from ...handle_blender_structs.units import unit_value
+    def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
+        from ...data_model import DatasetModel
 
         metadata = metadata or self.metadata(input_file)
-        axes_order = axes_order or metadata["axes_order"]
-        unit = unit_value(unit if unit is not None else metadata["unit"])
-
-        imgdata = self.open_array(input_file)
-        channel_count = imgdata.shape[axes_order.find('c')] if 'c' in axes_order else 1
-        data_axes_order = axes_order.replace('c', '')
-        data_scale = [metadata[axis] for axis in ("x_size", "y_size", "z_size")]
-        affine = np.diag([*data_scale, 1]).tolist()
-
-        channels = []
-        for ch_ix in range(channel_count):
-            channels.append(ChannelModel(
-                cache_path="",
-                data=ChannelDataModel.model_validate(dict(
-                    dataset_resolution=0,
-                    ix=ch_ix,
-                    axes_order=data_axes_order,
-                    source_axes_order=axes_order,
-                    affine=affine,
-                    unit=unit,
-                    source=str(input_file),
-                    **data_kwargs,
-                ), context={"source_array": imgdata}),
-                viz=ChannelVizModel(ix=ch_ix),
-            ))
-
-        return [DatasetModel(
+        sizes = [metadata[key] for key in ("x_size", "y_size", "z_size")]
+        return [DatasetModel.from_array(
+            self.open_array(input_file),
             name=Path(input_file).name,
-            channels=channels,
+            source=input_file,
+            axes_order=axes_order or metadata["axes_order"],
+            affine=np.diag([*sizes, 1]).tolist(),
+            unit=unit if unit is not None else metadata["unit"],
         )]
 
     def metadata(self, input_file):

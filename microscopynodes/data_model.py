@@ -320,6 +320,34 @@ class DatasetModel(BaseModel):
     dynamic_scale: bool = False
     slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER"
 
+    @classmethod
+    def from_array(
+        cls, array, *, name, source, axes_order, affine, unit,
+        channel_names=(), dataset_resolution=0, internal_path=None,
+    ):
+        """Create one resolution with all channels sharing the same lazy Dask array."""
+        count = array.shape[axes_order.index("c")] if "c" in axes_order else 1
+        channels = []
+        for ix in range(count):
+            data = ChannelDataModel.model_validate({
+                "ix": ix,
+                "source": str(source),
+                "source_axes_order": axes_order,
+                "axes_order": axes_order.replace("c", ""),
+                "affine": affine,
+                "unit": unit,
+                "dataset_resolution": dataset_resolution,
+                "internal_path": internal_path,
+            }, context={"source_array": array})
+            source_name = channel_names[ix] if ix < len(channel_names) else None
+            channels.append(ChannelModel(
+                data=data,
+                viz=ChannelVizModel(ix=ix),
+                source_name=source_name or None,
+                cache_path="",
+            ))
+        return cls(name=name, channels=channels)
+
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
         for channel in self.channels:
             channel.apply_viz_defaults(defaults)
