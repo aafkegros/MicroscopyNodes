@@ -101,6 +101,14 @@ class TifLoadOperator(bpy.types.Operator):
         context.window_manager.MiN_cancel_load_requested = False
         clear_progress()
 
+    def _failed(self, context, error):
+        self._cleanup(context)
+        if context.scene.MiN_cache_option == "IN_RAM":
+            # Keep a failed replacement visible while the previous stream continues.
+            context.scene.MiN_progress_str = f"Error loading: {error}"
+        self.report({'ERROR'}, str(error))
+        return {'CANCELLED'}
+
     def _read_progress(self, context):
         progress = self.local_file_process.progress()
         if progress is not None:
@@ -139,9 +147,7 @@ class TifLoadOperator(bpy.types.Operator):
                     raise RuntimeError(self.local_file_process.error())
                 return self._finish(context)
             except Exception as error:
-                self._cleanup(context)
-                self.report({'ERROR'}, str(error))
-                return {'CANCELLED'}
+                return self._failed(context, error)
         if event.type in {'RIGHTMOUSE', 'ESC'}:  # Cancel
             self._cleanup(context)
             return {'CANCELLED'}
@@ -164,7 +170,7 @@ class TifLoadOperator(bpy.types.Operator):
                 from ..blender_state.in_memory import StreamingDataset
                 self.preview = StreamingDataset(context, self.dataset_model)
                 self.preview.begin_preview(self.import_settings["holder"], self.dataset_model)
-                context.scene.MiN_progress_str = "Loading first preview…"
+                clear_progress()
             else:
                 self.local_file_process = LocalFileProcess(
                     self.dataset_model,
@@ -172,9 +178,7 @@ class TifLoadOperator(bpy.types.Operator):
                     package_name=__package__.rsplit(".ui", 1)[0],
                 )
         except Exception as error:
-            self._cleanup(context)
-            self.report({'ERROR'}, str(error))
-            return {'CANCELLED'}
+            return self._failed(context, error)
         context.window_manager.MiN_cancel_load_requested = False
         context.window_manager.MiN_load_running = True
         self._timer = wm.event_timer_add(0.02 if ram else 0.1, window=context.window)
@@ -237,6 +241,8 @@ class RestartReaderOperator(Operator):
         from ..blender_state import streams
         try:
             streams.restart_reader()
+            if context.scene.MiN_progress_str.startswith("Error loading:"):
+                clear_progress()
         except OSError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}

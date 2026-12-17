@@ -171,6 +171,9 @@ def test_failed_replacement_preserves_current_reader(reload_scene, monkeypatch):
     assert len(old.holder.data.vertices) == 42
     scene.frame_set(3)
     assert old.channels[0].key[:2] == (3, "s0")
+    assert "simulated source failure" in scene.MiN_progress_str
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    assert "simulated source failure" not in scene.MiN_progress_str
 
 
 def test_reload_new_path_and_new_representation(reload_scene, tmp_path):
@@ -582,3 +585,29 @@ def test_legacy_holder_reload_preserves_timing_and_links(reload_scene):
         assert node.inputs["Channel Affine Matrix"].is_linked
         assert node.inputs["Include"].is_linked
         assert node.outputs["Grid"].is_linked
+
+def test_ram_error_survives_idle_refresh(reload_scene, monkeypatch):
+    from microscopynodes.blender_state.streams import _refresh_scene
+
+    scene, _ = reload_scene
+    scene.frame_set(0)
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    stream, = _streams
+
+    def fail(**kwargs):
+        raise RuntimeError("preview update failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(stream, "refresh", fail)
+        _refresh_scene(scene)
+    _refresh_scene(scene)
+    assert "preview update failed" in scene.MiN_progress_str
+    assert "t=0" in scene.MiN_ram_status
+    scene.frame_set(1)
+    assert "preview update failed" not in scene.MiN_progress_str
+    assert "t=1" in scene.MiN_ram_status
+    assert not scene.MiN_progress_str
+    scene.MiN_progress_str = "Import log"
+    scene.frame_set(2)
+    assert "t=2" in scene.MiN_ram_status
+    assert scene.MiN_progress_str == "Import log"

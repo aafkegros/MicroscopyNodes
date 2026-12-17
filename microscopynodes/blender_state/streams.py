@@ -131,7 +131,6 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         pool.release(stream)
 
     budgets = _rebalance()
-    failure = None
     for stream in list(_streams):
         if stream.scene != scene:
             pool.release(stream)
@@ -146,29 +145,34 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
             pool.release(stream)
         except Exception as error:
             pool.release(stream)
-            for channel in stream.channels:
-                if channel.pending is not None:
-                    channel.pending = None
-                    channel.error = str(error)
-            failure = str(error)
+            # Planning, histogram and mesh failures can happen without a pending read.
+            pending = [c for c in stream.channels if c.pending is not None]
+            for channel in pending or stream.channels:
+                channel.pending = None
+                channel.error = str(error) or type(error).__name__
 
     channels = [c for s in _streams if s.scene == scene for c in s.channels]
-    error = failure or next((c.error for c in channels if c.error), None)
+    error = next((c.error for c in channels if c.error), None)
     loading = any(c.pending is not None for c in channels)
     selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
     scale = _loaded_scale(selected.channels) if selected else ""
-    status = error or scale
-    prefix = "In RAM:"
-    if any(s.retrying_read for s in _streams):
-        status = "Reader exited · retrying…"
+    if any(s.retrying_read for s in _streams if s.scene == scene):
+        message = "Reader exited · retrying…"
     elif pool.reader.stopped and channels:
-        status = "Reader stopped · restart next to slice culling"
-    elif loading and not error:
-        prefix = "Loading…"
-    message = f"{prefix} {status}" if status else ("Loading…" if loading else "")
+        message = "Reader stopped · restart next to slice culling"
+    elif loading:
+        message = f"Loading… {scale}".rstrip()
+    else:
+        message = scale
+    if scene.MiN_ram_status != message:
+        scene.MiN_ram_status = message
+
+    # Only update our own errors. Other logs belong to the import operator.
     current = scene.MiN_progress_str
-    if current != message and (not current or current.startswith(("In RAM:", "Loading…"))):
-        scene.MiN_progress_str = message
+    if not current or current.startswith("RAM error:"):
+        log = f"RAM error: {error}" if error else ""
+        if current != log:
+            scene.MiN_progress_str = log
     if not _streams:
         stop_streams()
 
@@ -180,6 +184,7 @@ def detach_stream(holder, *, replacing=False, keep_reader=False):
             _streams.remove(stream)
             pool.release(stream)
     if not _streams and not keep_reader:
+        bpy.context.scene.MiN_ram_status = ""
         stop_streams()
     elif not replacing:
         _refresh_scene(bpy.context.scene, budget_only=True)

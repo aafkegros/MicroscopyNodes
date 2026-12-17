@@ -73,7 +73,7 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         for stream in _streams:
             request(stream, 1)
         _refresh_scene(scene, budget_only=True)
-        assert scene.MiN_progress_str.startswith("Loading… t=0 · ")
+        assert scene.MiN_ram_status.startswith("Loading… t=0 · ")
         process = pool.reader.process
         assert pool.owner is _streams[0] and len(pool.waiting) == 9
         request(_streams[1], 2)
@@ -139,7 +139,7 @@ def test_stream_survives_undo_redo(tmp_path):
         for operation in (bpy.ops.ed.undo, bpy.ops.ed.redo):
             assert operation() == {"FINISHED"}
             assert _poll() is not None
-            assert stream.scene.MiN_progress_str.startswith("In RAM:")
+            assert stream.scene.MiN_ram_status == _loaded_scale(stream.channels)
             assert stream.channels[0].key
             assert stream.channels[0].nodes[0].inputs["Holder"].default_value == stream.holder
         bpy.data.objects.remove(stream.holder, do_unlink=True)
@@ -169,12 +169,12 @@ def test_restart_stopped_reader(tmp_path):
         worker.kill()
         worker.wait(timeout=30)
         _poll()
-        assert "Reader stopped" in scene.MiN_progress_str
+        assert "Reader stopped" in scene.MiN_ram_status
         assert restart.poll()
         assert restart() == {"FINISHED"}
         assert restart.poll()
         _poll()
-        assert "Reader stopped" not in scene.MiN_progress_str
+        assert "Reader stopped" not in scene.MiN_ram_status
         assert stream.holder == holder == scene.MiN_reload
         channel.plan(None, 1, stream.last_budget)
         deadline = time.monotonic() + 30

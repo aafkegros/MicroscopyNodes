@@ -118,12 +118,9 @@ class TIFLoadPanel(bpy.types.Panel):
         from ..blender_state import streams
         show_restart = storage == "IN_RAM" and streams.can_restart_reader(context)
         stopped = not wm.MiN_load_running and streams.reader_stopped()
-        if stopped and show_restart:
-            action.label(text="RAM reader stopped · Restart in Cache", icon="ERROR")
-        elif stopped:
-            layout.operator("microscopynodes.restart_reader", text="RAM reader stopped · Restart", icon="FILE_REFRESH")
-        elif scn.MiN_progress_str and not (wm.MiN_load_running or scn.MiN_enable_ui):
-            # Loading failed. Show the message in full, a disabled field would truncate it.
+        if scn.MiN_progress_str and not wm.MiN_load_running and (
+                not scn.MiN_enable_ui or scn.MiN_progress_str.startswith(("RAM error:", "Error loading:"))):
+            # Errors can outlive a load while the previous dataset stays active.
             error = layout.column(align=True)
             error.alert = True
             for ix, line in enumerate(wrapped(scn.MiN_progress_str, context.region.width, context.preferences.system.ui_scale)):
@@ -191,6 +188,12 @@ class TIFLoadPanel(bpy.types.Panel):
                     restart = settings.row(align=True)
                     restart.alert = stopped
                     restart.operator("microscopynodes.restart_reader", text="", icon="FILE_REFRESH")
+                if wm.MiN_load_running:
+                    layout.label(text="Loading first preview…")
+                elif stopped:
+                    layout.label(text="RAM reader stopped · Restart above", icon="ERROR")
+                elif scn.MiN_ram_status:
+                    layout.label(text=scn.MiN_ram_status)
             elif storage == "PATH":
                 row.prop(scn, "MiN_cache_path", text="")
             elif storage == "WITH_PROJECT" and not bpy.data.is_saved:
@@ -198,6 +201,9 @@ class TIFLoadPanel(bpy.types.Panel):
             else:
                 row.label(text=get_cache_dir())
             row.enabled = data_inputs_enabled or show_restart
+
+        if stopped and not show_restart:
+            layout.operator("microscopynodes.restart_reader", text="RAM reader stopped · Restart", icon="FILE_REFRESH")
 
         row = layout.row(align=True)
         row.label(text="", icon='CON_SIZELIKE')

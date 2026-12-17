@@ -290,6 +290,8 @@ class StreamingDataset:
             channel.apply_inputs()
         for channel in self.channels:
             if channel.values is not None:
+                if channel.key:  # A cleared grid can still have a budget error.
+                    channel.error = None
                 channel.scale_label = channel.next_label
                 channel.values = None
 
