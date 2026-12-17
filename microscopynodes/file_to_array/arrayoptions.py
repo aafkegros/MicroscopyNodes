@@ -6,7 +6,6 @@ class ArrayOption(bpy.types.PropertyGroup):
     x_size: bpy.props.FloatProperty()
     y_size: bpy.props.FloatProperty()
     z_size: bpy.props.FloatProperty()
-    is_rescaled: bpy.props.BoolProperty(default=False)
     icon: bpy.props.StringProperty()
     ui_text: bpy.props.StringProperty()
     description: bpy.props.StringProperty()
@@ -32,9 +31,6 @@ class ArrayOption(bpy.types.PropertyGroup):
     def pixel_size(self):
         return self.x_size, self.y_size, self.z_size
 
-    def scale(self):
-        return [1, 1, 1]
-
     def from_dataset(self, dataset_model, identifier=0, axes_order=None):
         channel_data = dataset_model.channels[0].data
         axes_order = axes_order or channel_data.axes_order
@@ -51,7 +47,6 @@ class ArrayOption(bpy.types.PropertyGroup):
         self.x_size = float(affine[0][0])
         self.y_size = float(affine[1][1])
         self.z_size = float(affine[2][2])
-        self.is_rescaled = _is_rescaled(channel_data)
         self.path = dataset_model.name or ""
         self.set_shape(shape)
         self.human_size = _human_dataset_size(dataset_model)
@@ -113,9 +108,6 @@ def get_array_options(scene, context):
 def _human_dataset_size(dataset_model):
     return _human_size(sum(_channel_size_bytes(channel) for channel in dataset_model.channels))
 
-
-def _is_rescaled(channel_data):
-    return tuple(channel_data.min_rescale_xyz) != (1.0, 1.0, 1.0)
 
 
 def _channel_size_bytes(channel_model):

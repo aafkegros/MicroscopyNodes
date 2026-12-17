@@ -1,14 +1,13 @@
 from pathlib import Path
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import EnumProperty, IntProperty, PointerProperty, StringProperty
 
 from ..file_to_array import (
     change_array_option,
     change_channel_ax,
     change_path,
     get_array_options,
-    selected_array_option,
 )
 from ..ui.channel_list import set_channels
 
@@ -81,19 +80,6 @@ def change_storage(scene, context):
         scene.MiN_selected_array_option = default_scale(scene)
 
 
-def switch_pixel_size(scene, context):
-    option = selected_array_option()
-    if option is None:
-        return
-
-    x_factor, y_factor, z_factor = option.scale()
-    if not scene.MiN_pixel_sizes_are_rescaled:
-        x_factor, y_factor, z_factor = 1 / x_factor, 1 / y_factor, 1 / z_factor
-    scene.MiN_x_size *= x_factor
-    scene.MiN_y_size *= y_factor
-    scene.MiN_z_size *= z_factor
-
-
 def register_scene_props():
     bpy.types.Scene.MiN_cache_path = StringProperty(
         name="Cache directory",
@@ -146,11 +132,6 @@ def register_scene_props():
         poll=poll_holder,
         update=update_reload,
     )
-    bpy.types.Scene.MiN_pixel_sizes_are_rescaled = BoolProperty(
-        name="Show rescaled pixel size.",
-        default=False,
-        update=switch_pixel_size,
-    )
 
 
 def unregister_scene_props():
@@ -162,7 +143,6 @@ def unregister_scene_props():
         "MiN_selected_array_option",
         "MiN_channel_nr",
         "MiN_reload",
-        "MiN_pixel_sizes_are_rescaled",
     ):
         try:
             delattr(bpy.types.Scene, prop)

@@ -3,7 +3,6 @@ import textwrap
 import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
-from ..file_to_array.arrayoptions import DYNAMIC
 from .gui_to_data_model import get_cache_dir
 from .preferences import addon_preferences
 
@@ -43,8 +42,6 @@ class TIFLoadPanel(bpy.types.Panel):
         if option is not None:
             row = source_col.row(align=True)
             row.prop(scn, "MiN_selected_array_option", text="")
-            if option.is_rescaled and scn.MiN_selected_array_option != DYNAMIC:
-                row.prop(scn, "MiN_pixel_sizes_are_rescaled", icon="FIXED_SIZE", icon_only=True)
             if storage:
                 row.prop(scn, "MiN_cache_option", text="")
 
@@ -64,13 +61,8 @@ class TIFLoadPanel(bpy.types.Panel):
             size_fields = [("x", "MiN_x_size"), ("y", "MiN_y_size")]
         size_fields.append(("z", "MiN_z_size"))
 
-        rescaled = (option is not None and scn.MiN_selected_array_option != DYNAMIC
-                    and option.is_rescaled and scn.MiN_pixel_sizes_are_rescaled)
         for axis, prop in size_fields:
-            label = f"{axis} pixel size"
-            if rescaled:
-                label = f"{option.path} {label}" if option.path else f"{label} (after rescaling)"
-            col1.label(text=f"{label}:")
+            col1.label(text=f"{axis} pixel size:")
             row = col2.row(align=True)
             row.prop(scn, prop, emboss=True)
             row.prop(scn, "MiN_unit", emboss=False)
