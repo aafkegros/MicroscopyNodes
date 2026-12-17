@@ -152,14 +152,17 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     loading = any(c.pending is not None for c in channels)
     selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
     scale = _loaded_scale(selected.channels) if selected else ""
-    status = error or " · ".join(filter(None, (scale, "loading…" if loading else "")))
+    status = error or scale
+    prefix = "In RAM:"
     if any(s.retrying_read for s in _streams):
         status = "Reader exited · retrying…"
     elif pool.reader.stopped and channels:
         status = "Reader stopped · restart next to slice culling"
-    message = f"In RAM: {status}" if status else ""
+    elif loading and not error:
+        prefix = "Loading…"
+    message = f"{prefix} {status}" if status else ("Loading…" if loading else "")
     current = scene.MiN_progress_str
-    if current != message and (not current or current.startswith("In RAM:")):
+    if current != message and (not current or current.startswith(("In RAM:", "Loading…"))):
         scene.MiN_progress_str = message
     if not _streams:
         stop_streams()

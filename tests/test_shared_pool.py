@@ -61,7 +61,7 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         assert len(_streams) == 10
         assert all(s.last_budget == 1 << 20 for s in _streams)
         assert all(s.channels[0].shape == (32, 32, 8) for s in _streams)
-        assert _loaded_scale(_streams[0].channels) == "2 × 2 × 2 µm"
+        assert _loaded_scale(_streams[0].channels) == "t=0 · 2 × 2 × 2 µm"
         assert len({id(s.reader) for s in _streams}) == 1
 
         def request(stream, frame):
@@ -72,6 +72,8 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
 
         for stream in _streams:
             request(stream, 1)
+        _refresh_scene(scene, budget_only=True)
+        assert scene.MiN_progress_str.startswith("Loading… t=0 · ")
         process = pool.reader.process
         assert pool.owner is _streams[0] and len(pool.waiting) == 9
         request(_streams[1], 2)
@@ -87,6 +89,7 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         for i, stream in enumerate(_streams):
             channel, = stream.channels
             assert channel.key[0] == (2 if i < 2 else 1)
+            assert channel.scale_label.startswith(f"t={channel.key[0]} · ")
             assert stream.holder.data.vertices[0].co.x == pytest.approx((i + (51 if i < 2 else 1)) / 100)
         assert pool.reader.buffer is None
         # Replacing one file must invalidate its old cache without taking

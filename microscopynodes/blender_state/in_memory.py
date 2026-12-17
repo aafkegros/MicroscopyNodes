@@ -163,7 +163,9 @@ class ChannelStream:
             self.refine = (self.values, -1. if values.min() < 0 else 0.)
         self.shape = values.shape
         self.key = key
-        self.scale_label = _scale_label(self.channel.data, plan.level) if plan else "culled"
+        self.next_label = _scale_label(self.channel.data, plan.level) if plan else "culled"
+        if plan and "t" in self.channel.data.axes_order:
+            self.next_label = f"t={key[0]} · {self.next_label}"
 
     def apply_inputs(self):
         for node in self.nodes:
@@ -291,7 +293,9 @@ class StreamingDataset:
         for channel in self.channels:
             channel.apply_inputs()
         for channel in self.channels:
-            channel.values = None
+            if channel.values is not None:
+                channel.scale_label = channel.next_label
+                channel.values = None
 
     def refine_histogram(self):
         # Run at lower priority than visible reads. No network access or ramp edits.
