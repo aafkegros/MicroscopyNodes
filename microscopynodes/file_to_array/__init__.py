@@ -15,6 +15,6 @@ from .rescaling import (
     rescale_dataset_to_target_shape,
     with_default_rescalings,
 )
-from .sources import TifLoader, ZarrLoader, get_loader
+from .sources import Hdf5Loader, MrcLoader, TifLoader, ZarrLoader, get_loader
 
 CLASSES = [ArrayOption]

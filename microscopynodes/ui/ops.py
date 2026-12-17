@@ -244,17 +244,17 @@ class RestartReaderOperator(Operator):
 
 
 class ArrayOptionSelectOperator(bpy.types.Operator):
-    """Select Zarr dataset"""
+    """Select dataset resolution"""
     bl_idname = "microscopynodes.arrayselection"
     bl_label = "Load array option"
     ix: bpy.props.IntProperty()
 
     def execute(self, context):
-        bpy.context.scene.MiN_selected_zarr_level = self.ix
+        context.scene.MiN_selected_array_option = str(self.ix)
         return {'FINISHED'}
 
 class ArrayOptionMenu(bpy.types.Menu):
-    bl_label = "Zarr datasets"
+    bl_label = "Dataset resolutions"
     bl_idname = "SCENE_MT_ArrayOptionMenu"
 
     def draw(self, context):
@@ -272,7 +272,7 @@ class SelectPathOperator(Operator):
     # These are magic keywords for Blender 
     filepath: bpy.props.StringProperty(
         name="filepath",
-        description=".tif path",
+        description="Microscopy image or BigDataViewer XML path",
         default = ""
         )
     directory: bpy.props.StringProperty(

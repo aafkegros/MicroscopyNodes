@@ -1,4 +1,6 @@
 """Source readers shared by Blender and the standalone preview worker."""
+from .hdf5 import Hdf5Loader
+from .mrc import MrcLoader
 from .tif import TifLoader
 from .zarr import ZarrLoader
 
@@ -6,7 +8,7 @@ from .zarr import ZarrLoader
 def get_loader(path):
     # OME-Zarr URLs may point to a group inside the store.
     for part in reversed(str(path).lower().split("?", 1)[0].split("/")):
-        for loader in (TifLoader, ZarrLoader):
+        for loader in (TifLoader, ZarrLoader, MrcLoader, Hdf5Loader):
             if part.endswith(loader.suffixes):
                 return loader()
     return None
