@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from itertools import product
 from math import prod
+import time
 
 import numpy as np
 import dask
@@ -15,23 +16,19 @@ class ViewBudgetExceeded(ValueError):
 
 
 class Frustum:
-    def __init__(self, matrix, halo=0):
+    def __init__(self, matrix):
         self.clip = np.array(matrix, dtype=float)
-        self.halo = halo
         # A view and an oriented slice cube each contribute six clip planes.
         m = self.clip.reshape(-1, 4, 4)
         w, xyz = m[:, 3:4], m[:, :3]
         self.planes = np.concatenate((w + xyz, w - xyz), axis=1).reshape(-1, 4)
-
-    def __call__(self, bounds):
-        return self.classify(*np.asarray(bounds, dtype=float).T) >= 0
 
     def classify(self, lower, upper):
         """Return -1 outside, 0 intersecting, or 1 fully inside the frustum."""
         normals = self.planes[:, :3]
         center = (lower + upper - 1.) * .5
         distances = normals @ center + self.planes[:, 3]
-        radius = np.abs(normals) @ ((upper - lower) * .5 + self.halo)
+        radius = np.abs(normals) @ ((upper - lower) * .5)
         if np.any(distances + radius < -1e-6):
             return -1
         return int(np.all(distances - radius >= -1e-6))
@@ -138,13 +135,11 @@ class Plan:
     blocks: tuple
     batch_size: int = 32
 
-    def read(self, frame, cache, cache_bytes, *, workers=1, cancelled=None):
+    def read(self, frame, cache, cache_bytes):
         """Single-plan entry point used by synchronous imports and renders."""
         values = np.zeros(tuple(b-a for a, b in zip(self.lo, self.hi)), dtype="f4", order="F")
-        if read_plans([(self, frame, cache, cache_bytes, values)],
-                      workers=workers, cancelled=cancelled):
-            return values
-        return None
+        read_plans([(self, frame, cache, cache_bytes, values)])
+        return values
 
     def copy_block(self, values, index, block):
         start = [edge[i] for edge, i in zip(self.level.edges, index)]
@@ -152,7 +147,7 @@ class Plan:
         values[dst] = block
 
 
-def read_plans(reads, *, workers=1, cancelled=None):
+def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
     """Fill zeroed XYZ buffers with visible blocks, interleaving misses across channels."""
     pending = deque()
     batch_size = 32
@@ -163,14 +158,21 @@ def read_plans(reads, *, workers=1, cancelled=None):
         missing = deque()
         for index in plan.blocks:
             key = (plan.level.name, frame, index)
-            if key in cache.items:
-                cache.items.move_to_end(key)
-                plan.copy_block(values, index, cache.items[key])
-            else:
+            block = cache.items.get(key)
+            if block is None:
                 missing.append(key)
+            else:
+                cache.items.move_to_end(key)
+                plan.copy_block(values, index, block)
         if missing:
             batch_size = min(batch_size, plan.batch_size)
             pending.append((plan.level.frame(frame), missing, plan, cache, limit, values))
+
+    # Debounce only misses. A fully cached view is already in the output buffers.
+    while pending and (remaining := ready_at - time.monotonic()) > 0:
+        if cancelled and cancelled():
+            return False
+        time.sleep(min(remaining, .005))
 
     # Bound total tasks across all channels so cancellation and memory use
     # do not scale with the number of enabled channels.
@@ -201,7 +203,7 @@ def read_plans(reads, *, workers=1, cancelled=None):
 def _candidate(level, view, budget):
     transform = np.diag([*level.step, 1.])
     transform[:3, 3] = level.offset
-    local = Frustum(view.clip @ transform, view.halo) if view else None
+    local = Frustum(view.clip @ transform) if view else None
     # Reject whole subtrees of offscreen blocks before building compute tasks.
     pending = [(np.zeros(3, dtype=int), np.array([len(e)-1 for e in level.edges]))]
     blocks = []

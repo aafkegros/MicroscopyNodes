@@ -21,8 +21,8 @@ from ..ui.preferences import addon_preferences
 from . import streams
 
 
-def camera_filter(scene, depsgraph, grid_to_world, halo=0):
-    """Conservative frustum test on voxel boxes, expanded for interpolation."""
+def _camera_projection(scene, depsgraph):
+    """Map world coordinates to the evaluated camera clip space."""
     if scene.camera is None:
         raise ValueError("Camera culling needs an active scene camera")
     cam = scene.camera.evaluated_get(depsgraph)
@@ -33,10 +33,10 @@ def camera_filter(scene, depsgraph, grid_to_world, halo=0):
         depsgraph, x=render.resolution_x, y=render.resolution_y,
         scale_x=render.pixel_aspect_x, scale_y=render.pixel_aspect_y,
     )
-    return Frustum(projection @ cam.matrix_world.normalized().inverted() @ grid_to_world, halo)
+    return projection @ cam.matrix_world.normalized().inverted()
 
 
-def viewport_filter(window, grid_to_world, halo=0):
+def _viewport_projection(window):
     """Use the largest 3D View in this window, even when called from a Text Editor."""
     areas = [a for a in window.screen.areas if a.type == "VIEW_3D"]
     if not areas:
@@ -45,9 +45,7 @@ def viewport_filter(window, grid_to_world, halo=0):
     space = area.spaces.active
     views = space.region_quadviews or [space.region_3d]
     view = views[-1]  # The navigable perspective pane in quad view.
-    if view is None:
-        return None
-    return Frustum(view.perspective_matrix @ grid_to_world, halo)
+    return view.perspective_matrix if view else None
 
 
 def _scale_label(data, level):
@@ -87,9 +85,7 @@ class ChannelStream:
         self.coarse = False
         self.error = None
 
-    def refresh(self, view, offset, budget, *, interactive=False, first=False):
-        data = self.channel.data
-        frame = min(data.frame_start + offset, data.frame_end)
+    def _sync_mode(self):
         # A channel has one packed buffer shared between volume and surface.
         # Editing either import node changes the reader for both.
         sockets = [node.inputs["Scale Mode"] for node in self.nodes]
@@ -100,8 +96,14 @@ class ChannelStream:
                     if other.default_value != self.mode:
                         other.default_value = self.mode
                 break
+
+    def plan(self, view, offset, budget, *, preview=False):
+        """Queue a changed view without reading any voxels."""
+        self._sync_mode()
+        data = self.channel.data
+        frame = min(data.frame_start + offset, data.frame_end)
         state = (self.mode, frame, budget, view.clip.tobytes() if view else None)
-        if state == self.last_view and (interactive or self.pending is None):
+        if state == self.last_view:
             return
         try:
             if self.mode == "Multiscale":
@@ -114,7 +116,7 @@ class ChannelStream:
             plan = None
         self.coarse = False
         # Only stage a coarse view if it saves actual source reads.
-        if first and plan and self.mode == "Multiscale" and plan.level is not self.levels[-1]:
+        if preview and plan and self.mode == "Multiscale" and plan.level is not self.levels[-1]:
             try:
                 coarse = plan_view(self.levels[-1:], view, budget)
                 if coarse and len(coarse.blocks) < len(plan.blocks):
@@ -126,16 +128,10 @@ class ChannelStream:
         self.last_view = state
         if self.key == key:
             self.pending = None
-            return
-        if interactive:
+        elif self.pending is None or self.pending[:2] != (key, budget):
             # Small pans within the same blocks do not invalidate useful work.
-            if self.pending is None or self.pending[:2] != (key, budget):
-                self.pending = (key, budget, plan)
-                self.ready_at = time.monotonic() + 0.04 if plan else 0.
-            return
-        self.pending = None
-        values = plan.read(frame, BlockCache(), 0) if plan else None
-        self.apply(key, plan, values)
+            self.pending = (key, budget, plan)
+            self.ready_at = time.monotonic() + 0.04 if plan else 0.
 
     def apply(self, key, plan, values):
         if plan:
@@ -189,7 +185,7 @@ class StreamingDataset:
         if any(ch.viz.labelmask for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
         source = model.channels[0].data
-        self.parallel = source.source.startswith(("https://", "http://", "s3://"))
+        self.remote = source.source.startswith(("https://", "http://", "s3://"))
         options = dataset_options(source.source, source.source_axes_order or source.axes_order)
         for ch in model.channels:
             if ch.viz.volume or ch.viz.surface:
@@ -201,7 +197,6 @@ class StreamingDataset:
     def begin_preview(self, holder, model):
         """Plan without changing an existing holder or creating a placeholder."""
         self.holder = holder
-        self.parallel = True
         self.deadline = time.monotonic() + 120
         self.frame_start, self.frame_end = dataset_frame_bounds(model)
         if holder is None:
@@ -212,13 +207,13 @@ class StreamingDataset:
             self.placement = Matrix.Scale(scale, 4)
             extent = model.intermediate_bbox[2] * scale
             self.placement.translation = -np.asarray(scene.scene_model.import_transform) * extent
-        self.refresh(interactive=True, store=False)
+        self.poll_preview()
 
     def poll_preview(self):
-        if any(c.pending for c in self.channels):
-            if time.monotonic() >= self.deadline:
-                raise TimeoutError("Timed out reading the initial preview")
-            self.refresh(interactive=True, store=False)
+        if time.monotonic() >= self.deadline:
+            raise TimeoutError("Timed out reading the initial preview")
+        self._plan_channels(preview=True)
+        self._poll_reads()
         return all(c.pending is None for c in self.channels)
 
     def cancel_preview(self):
@@ -238,7 +233,8 @@ class StreamingDataset:
         bpy.context.view_layer.update()
         # Read before committing to the mesh so a failed read leaves the
         # current holder and reader intact.
-        self.refresh(interactive=False, store=False)
+        self._plan_channels()
+        self._read_now(remote_initial=self.remote)
 
     def attach(self, dataset):
         self.scene_uid = self.scene.session_uid
@@ -326,12 +322,41 @@ class StreamingDataset:
         if ch.viz.volume:
             self.volume.update_histogram(ch, meta["histogram"])
 
-    def pump(self, *, initial=False, store=True):
-        """Commit a complete view once. Never mix old and new channel results."""
+    def _batch(self):
+        # Culled channels participate in the commit but need no read.
+        batch = [(c, c.pending) for c in self.channels if c.pending is not None]
+        reads = [(plan, key[0], budget // 4)
+                 for _, (key, budget, plan) in batch if plan is not None]
+        return batch, reads
+
+    @staticmethod
+    def _apply_batch(batch, results):
+        volumes = iter(results)
+        for channel, (key, _, plan) in batch:
+            channel.apply(key, plan, next(volumes) if plan is not None else None)
+            channel.pending = None
+
+    def _read_now(self, *, remote_initial=False):
+        """Renders and background imports must finish before Blender continues."""
+        streams.pool.release(self)
+        batch, reads = self._batch()
+        if remote_initial and reads:
+            results = streams.pool.read_initial(self, reads)
+        else:
+            results = (plan.read(frame, BlockCache(), 0) for plan, frame, _ in reads)
+        self._apply_batch(batch, results)
+
+    def pump(self):
+        """Commit a complete viewport update, retrying any interrupted Blender write."""
+        self._poll_reads()
+        if not any(c.pending is not None for c in self.channels):
+            self.store_volume_data()
+
+    def _poll_reads(self):
         reader = self.reader
         pool = streams.pool
         pool.tick()
-        batch = [(c, c.pending) for c in self.channels if c.pending is not None]
+        batch, reads = self._batch()
         if pool.owner is self and isinstance(reader.active, ChannelStream):
             if not batch:
                 self.refine_histogram()
@@ -345,19 +370,12 @@ class StreamingDataset:
         if not batch:
             self.retrying_read = False
             pool.release(self)
-            # A cached result may already be staged if a Blender write failed.
-            if store and any(c.values is not None for c in self.channels):
-                self.store_volume_data()
             self.refine_histogram()
             return
 
-        reads = [(plan, key[0], budget // 4)
-                 for _, (key, budget, plan) in batch if plan is not None]
         if not reads:
             pool.release(self)
             results = []
-        elif initial:
-            results = pool.read_initial(self, reads)
         else:
             if not pool.acquire(self):
                 return
@@ -382,12 +400,7 @@ class StreamingDataset:
                 raise
             pool.release(self)
         self.retrying_read = False
-        volumes = iter(results)
-        for channel, (key, _, plan) in batch:
-            channel.apply(key, plan, next(volumes) if plan is not None else None)
-            channel.pending = None
-        if store:
-            self.store_volume_data()
+        self._apply_batch(batch, results)
 
     def _world_to_cube(self, deps):
         # A reload can request a preview before the new stream is attached.
@@ -404,9 +417,15 @@ class StreamingDataset:
             # A zero scale has no inverse. Keep the view readable during edits.
             return None
 
-    def refresh(self, *, interactive, store=True, budget=None, render_graph=None):
-        if not interactive:
-            streams.pool.release(self)
+    def refresh(self, *, interactive, budget=None, render_graph=None):
+        self._plan_channels(budget=budget, render_graph=render_graph)
+        if interactive:
+            self.pump()
+        else:
+            self._read_now()
+            self.store_volume_data()
+
+    def _plan_channels(self, *, budget=None, render_graph=None, preview=False):
         prefs = addon_preferences()
         deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
         culling = prefs.ram_view
@@ -425,31 +444,33 @@ class StreamingDataset:
         self.frame_offset = offset
         if budget is None:
             budget = streams.budget_for(self)
-        initial = not interactive and not store and self.parallel
         self.last_budget = budget
-        world_to_cube = self._world_to_cube(deps) if prefs.ram_slice_cube else None
-        for channel in self.channels:
-            matrix = placement @ Matrix(channel.channel.data.affine)
-            view = None
-            if culling == "CAMERA":
-                view = camera_filter(self.scene, deps, matrix)
-            elif culling == "VIEWPORT" and not bpy.app.background:
-                view = viewport_filter(self.window, matrix)
-                if view is None:
+
+        # Share the world-to-clip transforms. Each channel still has its own affine.
+        clips = []
+        if culling == "CAMERA":
+            clips.append(_camera_projection(self.scene, deps))
+        elif culling == "VIEWPORT" and not bpy.app.background:
+            projection = _viewport_projection(self.window)
+            if projection is None:
+                for channel in self.channels:
                     if channel.key is None:
                         raise ValueError("Open a 3D viewport or choose Camera or Off for culling")
                     channel.pending = channel.last_view = None
-                    continue
-            if world_to_cube is not None:
-                # Match the shader and Geometry Nodes box in local [-1, 1] coordinates.
-                cube = np.asarray(world_to_cube @ matrix)
-                view = Frustum(cube if view is None else (view.clip, cube))
+                return
+            clips.append(projection)
+        if prefs.ram_slice_cube:
+            cube = self._world_to_cube(deps)
+            if cube is not None:
+                clips.append(cube)
+
+        holder_clips = [clip @ placement for clip in clips]
+        for channel in self.channels:
+            view = None
+            if holder_clips:
+                affine = Matrix(channel.channel.data.affine)
+                view = Frustum([clip @ affine for clip in holder_clips])
             previous_view = channel.last_view
-            channel.refresh(view, offset, budget,
-                            interactive=interactive or initial, first=interactive and not store)
-            if interactive and previous_view != channel.last_view:
+            channel.plan(view, offset, budget, preview=preview)
+            if previous_view != channel.last_view:
                 self.fast_until = time.monotonic() + .5
-        if interactive or initial:
-            self.pump(initial=initial, store=store)
-        elif store:
-            self.store_volume_data()

@@ -88,7 +88,7 @@ class Dataset():
                 if not initialize:
                     from .streams import detach_stream
                     detach_stream(min_obj.object, replacing=stream is not None,
-                                  keep_reader=stream is not None and stream.parallel)
+                                  keep_reader=preview is not None or (stream is not None and stream.remote))
             elif not update_settings:
                 # New representations still need their data links on data-only reloads.
                 if initialize:

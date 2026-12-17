@@ -3,7 +3,6 @@ import json
 from multiprocessing.shared_memory import SharedMemory
 from pathlib import Path
 import sys
-import time
 
 
 def worker_limit(jobs):
@@ -11,17 +10,6 @@ def worker_limit(jobs):
     if any(job["source"].startswith(("https://", "http://", "s3://")) for job in jobs):
         return 16
     return 4
-
-
-def fully_cached(jobs, caches):
-    """Only the worker knows exactly which blocks survived LRU eviction."""
-    for job in jobs:
-        cache = caches.get(job["channel"])
-        if cache is None or any(
-                (job["name"], job["frame"], tuple(block)) not in cache.items
-                for block in job["blocks"]):
-            return False
-    return True
 
 
 def main():
@@ -80,12 +68,6 @@ def main():
         jobs = batch["jobs"]
         for item in caches.values():
             item.trim(jobs[0]["limit"])
-        if not fully_cached(jobs, caches):
-            # The deadline starts in Blender, so IPC and startup count toward it.
-            while (remaining := batch["ready_at"] - time.monotonic()) > 0:
-                if cancelled():
-                    return
-                time.sleep(min(remaining, .005))
         # The parent allocates a fresh zeroed segment for every request.
         # Write into its channel ranges directly, keeping culled holes zero.
         offset = 0
@@ -100,7 +82,7 @@ def main():
             offset += values.nbytes
 
         workers = worker_limit(jobs)
-        read_plans(reads, workers=workers, cancelled=cancelled)
+        read_plans(reads, workers=workers, cancelled=cancelled, ready_at=batch["ready_at"])
 
     for line in sys.stdin.buffer:
         try:

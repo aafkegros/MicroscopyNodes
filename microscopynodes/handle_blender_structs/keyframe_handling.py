@@ -22,10 +22,6 @@ def holder_frame_socket(holder_obj):
     raise ValueError("Holder has no Frame input")
 
 
-def holder_frame_data_path(holder_obj):
-    return holder_frame_socket(holder_obj)[1].path_from_id("value")
-
-
 def _reset_frame_range(holder, socket, bounds):
     # v3.1.4 keyed the modifier directly and had no saved frame range.
     bag = animdata_get_channelbag_for_assigned_slot(holder.animation_data)

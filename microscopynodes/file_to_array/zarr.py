@@ -1,8 +1,6 @@
 import asyncio
-import importlib.util
-import os
 from pathlib import Path
-from urllib.parse import unquote_to_bytes, urljoin
+from urllib.parse import urljoin
 
 import clearscale as cs
 import numpy as np
@@ -10,7 +8,7 @@ import dask.array as da
 import zarr
 from zarr.core.sync import sync
 
-from .source_array import zarr_options
+from .source_array import open_zarr_group
 from ..data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel
 from ..handle_blender_structs.progress_handling import log
 from ..handle_blender_structs.units import unit_value
@@ -109,17 +107,7 @@ class ZarrLoader:
             return option["array"]
         return self.open_zarr(option["store"])[option["path"]]
 
-    def open_zarr(self, uri):
-        if uri.startswith("file:"):
-            uri = os.fsdecode(unquote_to_bytes(uri))
-        uri = str(uri)
-        store = _s3_store(uri) if uri.startswith("s3://") else uri
-        try:
-            return zarr.open_group(store, mode='r', **zarr_options(uri))
-        except ModuleNotFoundError as e:
-            if "fsspec" not in str(e):
-                raise
-            raise ModuleNotFoundError(f"Could not import fsspec dependency ({_fsspec_info()})") from e
+    open_zarr = staticmethod(open_zarr_group)
 
     def parse_zattrs(self, uri):
         group = self.open_zarr(uri)
@@ -223,24 +211,3 @@ def append_uri(uri, append):
     if uri[-1] != '/':
         uri += "/"
     return urljoin(uri, append)
-
-
-def _s3_store(uri):
-    try:
-        import s3fs
-    except ModuleNotFoundError as e:
-        raise ModuleNotFoundError(f"s3 zarr requires s3fs ({_fsspec_info()})") from e
-    return s3fs.S3Map(root=uri, s3=s3fs.S3FileSystem(anon=True), check=False)
-
-
-def _fsspec_info():
-    try:
-        import fsspec
-    except ModuleNotFoundError:
-        return "missing"
-
-    chained = importlib.util.find_spec("fsspec.implementations.chained") is not None
-    return (
-        f"{getattr(fsspec, '__version__', 'unknown')} "
-        f"at {getattr(fsspec, '__file__', 'unknown')}, chained={chained}"
-    )

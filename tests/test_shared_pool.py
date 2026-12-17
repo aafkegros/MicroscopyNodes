@@ -66,7 +66,7 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
 
         def request(stream, frame):
             channel, = stream.channels
-            channel.refresh(None, frame, stream.last_budget, interactive=True)
+            channel.plan(None, frame, stream.last_budget)
             channel.ready_at = 0.
             stream.pump()
 
@@ -176,7 +176,7 @@ def test_restart_stopped_reader(tmp_path):
         _poll()
         assert "Reader stopped" not in scene.MiN_progress_str
         assert stream.holder == holder == scene.MiN_reload
-        channel.refresh(None, 1, stream.last_budget, interactive=True)
+        channel.plan(None, 1, stream.last_budget)
         deadline = time.monotonic() + 15
         while channel.pending:
             assert time.monotonic() < deadline

@@ -47,7 +47,7 @@ def test_reload_roundtrip(reload_scene, settings):
     holder.rotation_euler.z = .4
     old = _streams[0]
     channel, = old.channels
-    channel.refresh(None, 3, 64 << 20, interactive=True)
+    channel.plan(None, 3, 64 << 20)
     old.pump()
     process = old.reader.process
     assert process is not None
@@ -457,7 +457,7 @@ def test_ram_slice_cube_tracks_dataset_and_reload(reload_scene, monkeypatch):
 def test_retimed_holder_roundtrip(reload_scene):
     from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
     from microscopynodes.handle_blender_structs.keyframe_handling import (
-        REQUESTED_FRAME, holder_frame_data_path, holder_frame_socket,
+        REQUESTED_FRAME, holder_frame_socket,
     )
 
     scene, _ = reload_scene
@@ -475,7 +475,7 @@ def test_retimed_holder_roundtrip(reload_scene):
             assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
         ram = storage == "IN_RAM"
         assert curve.data_path == path
-        driver = holder.animation_data.drivers.find(holder_frame_data_path(holder))
+        driver = holder.animation_data.drivers.find(holder_frame_socket(holder)[1].path_from_id("value"))
         assert (driver is None) == ram
         assert curve.keyframe_points[-1].co.x == 8
         scene.frame_set(0)
@@ -531,3 +531,20 @@ def test_cached_frame_reversal(reload_scene, monkeypatch):
     stream.refresh(interactive=True)
     assert holder_frame_socket(holder)[1].value == 1
     np.testing.assert_array_equal(db.named_attribute(holder, "position"), first)
+
+
+def test_camera_projection_shared_across_channels(reload_scene, monkeypatch):
+    from unittest.mock import Mock
+    from mathutils import Matrix
+    from microscopynodes.blender_state import in_memory
+
+    scene, prefs = reload_scene
+    scene.MiN_channelList[1].volume = True
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    stream, = _streams
+    assert len(stream.channels) == 2
+    projection = Mock(return_value=Matrix.Identity(4))
+    monkeypatch.setattr(in_memory, "_camera_projection", projection)
+    prefs.ram_view = "CAMERA"
+    stream.refresh(interactive=False)
+    projection.assert_called_once()

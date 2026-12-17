@@ -192,7 +192,7 @@ def test_async_preview_replaces_pending_reads():
     stream.holder = holder.object
 
     def request(frame):
-        channel.refresh(None, frame, 1 << 20, interactive=True)
+        channel.plan(None, frame, 1 << 20)
         channel.ready_at = 0
         stream.pump()
 
@@ -218,7 +218,7 @@ def test_async_preview_replaces_pending_reads():
             actual = packed_values(stream.holder, channel)
             np.testing.assert_allclose(actual, expected / (channel.scale or 1.))
         # Cached frame 2 bypasses even a deliberately distant deadline.
-        channel.refresh(None, 2, 1 << 20, interactive=True)
+        channel.plan(None, 2, 1 << 20)
         channel.ready_at = time.monotonic() + 60
         deadline = time.monotonic() + 5
         while channel.pending:
@@ -228,7 +228,7 @@ def test_async_preview_replaces_pending_reads():
         assert channel.key[0] == 2
 
         # A miss waits. Returning to the displayed frame cancels it immediately.
-        channel.refresh(None, 4, 1 << 20, interactive=True)
+        channel.plan(None, 4, 1 << 20)
         channel.ready_at = time.monotonic() + 60
         stream.pump()
         time.sleep(.05)
@@ -245,7 +245,7 @@ def test_async_preview_replaces_pending_reads():
         assert stream.reader.process is worker
 
         # A dead worker must not leave the current view waiting for another pan.
-        channel.refresh(None, 4, 1 << 20, interactive=True)
+        channel.plan(None, 4, 1 << 20)
         channel.ready_at = time.monotonic() + 60
         stream.pump()
         worker.kill()
@@ -357,7 +357,7 @@ def test_shared_preview_commits_one_complete_batch(monkeypatch):
 
         def request(frame):
             for channel in session.channels:
-                channel.refresh(None, frame, 1 << 20, interactive=True)
+                channel.plan(None, frame, 1 << 20)
                 channel.ready_at = 0
 
         def finish():

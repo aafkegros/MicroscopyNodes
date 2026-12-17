@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import ssl
 import sys
@@ -16,23 +17,44 @@ def open_source_array(source, internal_path=None):
     if suffix in {".tif", ".tiff"}:
         return da.from_zarr(tifffile.imread(source, aszarr=True))
     if suffix == ".zarr" or ".zarr" in source:
-        group = _open_zarr_group(source)
+        group = open_zarr_group(source)
         array = group[internal_path] if internal_path else group
         return da.from_zarr(array)
     raise ValueError(f"Could not infer array loader from source path: {source}")
 
 
-def _open_zarr_group(uri):
+def open_zarr_group(uri):
+    uri = str(uri)
     if uri.startswith("file:"):
         uri = os.fsdecode(unquote_to_bytes(uri))
     store = _s3_store(uri) if uri.startswith("s3://") else uri
-    return zarr.open_group(store, mode="r", **zarr_options(uri))
+    try:
+        return zarr.open_group(store, mode="r", **zarr_options(uri))
+    except ModuleNotFoundError as e:
+        if "fsspec" not in str(e):
+            raise
+        raise ModuleNotFoundError(f"Could not import fsspec dependency ({_fsspec_info()})") from e
 
 
 def _s3_store(uri):
-    import s3fs
-
+    try:
+        import s3fs
+    except ModuleNotFoundError as e:
+        raise ModuleNotFoundError(f"s3 zarr requires s3fs ({_fsspec_info()})") from e
     return s3fs.S3Map(root=uri, s3=s3fs.S3FileSystem(anon=True), check=False)
+
+
+def _fsspec_info():
+    try:
+        import fsspec
+    except ModuleNotFoundError:
+        return "missing"
+
+    chained = importlib.util.find_spec("fsspec.implementations.chained") is not None
+    return (
+        f"{getattr(fsspec, '__version__', 'unknown')} "
+        f"at {getattr(fsspec, '__file__', 'unknown')}, chained={chained}"
+    )
 
 
 @cache
