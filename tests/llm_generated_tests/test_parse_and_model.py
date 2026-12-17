@@ -139,6 +139,7 @@ def test_holder_owns_import_location_and_dataset_size():
     ]
 
     np.testing.assert_allclose(scene_import_transform, (0.5, 0.5, 0.0))
+    source_min = holder_object.dataset_intermediate_bbox[0] * np.asarray(holder.scale)
     np.testing.assert_allclose(holder.location, -dataset_size * scene_import_transform)
     for child in centered_children:
         np.testing.assert_allclose(child.location, dataset_extents / 2.0)
@@ -147,6 +148,6 @@ def test_holder_owns_import_location_and_dataset_size():
     bpy.context.scene.MiN_import_loc = "ZERO"
 
     np.testing.assert_allclose(named_attribute(holder, "scene import transform")[0], (0.0, 0.0, 0.0))
-    np.testing.assert_allclose(holder.location, (1.0, 0.0, 0.0))
+    np.testing.assert_allclose(holder.location, source_min + [1.0, 0.0, 0.0])
     for child in centered_children:
         np.testing.assert_allclose(child.location, dataset_extents / 2.0)

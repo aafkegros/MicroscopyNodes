@@ -259,17 +259,24 @@ def test_translated_ims_fits_axes_and_slice_cube(tmp_path, storage):
         prefs.ram_view, prefs.ram_slice_cube = "NONE", True
         scene.MiN_cache_option = storage
         scene.MiN_cache_path = str(tmp_path)
+        scene.property_unset("MiN_import_loc")
+        assert scene.MiN_import_loc == "ZERO"
         scene.MiN_input_file = str(path)
         scene.MiN_channelList[0].volume = True
         do_load()
         dataset = Dataset(holder=scene.MiN_reload)
         np.testing.assert_allclose(dataset.holder.dataset_intermediate_bbox[0], origin)
-        for placement, fraction in [("XY_CENTER", [.5, .5, 0]), ("XYZ_CENTER", [.5]*3), ("ZERO", [0]*3)]:
+        scale = np.asarray(dataset.holder.object.scale)
+        np.testing.assert_allclose(dataset.holder.object.location, origin * scale)
+        size = extent * scale
+        for placement, lower in [
+            ("XY_CENTER", -size * [.5, .5, 0]),
+            ("XYZ_CENTER", -size / 2),
+            ("ZERO", origin * scale),
+        ]:
             scene.MiN_import_loc = placement
             bpy.context.view_layer.update()
             deps = bpy.context.evaluated_depsgraph_get()
-            size = extent * np.asarray(dataset.holder.object.scale)
-            lower = -size * fraction
             for part in (dataset.volume, dataset.axes, dataset.slicecube):
                 obj = part.object.evaluated_get(deps)
                 corners = np.array([obj.matrix_world @ Vector(v) for v in obj.bound_box])

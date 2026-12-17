@@ -136,7 +136,6 @@ class Holder(MiNObject):
 
     def set_scene(self, scene_model):
         scene_world_scale = float(self.object[self.DATASET_INPUT_SCALE]) / float(scene_model.output_scale)
-        dataset_size = self.dataset_extents * scene_world_scale
         scene_import_transform = np.asarray(scene_model.import_transform, dtype=float)
 
         self.object[self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE] = tuple(scene_import_transform)
@@ -145,11 +144,12 @@ class Holder(MiNObject):
                 vec3(scene_import_transform),
                 self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE,
             )
+        # Match Blender's location precision when undoing the previous offset.
         previous_scene_import_offset = np.asarray(
             self.object.get(self.SCENE_IMPORT_OFFSET, (0.0, 0.0, 0.0)),
-            dtype=float,
+            dtype=np.float32,
         )
-        scene_import_offset = -scene_import_transform * dataset_size
+        scene_import_offset = scene_model.holder_offset(self.dataset_intermediate_bbox, scene_world_scale)
         user_offset = np.asarray(self.object.location, dtype=float) - previous_scene_import_offset
 
         self.object.scale = (scene_world_scale,) * 3
@@ -241,16 +241,18 @@ def _build_holder_bundle_from_inputs(tree, inputs, geometry, packed):
         vector=inputs["Dataset BBox Max"],
         vector_001=inputs["Dataset BBox Min"],
     ).o.vector
-    dataset_size = g.VectorMath.scale(
-        vector=extents,
-        scale=inputs["Scene World Scale Base"],
-    ).o.vector
-    scene_import_offset = g.VectorMath.scale(
-        vector=g.VectorMath.multiply(
-            vector=inputs["Scene Import Transform"],
-            vector_001=dataset_size,
-        ).o.vector,
+    transform = inputs["Scene Import Transform"]
+    centered = g.VectorMath.scale(
+        vector=g.VectorMath.multiply(vector=transform, vector_001=extents).o.vector,
         scale=-1.0,
+    ).o.vector
+    offset = g.Switch.vector(
+        switch=g.Math.greater_than(g.VectorMath.length(vector=transform).o.value, 0.0).o.value,
+        false=inputs["Dataset BBox Min"],
+        true=centered,
+    ).o.output
+    scene_import_offset = g.VectorMath.scale(
+        vector=offset, scale=inputs["Scene World Scale Base"],
     ).o.vector
 
     bundle_values = {

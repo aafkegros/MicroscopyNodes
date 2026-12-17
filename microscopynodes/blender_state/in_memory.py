@@ -206,8 +206,7 @@ class StreamingDataset:
             scene.resolve_auto_import_scale(model)
             scale = float(model.channels[0].data.unit) / scene.output_scale
             self.placement = Matrix.Scale(scale, 4)
-            extent = model.intermediate_bbox[2] * scale
-            self.placement.translation = -np.asarray(scene.scene_model.import_transform) * extent
+            self.placement.translation = scene.scene_model.holder_offset(model.intermediate_bbox, scale)
         self.poll_preview()
 
     def poll_preview(self):

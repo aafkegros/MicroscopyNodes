@@ -426,7 +426,7 @@ class DatasetModel(BaseModel):
 
 class SceneModel(BaseModel):
     output_scale: float # conversion factor for blender scales
-    import_transform: Tuple[float, float, float] = (0.5, 0.5, 0.0) # offset from world origin in inferred bbox
+    import_transform: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     @field_validator("output_scale", mode="before")
     def parse_output_scale(cls, v):
@@ -441,6 +441,13 @@ class SceneModel(BaseModel):
                 "XYZ_CENTER": (0.5, 0.5, 0.5),
             }[value]
         return tuple(float(component) for component in value)
+
+    def holder_offset(self, bbox, scale):
+        """Origin preserves source coordinates. Center modes anchor the bounds."""
+        mins, _, extent = bbox
+        if not any(self.import_transform):
+            return mins * scale
+        return -np.asarray(self.import_transform) * extent * scale
 
     @classmethod
     def output_scale_value(cls, value):
