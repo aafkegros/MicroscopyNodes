@@ -548,3 +548,37 @@ def test_camera_projection_shared_across_channels(reload_scene, monkeypatch):
     prefs.ram_view = "CAMERA"
     stream.refresh(interactive=False)
     projection.assert_called_once()
+
+
+def test_legacy_holder_reload_preserves_timing_and_links(reload_scene):
+    from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
+    from microscopynodes.handle_blender_structs.keyframe_handling import (
+        REQUESTED_FRAME, REQUESTED_PATH, holder_frame_socket,
+    )
+
+    scene, _ = reload_scene
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    holder = scene.MiN_reload
+    curve = animdata_get_channelbag_for_assigned_slot(holder.animation_data).fcurves.find(REQUESTED_PATH)
+    curve.data_path = holder_frame_socket(holder)[1].path_from_id("value")
+    curve.keyframe_points[-1].co.x = 12
+    curve.update()
+    del holder[REQUESTED_FRAME], holder["_MiN_frame_range"]
+
+    nodes = nodes_for(holder)
+    current = nodes[0].node_tree
+    legacy = current.copy()
+    legacy.interface.remove(legacy.interface.items_tree["Vertex Offset"])
+    for node in nodes:
+        node.node_tree = legacy
+    scene.MiN_update_settings = False
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    assert curve.data_path == REQUESTED_PATH
+    assert curve.keyframe_points[-1].co.x == 12
+    scene.frame_set(4)
+    assert holder[REQUESTED_FRAME] == _streams[0].channels[0].key[0] == 1
+    for node in nodes:
+        assert node.node_tree == current
+        assert node.inputs["Channel Affine Matrix"].is_linked
+        assert node.inputs["Include"].is_linked
+        assert node.outputs["Grid"].is_linked

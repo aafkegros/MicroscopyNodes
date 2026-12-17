@@ -34,13 +34,20 @@ class PreviewProcess:
         self._launch()
         self.failed = False
 
+    @staticmethod
+    def _python():
+        # In standalone bpy (including Windows virtualenvs) Python is already the host.
+        python = Path(sys.executable)
+        if not python.stem.lower().startswith("python"):
+            version = f"{sys.version_info.major}.{sys.version_info.minor}"
+            python = Path(sys.prefix) / "bin" / ("python.exe" if os.name == "nt" else f"python{version}")
+        return python
+
     def _launch(self):
-        version = f"{sys.version_info.major}.{sys.version_info.minor}"
-        python = Path(sys.prefix) / "bin" / ("python.exe" if os.name == "nt" else f"python{version}")
         wheels = dict.fromkeys(str(Path(m.__file__).resolve().parents[1]) for m in (dask, zarr))
         script = Path(__file__).with_name("preview_worker.py")
         self.process = subprocess.Popen(
-            [str(python), "-I", str(script), *wheels],
+            [str(self._python()), "-I", str(script), *wheels],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )

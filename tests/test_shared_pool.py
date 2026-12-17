@@ -187,3 +187,12 @@ def test_restart_stopped_reader(tmp_path):
     finally:
         stop_streams()
     assert not restart.poll()
+
+
+def test_worker_uses_standalone_python(monkeypatch, tmp_path):
+    import sys
+    from microscopynodes.io.preview_process import PreviewProcess
+
+    python = tmp_path / "Scripts" / "python.exe"
+    monkeypatch.setattr(sys, "executable", str(python))
+    assert PreviewProcess._python() == python

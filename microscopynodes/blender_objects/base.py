@@ -221,10 +221,19 @@ class ChannelObject(MiNObject):
             set_modifier_input_socket(self.gn_mod, socket, True)
         inputs = artifact.constructors[0]
         if self.min_type in (min_keys.VOLUME, min_keys.SURFACE):
+            if "Vertex Offset" not in importnode.inputs:
+                # v3.1.4 sockets have different identifiers. Reconnect this instance by name.
+                from nodebpy.live import GroupLinks
+                from ..min_nodes.geo_nodes.utilities.import_microscopy_volume import import_microscopy_volume_node_group
+
+                links = GroupLinks(importnode.node_tree)
+                importnode.node_tree = import_microscopy_volume_node_group()
+                links.restore(importnode.node_tree)
+                for socket in importnode.inputs:
+                    socket.hide = socket.name not in ("Include", "Normalized")
             # Reset both menus when reusing an existing RAM node for a VDB.
             inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **inputs}
-            if "Scale Mode" in importnode.inputs:
-                importnode.inputs["Scale Mode"].hide = artifact.file_backed
+            importnode.inputs["Scale Mode"].hide = artifact.file_backed
             apply_volume_metadata(importnode, artifact.metadata)
         self.update_import_node(importnode, inputs, ch)
 

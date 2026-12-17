@@ -25,13 +25,14 @@ def holder_frame_socket(holder_obj):
 def _reset_frame_range(holder, socket, bounds):
     # v3.1.4 keyed the modifier directly and had no saved frame range.
     bag = animdata_get_channelbag_for_assigned_slot(holder.animation_data)
-    if bag:
-        path = REQUESTED_PATH if "_MiN_frame_range" in holder else socket.path_from_id("value")
-        curve = bag.fcurves.find(path)
-        if curve:
-            bag.fcurves.remove(curve)
-
+    legacy = "_MiN_frame_range" not in holder
+    path = socket.path_from_id("value") if legacy else REQUESTED_PATH
+    curve = bag.fcurves.find(path) if bag else None
     start, end = bounds
+    if curve and (not legacy or end <= start):
+        bag.fcurves.remove(curve)
+        curve = None
+
     if end <= start:
         holder.pop(REQUESTED_FRAME, None)
         socket.value = 0
@@ -43,9 +44,13 @@ def _reset_frame_range(holder, socket, bounds):
     animation = holder.animation_data_create()
     if not animation.action:
         animation.action = bpy.data.actions.new(f"Time Sequence {holder.name}")
-    curve = animation.action.fcurve_ensure_for_datablock(holder, data_path=REQUESTED_PATH)
-    for frame in bounds:
-        curve.keyframe_points.insert(frame, frame - start).interpolation = "LINEAR"
+    if curve:
+        # Keep the user's edited timing when moving off the modifier socket.
+        curve.data_path = REQUESTED_PATH
+    else:
+        curve = animation.action.fcurve_ensure_for_datablock(holder, data_path=REQUESTED_PATH)
+        for frame in bounds:
+            curve.keyframe_points.insert(frame, frame - start).interpolation = "LINEAR"
     curve.update_autoflags(holder)
     animation.action.update_tag()
 
