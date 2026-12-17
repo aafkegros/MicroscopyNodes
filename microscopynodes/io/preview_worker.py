@@ -20,7 +20,7 @@ def main():
     sys.stdout = sys.stderr
     import numpy as np
     from multiscale import BlockCache, Level, Plan, as_txyz, read_plans
-    from source_array import open_source_array
+    from sources import open_source_array
 
     # Each registration has its own identity, even after reloading the same
     # path. Never reuse sample blocks or Dask graphs across registrations.

@@ -1,11 +1,8 @@
 from pathlib import Path
 
+import dask.array as da
 import numpy as np
 import tifffile
-import zarr
-
-from ..data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel
-from ..handle_blender_structs.units import unit_value
 
 
 class TifLoader:
@@ -17,14 +14,20 @@ class TifLoader:
     pixel scale, unit, and source path needed by the importer.
     """
 
-    suffixes = ['.tif', '.TIF', '.tiff', '.TIFF']
+    suffixes = (".tif", ".tiff")
+
+    def open_array(self, source, internal_path=None):
+        return da.from_zarr(tifffile.imread(source, aszarr=True))
 
     def native_options(self, input_file, axes_order=None, unit=None, metadata=None, **data_kwargs):
+        from ...data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel
+        from ...handle_blender_structs.units import unit_value
+
         metadata = metadata or self.metadata(input_file)
         axes_order = axes_order or metadata["axes_order"]
         unit = unit_value(unit if unit is not None else metadata["unit"])
 
-        imgdata = zarr.open(tifffile.imread(input_file, aszarr=True), mode="r")
+        imgdata = self.open_array(input_file)
         channel_count = imgdata.shape[axes_order.find('c')] if 'c' in axes_order else 1
         data_axes_order = axes_order.replace('c', '')
         data_scale = [metadata[axis] for axis in ("x_size", "y_size", "z_size")]
@@ -34,7 +37,7 @@ class TifLoader:
         for ch_ix in range(channel_count):
             channels.append(ChannelModel(
                 cache_path="",
-                data=ChannelDataModel(
+                data=ChannelDataModel.model_validate(dict(
                     dataset_resolution=0,
                     ix=ch_ix,
                     axes_order=data_axes_order,
@@ -43,7 +46,7 @@ class TifLoader:
                     unit=unit,
                     source=str(input_file),
                     **data_kwargs,
-                ),
+                ), context={"source_array": imgdata}),
                 viz=ChannelVizModel(ix=ch_ix),
             ))
 

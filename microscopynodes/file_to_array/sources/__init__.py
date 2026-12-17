@@ -1,0 +1,19 @@
+"""Source readers shared by Blender and the standalone preview worker."""
+from .tif import TifLoader
+from .zarr import ZarrLoader
+
+
+def get_loader(path):
+    # OME-Zarr URLs may point to a group inside the store.
+    for part in reversed(str(path).lower().split("?", 1)[0].split("/")):
+        for loader in (TifLoader, ZarrLoader):
+            if part.endswith(loader.suffixes):
+                return loader()
+    return None
+
+
+def open_source_array(source, internal_path=None):
+    loader = get_loader(source)
+    if loader is None:
+        raise ValueError(f"Could not infer array loader from source path: {source}")
+    return loader.open_array(source, internal_path)

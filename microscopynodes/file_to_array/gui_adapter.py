@@ -1,32 +1,16 @@
-from pathlib import Path
-
 import bpy
 
 from .arrayoptions import DYNAMIC, default_scale, selected_array_option, selected_index
 from .rescaling import with_default_rescalings
-from .tif import TifLoader
-from .zarr import ZarrLoader
+from .sources import get_loader
 from ..handle_blender_structs.progress_handling import log
 from ..handle_blender_structs.units import unit_name
 
-LOADERS = [
-    ((".tif", ".TIF", ".tiff", ".TIFF"), TifLoader),
-    ((".zarr",), ZarrLoader),
-]
 _ACTIVE_OPTIONS = {}
 
 
 def _is_syncing_path(scene):
     return bool(scene.get("_MiN_syncing_input_file", False))
-
-
-def get_loader(path=None):
-    path = str(path or bpy.context.scene.MiN_input_file)
-    suffix = Path(path).suffix
-    for suffixes, Loader in LOADERS:
-        if suffix in suffixes or any(item in path for item in suffixes):
-            return Loader()
-    return None
 
 
 def dataset_options(path=None, axes_order=None, refresh=False, metadata=None):

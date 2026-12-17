@@ -136,7 +136,7 @@ class ChannelDataModel(BaseModel):
     @property
     def _source_array(self):
         if self._source_array_cache is None:
-            from .file_to_array.source_array import open_source_array
+            from .file_to_array.sources import open_source_array
 
             data = open_source_array(self.source, self.internal_path)
             self._source_chunk_bytes = int(np.prod(data.chunksize)) * data.dtype.itemsize
