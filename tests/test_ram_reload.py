@@ -166,7 +166,7 @@ def test_failed_replacement_preserves_current_reader(reload_scene, monkeypatch):
         raise ValueError("simulated source failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr("microscopynodes.io.multiscale.Plan.read", fail)
+        patch.setattr("microscopynodes.blender_state.streams.pool.read_sync", fail)
         with pytest.raises(RuntimeError, match="simulated source failure"):
             bpy.ops.microscopynodes.load()
     assert _streams == [old]
@@ -349,7 +349,7 @@ def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
     assert stream.channels[0].values is not None
 
     with monkeypatch.context() as patch:
-        patch.setattr("microscopynodes.io.multiscale.Plan.read",
+        patch.setattr("microscopynodes.blender_state.streams.pool.read_sync",
                       lambda *args: pytest.fail("Re-read the staged volume"))
         Dataset().set_state(model, pending_stream=stream)
     bpy.context.view_layer.update()
@@ -438,6 +438,23 @@ def test_automatic_culling_still_and_animation(reload_scene, tmp_path, monkeypat
         scene.frame_set(3)
         bpy.ops.render.render()
         assert rendered[-1] == (3, 1, None)
+
+        # Viewport visibility and render visibility are independent.
+        dataset = Dataset(holder=stream.holder)
+        volume, surface = dataset.volume.object, dataset.surface.object
+        volume.hide_set(True)
+        surface.hide_viewport = True
+        scene.frame_set(3)
+        assert channel.key == () and stream.last_budget == 0
+        surface.hide_render = True
+        bpy.ops.render.render()
+        assert rendered[-1] == (3, 1, None)  # Volume still renders.
+        volume.hide_render = True
+        surface.hide_viewport = False
+        scene.frame_set(3)
+        assert channel.key and stream.last_budget > 0  # Surface still visible.
+        bpy.ops.render.render()
+        assert rendered[-1] == (3, (), None)
     finally:
         bpy.app.handlers.render_post.remove(capture)
         scene.camera = previous_camera
@@ -567,6 +584,81 @@ def test_cached_frame_reversal(reload_scene, monkeypatch):
     stream.refresh(interactive=True)
     assert holder_frame_socket(holder)[1].value == 1
     np.testing.assert_array_equal(db.named_attribute(holder, "position"), first)
+
+
+def test_gn_switches_share_reads_and_budget(reload_scene, monkeypatch):
+    from microscopynodes.blender_state.streams import _refresh_scene, pool
+    from microscopynodes.handle_blender_structs.node_handling import get_socket, set_modifier_input_socket
+
+    scene, prefs = reload_scene
+    monkeypatch.setattr(prefs, "ram_limit_mib", 64)
+    scene.frame_set(0)
+    scene.MiN_channelList[1].volume = True
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    stream, = _streams
+    a, b = stream.channels
+    dataset = Dataset(holder=stream.holder)
+    assert stream.last_budget == 32 << 20
+
+    def switch(obj, channel, enabled):
+        socket = get_socket(obj.node_group, channel.channel, min_type="SWITCH")
+        set_modifier_input_socket(obj.gn_mod, socket, enabled)
+        obj.object.update_tag()
+        _refresh_scene(scene)
+
+    switch(dataset.volume, a, False)
+    assert a.key and b.key  # Surface still needs the first channel.
+    switch(dataset.surface, a, False)
+    assert a.key == () and b.key and stream.last_budget == 64 << 20
+    assert pool.limits[stream.registration] == {1: 16 << 20}
+    worker = pool.reader.process
+    assert worker is not None
+    reads = []
+    read = pool.read_sync
+
+    def track(client, batch):
+        reads.extend(plan.level.source["channel"] for plan, _, _ in batch)
+        return read(client, batch)
+
+    monkeypatch.setattr(pool, "read_sync", track)
+    scene.frame_set(1)
+    assert reads == [1]
+    assert a.key == () and b.key[0] == 1
+    switch(dataset.volume, b, False)
+    assert a.key == b.key == () and stream.last_budget == 0
+    assert not pool.limits[stream.registration]
+    switch(dataset.surface, a, True)
+    assert a.key[0] == 1 and b.key == () and stream.last_budget == 64 << 20
+    switch(dataset.volume, b, True)
+    assert b.key[0] == 1 and stream.last_budget == 32 << 20
+    assert pool.reader.process is worker
+
+
+def test_culled_dataset_releases_its_budget(reload_scene, monkeypatch):
+    from mathutils import Matrix
+    from microscopynodes.blender_state import in_memory, streams
+
+    scene, prefs = reload_scene
+    monkeypatch.setattr(prefs, "ram_limit_mib", 64)
+    monkeypatch.setattr(prefs, "ram_slice_cube", False)
+    for _ in range(2):
+        scene.MiN_reload = None
+        assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    a, b = _streams
+    transform = a.holder.matrix_world @ Matrix(a.channels[0].channel.data.affine)
+    projection = Matrix.Scale(.2, 4) @ transform.inverted()
+    monkeypatch.setattr(in_memory, "_camera_projection", lambda *_: projection)
+    prefs.ram_view = "CAMERA"
+    b.holder.matrix_world = a.holder.matrix_world @ Matrix.Translation((1000, 0, 0))
+    streams._refresh_scene(scene)
+    assert a.last_budget == 64 << 20 and b.last_budget == 0
+    assert a.channels[0].key and b.channels[0].key == ()
+    assert not streams.pool.limits[b.registration]
+
+    b.holder.matrix_world = a.holder.matrix_world
+    streams._refresh_scene(scene)
+    assert a.last_budget == b.last_budget == 32 << 20
+    assert b.channels[0].key == a.channels[0].key
 
 
 def test_camera_projection_shared_across_channels(reload_scene, monkeypatch):

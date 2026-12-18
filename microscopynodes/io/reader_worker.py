@@ -31,8 +31,9 @@ def main():
             if str(dataset) not in limits:
                 del datasets[dataset]
                 continue
-            for cache in datasets[dataset][2].values():
-                cache.trim(limits[str(dataset)])
+            # Culled channels give their cache space back to the active ones.
+            for channel, cache in datasets[dataset][2].items():
+                cache.trim(limits[str(dataset)].get(str(channel), 0))
 
     def prepare(job, sources, levels, caches):
         channel = job["channel"]

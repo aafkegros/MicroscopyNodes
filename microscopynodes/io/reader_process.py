@@ -243,8 +243,8 @@ class ReaderPool:
             self.limits = limits
             self.reader.configure(limits)
 
-    def read_initial(self, client, reads):
-        """Use the shared parallel reader before committing a replacement holder."""
+    def read_sync(self, client, reads):
+        """Give blocking imports and renders priority over viewport reads."""
         if self.owner is not None:
             self.release(self.owner)  # Its pending view resumes on the next timer tick.
         while not self.reader.drain():
@@ -254,7 +254,7 @@ class ReaderPool:
         while (result := self.reader.poll()) is None:
             if time.monotonic() >= deadline:
                 self.reader.cancel()
-                raise TimeoutError("Timed out loading the initial volume data")
+                raise TimeoutError("Timed out reading volume data")
             time.sleep(.002)
         return result
 

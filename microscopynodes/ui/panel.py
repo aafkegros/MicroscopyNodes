@@ -193,7 +193,9 @@ class TIFLoadPanel(bpy.types.Panel):
                 elif stopped:
                     layout.label(text="RAM reader stopped · Restart above", icon="ERROR")
                 elif scn.MiN_ram_status:
-                    layout.label(text=scn.MiN_ram_status)
+                    status = scn.MiN_ram_status
+                    icon = 'TIME' if status.startswith("Loading") else 'CHECKMARK'
+                    layout.label(text=status, icon=icon)
             elif storage == "PATH":
                 row.prop(scn, "MiN_cache_path", text="")
             elif storage == "WITH_PROJECT" and not bpy.data.is_saved:
