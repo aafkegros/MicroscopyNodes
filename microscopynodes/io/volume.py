@@ -13,7 +13,7 @@ from ..handle_blender_structs.min_keys import min_keys
 
 
 NR_HIST_BINS = 2**16
-PREVIEW_SAMPLES = 65536
+HISTOGRAM_SAMPLE_SIZE = 65536
 MIN_MASKED_CHUNK_SIZE_XYZ = (256, 256, 128)
 
 
@@ -34,7 +34,7 @@ def volume_histogram(values, bounds):
     return hist
 
 
-def normalize_preview(values, scale, *, sample=False):
+def normalize_volume(values, scale, *, sample=False):
     """Normalize in place. Keep the first nonzero peak across views and frames."""
     np.nan_to_num(values, copy=False, nan=0., posinf=0., neginf=0.)
     if scale is not None:
@@ -47,10 +47,10 @@ def normalize_preview(values, scale, *, sample=False):
     if scale:
         values /= scale
     lower = -1. if low < 0 else 0.
-    if sample and scale and values.size > PREVIEW_SAMPLES:
+    if sample and scale and values.size > HISTOGRAM_SAMPLE_SIZE:
         # Keep the true endpoints even for isolated bright voxels.
         flat = values.ravel(order="K")
-        values = flat[np.linspace(0, flat.size - 1, PREVIEW_SAMPLES, dtype=np.intp)]
+        values = flat[np.linspace(0, flat.size - 1, HISTOGRAM_SAMPLE_SIZE, dtype=np.intp)]
         values[:2] = low / scale, high / scale
     hist = volume_histogram(values, (lower, 1.))
     metadata = volume_metadata(hist, lower, 1., scale or 1.)
@@ -60,7 +60,7 @@ def normalize_preview(values, scale, *, sample=False):
     return scale, metadata
 
 
-def preview_import(data, mode, metadata):
+def ram_import(data, mode, metadata):
     return ChannelImportModel(constructors=[{
         "Source": "In RAM", "Scale Mode": mode, "scale": data.dataset_resolution,
         "channel_ix": data.ix, "original_path": data.source,

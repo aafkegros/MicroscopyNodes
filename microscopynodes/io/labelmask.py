@@ -44,7 +44,7 @@ class LabelmaskIO(DataIO):
         return file_constructors
 
     def cached(self, constructor):
-        path = Path(self.MASK_TEMPLATE.format(**constructor))
+        path = Path(str(self.MASK_TEMPLATE).format(**constructor))
         return path.with_suffix(".obj").is_file() and path.with_suffix(".csv").is_file()
 
     def export_ch(self, ch, file_constructors):

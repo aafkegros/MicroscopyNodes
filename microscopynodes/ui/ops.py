@@ -1,3 +1,5 @@
+import time
+
 import bpy
 from bpy.types import Operator
 from ..data_model import DatasetModel
@@ -59,7 +61,7 @@ def select_post_load_object(context, dataset, previous_active_obj):
             continue
 
 
-def apply_import(context, model, previous, *, holder, update_data, update_settings, preview=None):
+def apply_import(context, model, previous, *, holder, update_data, update_settings, pending_stream=None):
     if not update_data and not update_settings:
         return {'FINISHED'}
     scene = Scene.from_blender_ui(context) if update_settings else Scene(context.scene)
@@ -67,7 +69,7 @@ def apply_import(context, model, previous, *, holder, update_data, update_settin
     if holder is not None and dataset.holder is None:
         raise ValueError("The reload holder is no longer available")
     clear_progress()
-    dataset.set_state(model, update_data, update_settings, preview=preview)
+    dataset.set_state(model, update_data, update_settings, pending_stream=pending_stream)
     select_post_load_object(context, dataset, previous)
     if update_settings:
         context.scene.MiN_overwrite_render_settings = False
@@ -85,7 +87,7 @@ class TifLoadOperator(bpy.types.Operator):
     bl_label = "Load"
 
     _timer = None
-    preview = None
+    pending_stream = None
     local_file_process = None
     dataset_model: DatasetModel = None
 
@@ -110,15 +112,20 @@ class TifLoadOperator(bpy.types.Operator):
 
     def _cleanup(self, context):
         self._remove_timer(context)
-        if self.preview is not None:
-            self.preview.cancel_preview()
-            self.preview = None
+        if self.pending_stream is not None:
+            self.pending_stream.cancel_load()
+            self.pending_stream = None
         if self.local_file_process is not None:
             self.local_file_process.close()
             self.local_file_process = None
         context.window_manager.MiN_load_running = False
         context.window_manager.MiN_cancel_load_requested = False
         clear_progress()
+
+    def _failed(self, context, error):
+        self._cleanup(context)
+        report_load_error(self, context, error)
+        return {'CANCELLED'}
 
     def _read_progress(self, context):
         progress = self.local_file_process.progress()
@@ -139,15 +146,19 @@ class TifLoadOperator(bpy.types.Operator):
                 for region in context.area.regions:
                     region.tag_redraw()
             try:
-                if self.preview is not None:
-                    if context.scene != self.preview.scene:
+                if self.pending_stream is not None:
+                    if context.scene != self.pending_stream.scene:
                         self._cleanup(context)
                         return {'CANCELLED'}
-                    if bpy.app.is_job_running("RENDER") or not self.preview.poll_preview():
+                    if bpy.app.is_job_running("RENDER"):
+                        return {'RUNNING_MODAL'}
+                    if time.monotonic() >= self.load_deadline:
+                        raise TimeoutError("Timed out loading the initial volume data")
+                    if not self.pending_stream.refresh():
                         return {'RUNNING_MODAL'}
                     result = apply_import(context, self.dataset_model, self.prev_active_obj,
-                                          preview=self.preview, **self.import_settings)
-                    self.preview = None
+                                          pending_stream=self.pending_stream, **self.import_settings)
+                    self.pending_stream = None
                     self._cleanup(context)
                     return result
                 self._read_progress(context)
@@ -158,9 +169,7 @@ class TifLoadOperator(bpy.types.Operator):
                     raise RuntimeError(self.local_file_process.error())
                 return self._finish(context)
             except Exception as error:
-                self._cleanup(context)
-                report_load_error(self, context, error)
-                return {'CANCELLED'}
+                return self._failed(context, error)
         if event.type in {'RIGHTMOUSE', 'ESC'}:  # Cancel
             self._cleanup(context)
             return {'CANCELLED'}
@@ -182,9 +191,10 @@ class TifLoadOperator(bpy.types.Operator):
                 return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
             if ram:
                 from ..blender_state.in_memory import StreamingDataset
-                self.preview = StreamingDataset(context, self.dataset_model)
-                self.preview.begin_preview(self.import_settings["holder"], self.dataset_model)
-                context.scene.MiN_progress_str = "Loading first preview…"
+                self.pending_stream = StreamingDataset(context, self.dataset_model)
+                self.load_deadline = time.monotonic() + 120
+                self.pending_stream.begin_load(self.import_settings["holder"], self.dataset_model)
+                clear_progress()
             else:
                 self.local_file_process = LocalFileProcess(
                     self.dataset_model,
@@ -192,9 +202,7 @@ class TifLoadOperator(bpy.types.Operator):
                     package_name=__package__.rsplit(".ui", 1)[0],
                 )
         except Exception as error:
-            self._cleanup(context)
-            report_load_error(self, context, error)
-            return {'CANCELLED'}
+            return self._failed(context, error)
         context.window_manager.MiN_cancel_load_requested = False
         context.window_manager.MiN_load_running = True
         self._timer = wm.event_timer_add(0.02 if ram else 0.1, window=context.window)
@@ -257,6 +265,8 @@ class RestartReaderOperator(Operator):
         from ..blender_state import streams
         try:
             streams.restart_reader()
+            if context.scene.MiN_progress_str.startswith("Load failed:"):
+                clear_progress()
         except OSError as error:
             report_load_error(self, context, error)
             return {"CANCELLED"}

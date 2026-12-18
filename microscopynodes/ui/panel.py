@@ -119,13 +119,9 @@ class TIFLoadPanel(bpy.types.Panel):
         from ..blender_state import streams
         show_restart = storage == "IN_RAM" and streams.can_restart_reader(context)
         stopped = not wm.MiN_load_running and streams.reader_stopped()
-        if stopped and show_restart:
-            action.label(text="RAM reader stopped · Restart in Cache", icon="ERROR")
-        elif stopped:
-            layout.operator("microscopynodes.restart_reader", text="RAM reader stopped · Restart", icon="FILE_REFRESH")
         message = scn.MiN_progress_str
         experimental_error = message.endswith(EXPERIMENTAL_NOTICE)
-        failed = experimental_error or message.startswith("Load failed:") or not scn.MiN_enable_ui
+        failed = experimental_error or message.startswith(("Load failed:", "RAM error:")) or not scn.MiN_enable_ui
         if message and failed and not wm.MiN_load_running:
             # Loading failed. Show the message in full, a disabled field would truncate it.
             error = layout.column(align=True)
@@ -138,7 +134,7 @@ class TIFLoadPanel(bpy.types.Panel):
             actions.operator("microscopynodes.copy_load_message", text="Copy Error", icon="COPYDOWN")
             if experimental_error:
                 actions.operator("wm.url_open", text="Open GitHub Issue", icon="URL").url = ISSUE_URL
-        elif not stopped:
+        else:
             status = action.row(align=True)
             status.prop(scn, 'MiN_progress_str', emboss=False)
             if message and not wm.MiN_load_running:
@@ -204,6 +200,14 @@ class TIFLoadPanel(bpy.types.Panel):
                     restart = settings.row(align=True)
                     restart.alert = stopped
                     restart.operator("microscopynodes.restart_reader", text="", icon="FILE_REFRESH")
+                if wm.MiN_load_running:
+                    layout.label(text="Loading…")
+                elif stopped:
+                    layout.label(text="RAM reader stopped · Restart above", icon="ERROR")
+                elif scn.MiN_ram_status:
+                    status = scn.MiN_ram_status
+                    icon = 'TIME' if status.startswith("Loading") else 'CHECKMARK'
+                    layout.label(text=status, icon=icon)
             elif storage == "PATH":
                 row.prop(scn, "MiN_cache_path", text="")
             elif storage == "WITH_PROJECT" and not bpy.data.is_saved:
@@ -211,6 +215,9 @@ class TIFLoadPanel(bpy.types.Panel):
             else:
                 row.label(text=get_cache_dir())
             row.enabled = data_inputs_enabled or show_restart
+
+        if stopped and not show_restart:
+            layout.operator("microscopynodes.restart_reader", text="RAM reader stopped · Restart", icon="FILE_REFRESH")
 
         row = layout.row(align=True)
         row.label(text="", icon='CON_SIZELIKE')

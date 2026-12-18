@@ -86,13 +86,21 @@ def test_nd2_rejects_positions_before_reading(monkeypatch):
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
 def test_nd2_blender_import(monkeypatch, tmp_path, storage):
-    from microscopynodes.blender_state.streams import stop_streams
+    from microscopynodes.blender_state.streams import pool, stop_streams
+    from microscopynodes.io.multiscale import BlockCache
     from .utils import do_load, prep_load
 
     prep_load()
     frames = np.arange(4 * 8 * 8, dtype="u2").reshape(4, 8, 8)
     reader = Reader(dict(Z=4, Y=8, X=8), frames, ["DAPI (405)"])
     monkeypatch.setattr(nd2, "ND2File", lambda path: reader)
+    if storage == "IN_RAM":
+        # The synthetic ND2File exists only in this process. Execute the
+        # reader's plans here so they can access the mocked frames.
+        def read_sync(client, reads):
+            return [plan.read(frame, BlockCache(), limit) for plan, frame, limit in reads]
+
+        monkeypatch.setattr(pool, "read_sync", read_sync)
     scene = bpy.context.scene
     try:
         scene.MiN_cache_option = storage

@@ -31,8 +31,9 @@ def main():
             if str(dataset) not in limits:
                 del datasets[dataset]
                 continue
-            for cache in datasets[dataset][2].values():
-                cache.trim(limits[str(dataset)])
+            # Culled channels give their cache space back to the active ones.
+            for channel, cache in datasets[dataset][2].items():
+                cache.trim(limits[str(dataset)].get(str(channel), 0))
 
     def prepare(job, sources, levels, caches):
         channel = job["channel"]
@@ -57,6 +58,9 @@ def main():
         def cancelled():
             return buffer.buf[batch["cancel_offset"]] != 0
 
+        buffer.buf[batch["cancel_offset"] + 1] = 1
+        if cancelled():
+            return
         if "histogram" in batch:
             values = np.ndarray(batch["count"], dtype="f4", buffer=buffer.buf)
             bins, lower = batch["histogram"], batch["lower"]

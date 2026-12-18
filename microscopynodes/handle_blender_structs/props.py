@@ -154,6 +154,7 @@ def register_scene_props():
         update = update_load_with_mask,
     )
 
+    bpy.types.Scene.MiN_ram_status = bpy.props.StringProperty(options={'SKIP_SAVE'})
     bpy.types.Scene.MiN_progress_str = bpy.props.StringProperty(
     name = "",
     description = "current process in load",
@@ -182,6 +183,7 @@ def unregister_scene_props():
         "MiN_update_settings",
         "MiN_load_with_mask",
         "MiN_progress_str",
+        "MiN_ram_status",
     ):
         try:
             delattr(bpy.types.Scene, prop)

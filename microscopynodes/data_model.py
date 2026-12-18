@@ -428,6 +428,14 @@ class SceneModel(BaseModel):
     output_scale: float # conversion factor for blender scales
     import_transform: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
+    def import_placement(self, input_scale, bbox):
+        """Scale and origin offset before any user edits to the holder."""
+        scale = float(input_scale) / self.output_scale
+        # Origin preserves source coordinates. Center modes anchor the bounds.
+        mins, _, extent = bbox
+        offset = -np.asarray(self.import_transform) * extent if any(self.import_transform) else mins
+        return scale, offset * scale
+
     @field_validator("output_scale", mode="before")
     def parse_output_scale(cls, v):
         return cls.output_scale_value(v)
@@ -441,13 +449,6 @@ class SceneModel(BaseModel):
                 "XYZ_CENTER": (0.5, 0.5, 0.5),
             }[value]
         return tuple(float(component) for component in value)
-
-    def holder_offset(self, bbox, scale):
-        """Origin preserves source coordinates. Center modes anchor the bounds."""
-        mins, _, extent = bbox
-        if not any(self.import_transform):
-            return mins * scale
-        return -np.asarray(self.import_transform) * extent * scale
 
     @classmethod
     def output_scale_value(cls, value):

@@ -43,7 +43,6 @@ class Holder(MiNObject):
             collection=bpy.context.collection,
         )
         self.object.name = self.min_type.name.lower()
-        self.ensure_gn()
         return self.object
 
     def store_reload_settings(self, model):
@@ -89,6 +88,9 @@ class Holder(MiNObject):
         db.store_named_attribute(holder, packed, "position", atype="FLOAT_VECTOR", domain="POINT")
 
     def enable_packed_volume_data(self, enabled=True):
+        if self.gn_mod is None:
+            self.ensure_gn(packed=enabled)
+            return
         if bool(self.object.get(self.PACKED)) == enabled:
             return
         mesh = self.object.data
@@ -117,7 +119,7 @@ class Holder(MiNObject):
         self.object[self.DATASET_INTERMEDIATE_BBOX] = tuple(
             np.asarray(dataset_model.intermediate_bbox).ravel()
         )
-        self.ensure_gn()
+        self.ensure_gn(packed=dataset_model.cache_option == "IN_RAM")
         mins, maxs, _ = self.dataset_intermediate_bbox
         set_modifier_input(self.gn_mod, "Dataset BBox Min", mins)
         set_modifier_input(self.gn_mod, "Dataset BBox Max", maxs)
@@ -135,13 +137,12 @@ class Holder(MiNObject):
         self.object.rotation_euler = (0.0, 0.0, 0.0)
 
     def set_scene(self, scene_model):
-        scene_world_scale = float(self.object[self.DATASET_INPUT_SCALE]) / float(scene_model.output_scale)
-        scene_import_transform = np.asarray(scene_model.import_transform, dtype=float)
-
-        self.object[self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE] = tuple(scene_import_transform)
+        scene_world_scale, scene_import_offset = scene_model.import_placement(
+            self.object[self.DATASET_INPUT_SCALE], self.dataset_intermediate_bbox)
+        self.object[self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE] = scene_model.import_transform
         if not self.object.get(self.PACKED):
             self.store_named_attribute(
-                vec3(scene_import_transform),
+                vec3(scene_model.import_transform),
                 self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE,
             )
         # Match Blender's location precision when undoing the previous offset.
@@ -149,7 +150,6 @@ class Holder(MiNObject):
             self.object.get(self.SCENE_IMPORT_OFFSET, (0.0, 0.0, 0.0)),
             dtype=np.float32,
         )
-        scene_import_offset = scene_model.holder_offset(self.dataset_intermediate_bbox, scene_world_scale)
         user_offset = np.asarray(self.object.location, dtype=float) - previous_scene_import_offset
 
         self.object.scale = (scene_world_scale,) * 3
@@ -172,12 +172,14 @@ class Holder(MiNObject):
     def dataset_extents(self):
         return self.dataset_intermediate_bbox[2]
 
-    def ensure_gn(self):
+    def ensure_gn(self, *, packed=False):
         for modifier in self.object.modifiers:
             if modifier.type == "NODES" and modifier.name == "[Microscopy Nodes holder]":
                 return modifier
         modifier = self.object.modifiers.new("[Microscopy Nodes holder]", "NODES")
-        modifier.node_group = holder_node_group()
+        modifier.node_group = holder_node_group(packed=packed)
+        if packed:
+            self.object[self.PACKED] = True
         return modifier
 
 

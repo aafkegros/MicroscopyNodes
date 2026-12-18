@@ -81,7 +81,7 @@ and the RAM limit.
   The reader reduces the Dask batch size so that the dense volume buffers and
   the full source chunks being decoded fit the remaining estimate. Blender,
   Dask task overhead, generated surfaces and GPU allocations can use additional
-  memory. When no level fits, the preview clears until you zoom in or raise the limit.
+  memory. When no level fits, the grid clears until you zoom in or raise the limit.
 * **RAM Culling** lives in the Microscopy Nodes add-on preferences.
   **Automatic** (default) follows the largest 3D viewport in the loading window,
   including rendered shading. Still and animation renders use the active camera,
@@ -97,9 +97,8 @@ and the RAM limit.
 The RAM controls apply live to active RAM imports. Moving the view selects
 intersecting source blocks before Dask computes them. Whole chunks are read
 at boundaries. Remote imports and reloads read channels together in the
-shared worker. With Dynamic Data Scale, Blender can show the coarsest
-native level first when it needs fewer chunks, then replace it with the
-target resolution in the background. Static Scale stays on its chosen level.
+shared worker. Dynamic Data Scale reads the target resolution directly
+on the first load and on reload. Static Scale stays on its chosen level.
 
 All datasets queue interactive reads
 in one shared Python process using Blender's bundled interpreter. Each
@@ -111,22 +110,22 @@ when only one channel is enabled. Local reads use up to four tasks.
 The worker transfers the
 changed channels in one shared memory buffer. The holder updates once when
 the whole batch is ready. A cancelled or failed read discards the batch,
-so no partial channel update appears. The last preview stays visible while
+so no partial channel update appears. The previous grid stays visible while
 reading. Fully cached selections skip the 40 ms settling delay. During
 navigation Blender checks for changes every 10 ms, subject to its event loop.
 Moving within the same blocks keeps an active read. Changing the selection
 discards the old result and stops further work between Dask batches. A read
-already in progress can finish and populate the cache. If the worker has
-not acknowledged cancellation after one second, Blender stops it and starts
-a fresh worker when needed. No temporary volume files are
-written. Interactive imports and reloads use the same worker for the first
-preview. You can navigate or press Esc to cancel while it reads. A reload
-keeps the previous data visible until the new preview is ready.
+already in progress can finish and populate the cache. Blender allows one
+second for an active read to acknowledge cancellation, or up to 15 seconds
+if the worker has yet to start the batch. After that it stops the worker
+and starts a fresh one when needed. No temporary volume files are
+written. You can navigate or press Esc to cancel while the worker reads.
+A reload keeps the previous data visible until the new data is ready.
 Background loads and render-time frame changes still wait for the data. Mesh updates and Geometry Nodes evaluation can still pause the UI.
-Large interactive previews use exact extrema from the loaded voxels and a
-sample of 65,536 values for initial contrast. The worker refines the histogram
-from the full preview in memory without rereading the source or resetting
-edited color ramps. This describes the preview, not the entire source.
+For large interactive loads, Blender calculates the exact minimum and maximum
+of the loaded voxels and samples 65,536 values for the initial histogram.
+The worker refines the histogram using all loaded voxels in memory without
+rereading the source or resetting edited color ramps.
 Contrast stays fixed during navigation, so later brighter samples may clip.
 
 Each channel uses **Import Multiscale Grid** in the volume and surface trees.

@@ -81,8 +81,6 @@ def test_preferences_fall_back_for_restricted_context(monkeypatch):
 
 
 def test_categorical_colormap_survives_resolution_switch(monkeypatch):
-    from types import SimpleNamespace
-
     import bpy
     from cmap import Colormap
     from microscopynodes.file_to_array import gui_adapter
@@ -95,12 +93,11 @@ def test_categorical_colormap_survives_resolution_switch(monkeypatch):
     gui_adapter._fill_channel_list(dataset, scene)
     scene.MiN_enable_ui = True
 
-    for option in (scaled, dataset):
-        sizes = option.channels[0].data.affine_matrix.diagonal()[:3]
-        selected = SimpleNamespace(pixel_size=sizes, len_axis=lambda axis: 1)
-        monkeypatch.setattr(gui_adapter, "selected_array_option", lambda: selected)
+    monkeypatch.setattr(gui_adapter, "selected_array_option", lambda: None)
+    for option, spacing in ((scaled, 2), (dataset, 1)):
         monkeypatch.setattr(gui_adapter, "selected_dataset_model", lambda: option)
         gui_adapter.change_array_option(scene, bpy.context)
+        assert (scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size) == (spacing,) * 3
         assert scene.MiN_channelList[0].cmap == "TAB10"
         assert option.channels[0].viz.cmap.interpolation == "nearest"
         assert option.channels[0].viz.cmap.lut(10).tolist() == Colormap("tableau:tab10").lut(10).tolist()

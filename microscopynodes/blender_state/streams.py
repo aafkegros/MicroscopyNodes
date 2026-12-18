@@ -6,13 +6,13 @@ import traceback
 import bpy
 
 from ..file_to_array.gui_adapter import load_error_message
-from ..io.preview_process import PreviewPool
+from ..io.reader_process import ReaderPool
 from ..ui.preferences import addon_preferences
 
 
 _streams = []
 registrations = count(1)
-pool = PreviewPool()
+pool = ReaderPool()
 
 
 def register(stream):
@@ -68,14 +68,18 @@ def budget_for(stream):
 
 
 def _budgets(streams):
-    """Split the shared limit by dataset, then by enabled channel."""
-    share = (addon_preferences().ram_limit_mib << 20) // max(1, len(streams))
-    return {stream: share // len(stream.channels) for stream in streams}
+    """Split the shared limit by dataset, then by visible channel."""
+    counts = {s: sum(c.visible for c in s.channels) for s in streams}
+    share = (addon_preferences().ram_limit_mib << 20) // max(1, sum(bool(n) for n in counts.values()))
+    return {s: share // n if n else 0 for s, n in counts.items()}
 
 
 def _rebalance():
     budgets = _budgets(_streams)
-    pool.configure({s.registration: budget // 4 for s, budget in budgets.items()})
+    pool.configure({
+        s.registration: {c.channel.data.ix: budget // 4 for c in s.channels if c.visible}
+        for s, budget in budgets.items()
+    })
     return budgets
 
 
@@ -108,12 +112,25 @@ def _frame_changed(scene, depsgraph=None):
 
 def _loaded_scale(channels):
     """Report the applied levels, even while the next view is pending."""
+    channels = [c for c in channels if c.enabled]
     if not channels or all(c.scale_label is None for c in channels):
         return ""
     levels = [c.scale_label or "…" for c in channels]
     if len(set(levels)) == 1:
         return levels[0]
     return ", ".join(f"{c.channel.name}: {level}" for c, level in zip(channels, levels))
+
+
+def _refresh_failed(stream, error):
+    pool.release(stream)
+    if isinstance(error, ReferenceError):
+        _streams.remove(stream)
+        return
+    # Planning, histogram and mesh failures can happen without a pending read.
+    pending = [c for c in stream.channels if c.pending is not None]
+    for channel in pending or stream.channels:
+        channel.pending = None
+        channel.error = load_error_message(channel.channel.data.source, str(error) or type(error).__name__)
 
 
 def _refresh_scene(scene, *, budget_only=False, render_graph=None):
@@ -131,58 +148,65 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         _streams.remove(stream)
         pool.release(stream)
 
-    budgets = _rebalance()
-    failure = None
+    interactive = not bpy.app.background and render_graph is None
+    ready = []
     for stream in list(_streams):
         if stream.scene != scene:
             pool.release(stream)
             continue
+        try:
+            if stream.prepare_view(render_graph):
+                ready.append(stream)
+        except Exception as error:
+            _refresh_failed(stream, error)
+
+    budgets = _rebalance()
+    for stream in ready:
         if budget_only and stream.last_budget == budgets[stream]:
             continue
         try:
-            stream.refresh(interactive=not bpy.app.background and render_graph is None,
+            stream.refresh(interactive=interactive,
                            budget=budgets[stream], render_graph=render_graph)
-        except ReferenceError:
-            _streams.remove(stream)
-            pool.release(stream)
         except Exception as error:
-            pool.release(stream)
-            failure = load_error_message(stream.channels[0].channel.data.source, error)
-            for channel in stream.channels:
-                if channel.pending is not None:
-                    channel.pending = None
-                    channel.error = failure
+            _refresh_failed(stream, error)
 
     channels = [c for s in _streams if s.scene == scene for c in s.channels]
-    error = failure or next((c.error for c in channels if c.error), None)
+    error = next((c.error for c in channels if c.error), None)
     loading = any(c.pending is not None for c in channels)
     selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
-    scale = _loaded_scale(selected.channels) if selected else ""
-    status = error or scale
-    prefix = "In RAM:"
-    if any(s.retrying_read for s in _streams):
-        status = "Reader exited · retrying…"
+    if any(s.retrying_read for s in _streams if s.scene == scene):
+        message = "Reader exited · retrying…"
     elif pool.reader.stopped and channels:
-        status = "Reader stopped · restart next to slice culling"
-    elif loading and not error:
-        prefix = "Loading…"
-    message = f"{prefix} {status}" if status else ("Loading…" if loading else "")
+        message = "Reader stopped · restart next to slice culling"
+    elif loading:
+        message = selected.loading_status() if selected else "Loading…"
+    else:
+        message = _loaded_scale(selected.channels) if selected else ""
+    if scene.MiN_ram_status != message:
+        scene.MiN_ram_status = message
+
+    # Only update our own errors. Other logs belong to the import operator.
     current = scene.MiN_progress_str
-    if current != message and (not current or current.startswith(("In RAM:", "Loading…"))):
-        scene.MiN_progress_str = message
+    if not current or current.startswith("RAM error:"):
+        log = f"RAM error: {error}" if error else ""
+        if current != log:
+            scene.MiN_progress_str = log
     if not _streams:
         stop_streams()
 
 
-def detach_stream(holder, *, replacing=False, keep_reader=False):
+def detach_stream(holder, *, replacing=False):
     """Stop only this holder's reader, including any unfinished batch."""
     for stream in list(_streams):
         if stream.holder == holder:
             _streams.remove(stream)
             pool.release(stream)
-    if not _streams and not keep_reader:
+    if replacing:
+        return  # Registration rebalances the shared reader, including its caches.
+    if not _streams:
+        bpy.context.scene.MiN_ram_status = ""
         stop_streams()
-    elif not replacing:
+    else:
         _refresh_scene(bpy.context.scene, budget_only=True)
 
 

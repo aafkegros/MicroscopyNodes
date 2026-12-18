@@ -11,12 +11,12 @@ from ..file_to_array import dataset_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
 )
-from ..handle_blender_structs.node_handling import get_min_gn
+from ..handle_blender_structs.node_handling import get_min_gn, get_modifier_input_socket, get_socket
 from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
-    BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
+    Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
-from ..io.volume import NR_HIST_BINS, PREVIEW_SAMPLES, normalize_preview, preview_import, volume_metadata
+from ..io.volume import NR_HIST_BINS, HISTOGRAM_SAMPLE_SIZE, normalize_volume, ram_import, volume_metadata
 from ..ui.preferences import addon_preferences
 from . import streams
 
@@ -73,16 +73,19 @@ class ChannelStream:
         self.levels = [self.static_level if item is reference else Level.from_channel(item, reference)
                        for item in options if item.min_rescale_xyz == (1., 1., 1.)]
         self.levels.sort(key=lambda level: np.prod(level.step))
+        self.view = None
+        self.visible = True
         self.pending = None
         self.vertex_offset = 0
         self.values = None
         self.nodes = []
+        self.switches = []
+        self.enabled = True  # Before attachment the import selection is authoritative.
         self.key = None
         self.scale_label = None
         self.last_view = None
         self.scale = None
         self.refine = None
-        self.coarse = False
         self.error = None
 
     def _sync_mode(self):
@@ -97,16 +100,17 @@ class ChannelStream:
                         other.default_value = self.mode
                 break
 
-    def plan(self, view, offset, budget, *, preview=False):
+    def plan(self, view, offset, budget):
         """Queue a changed view without reading any voxels."""
-        self._sync_mode()
         data = self.channel.data
         frame = min(data.frame_start + offset, data.frame_end)
-        state = (self.mode, frame, budget, view.clip.tobytes() if view else None)
+        state = (self.mode, frame, budget, view.clip.tobytes() if view else None) if self.visible else ()
         if state == self.last_view:
             return
         try:
-            if self.mode == "Multiscale":
+            if not self.visible:
+                self.refine = plan = None
+            elif self.mode == "Multiscale":
                 plan = plan_dynamic(self.levels, view, budget)
             else:
                 plan = plan_view([self.static_level], view, budget)
@@ -114,16 +118,6 @@ class ChannelStream:
         except ViewBudgetExceeded as exc:
             self.error = str(exc)
             plan = None
-        self.coarse = False
-        # Only stage a coarse view if it saves actual source reads.
-        if preview and plan and self.mode == "Multiscale" and plan.level is not self.levels[-1]:
-            try:
-                coarse = plan_view(self.levels[-1:], view, budget)
-                if coarse and len(coarse.blocks) < len(plan.blocks):
-                    plan = coarse
-                    self.coarse = True
-            except ViewBudgetExceeded:
-                pass
         key = (frame, plan.level.name, plan.blocks) if plan else ()
         self.last_view = state
         if self.key == key:
@@ -142,20 +136,16 @@ class ChannelStream:
             self.step = (1., 1., 1.)
             self.origin = (0., 0., 0.)
 
-        sample = not bpy.app.background and values.size > PREVIEW_SAMPLES
-        self.scale, metadata = normalize_preview(values, self.scale, sample=sample)
+        sample = not bpy.app.background and values.size > HISTOGRAM_SAMPLE_SIZE
+        self.scale, metadata = normalize_volume(values, self.scale, sample=sample)
         if metadata is not None:
             for kind in ("volume", "surface"):
                 if getattr(self.channel.viz, kind):
-                    setattr(self.channel.generated, kind, preview_import(self.channel.data, self.mode, metadata))
+                    setattr(self.channel.generated, kind, ram_import(self.channel.data, self.mode, metadata))
             for node in self.nodes:
                 apply_volume_metadata(node, metadata)
         self.values = values.ravel(order="F")
-        if self.coarse:
-            # The next timer tick requests the target level with its own range.
-            self.coarse = False
-            self.last_view = self.scale = None
-        elif metadata and sample and self.scale:
+        if metadata and sample and self.scale:
             self.refine = (self.values, -1. if values.min() < 0 else 0.)
         self.shape = values.shape
         self.key = key
@@ -175,6 +165,7 @@ class ChannelStream:
 class StreamingDataset:
     def __init__(self, context, model):
         self.scene, self.window = context.scene, context.window
+        self.holder_uid = None
         self.slice_cube = None
         self.dataset_origin = model.dataset_origin_world
         self.registration = next(streams.registrations)
@@ -186,7 +177,6 @@ class StreamingDataset:
         if any(ch.viz.labelmask for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
         source = model.channels[0].data
-        self.remote = source.source.startswith(("https://", "http://", "s3://"))
         options = dataset_options(source.source, source.source_axes_order or source.axes_order)
         for ch in model.channels:
             if ch.viz.volume or ch.viz.surface:
@@ -195,46 +185,27 @@ class StreamingDataset:
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
-    def begin_preview(self, holder, model):
+    def begin_load(self, holder, model):
         """Plan without changing an existing holder or creating a placeholder."""
         self.holder = holder
-        self.deadline = time.monotonic() + 120
         self.frame_start, self.frame_end = dataset_frame_bounds(model)
         if holder is None:
             from .scene import Scene
             scene = Scene(self.scene)
             scene.resolve_auto_import_scale(model)
-            scale = float(model.channels[0].data.unit) / scene.output_scale
+            scale, offset = scene.scene_model.import_placement(
+                model.channels[0].data.unit, model.intermediate_bbox)
             self.placement = Matrix.Scale(scale, 4)
-            self.placement.translation = scene.scene_model.holder_offset(model.intermediate_bbox, scale)
-        self.poll_preview()
+            self.placement.translation = offset
+        self.refresh()
 
-    def poll_preview(self):
-        if time.monotonic() >= self.deadline:
-            raise TimeoutError("Timed out reading the initial preview")
-        self._plan_channels(preview=True)
-        self._poll_reads()
-        return all(c.pending is None for c in self.channels)
-
-    def cancel_preview(self):
+    def cancel_load(self):
         streams.pool.release(self)
         if streams.pool.limits:
-            # Drop any partial cache for this unregistered preview.
+            # Drop any partial cache for this unregistered stream.
             self.reader.configure(streams.pool.limits)
         else:
             streams.pool.close()
-
-    def prepare(self, holder):
-        self.holder = holder
-        if all(c.values is not None for c in self.channels):
-            # Recheck the evaluated transform and animation after attachment.
-            self.last_budget = None
-            return
-        bpy.context.view_layer.update()
-        # Read before committing to the mesh so a failed read leaves the
-        # current holder and reader intact.
-        self._plan_channels()
-        self._read_now(remote_initial=self.remote)
 
     def attach(self, dataset):
         self.scene_uid = self.scene.session_uid
@@ -250,12 +221,39 @@ class StreamingDataset:
         self.volume = dataset.volume
         self.slice_cube = dataset.slicecube.object if dataset.slicecube else None
         for channel in self.channels:
-            channel.nodes.clear()
+            channel.switches.clear()
             for kind in ("volume", "surface"):
-                if getattr(channel.channel.viz, kind):
-                    tree = getattr(dataset, kind).node_group
-                    node = tree.nodes["IMPORT_" + channel.channel.identifier]
-                    channel.nodes.append(node)
+                obj = getattr(dataset, kind)
+                if obj is not None and getattr(channel.channel.viz, kind):
+                    socket = get_socket(obj.node_group, channel.channel, min_type="SWITCH")
+                    channel.switches.append((obj.object, socket))
+        self.sync_switches()
+
+    def sync_switches(self, render_graph=None):
+        """A visible volume or surface with its GN switch on needs the channel."""
+        for channel in self.channels:
+            channel.enabled = False
+            channel.nodes.clear()
+            for obj, socket in channel.switches:
+                try:
+                    mod = get_min_gn(obj)
+                except ReferenceError:
+                    continue  # The output object was deleted.
+                if mod is None or mod.node_group is None:
+                    continue
+                node = mod.node_group.nodes.get("IMPORT_" + channel.channel.identifier)
+                if node is None:
+                    continue
+                channel.nodes.append(node)
+                if render_graph is not None:
+                    evaluated = obj.evaluated_get(render_graph)
+                    if evaluated.hide_render:
+                        continue
+                    mod = evaluated.modifiers[mod.name]
+                elif obj.hide_viewport or obj.hide_get():
+                    continue
+                if socket is None or get_modifier_input_socket(mod, socket):
+                    channel.enabled = True
 
     def rebind(self):
         """Undo can replace every RNA reference, including the import nodes."""
@@ -290,6 +288,8 @@ class StreamingDataset:
             channel.apply_inputs()
         for channel in self.channels:
             if channel.values is not None:
+                if channel.key:  # A cleared grid can still have a budget error.
+                    channel.error = None
                 channel.scale_label = channel.next_label
                 channel.values = None
 
@@ -336,21 +336,48 @@ class StreamingDataset:
             channel.apply(key, plan, next(volumes) if plan is not None else None)
             channel.pending = None
 
-    def _read_now(self, *, remote_initial=False):
+    def loading_status(self):
+        scale = streams._loaded_scale(self.channels)
+        for channel in self.channels:
+            if channel.pending and channel.pending[0] and "t" in channel.channel.data.axes_order:
+                requested = channel.pending[0][0]
+                return f"Loading t={requested} · Showing {scale}" if scale else f"Loading t={requested}"
+        return f"Loading… {scale}".rstrip()
+
+    def _read_now(self):
         """Renders and background imports must finish before Blender continues."""
         streams.pool.release(self)
         batch, reads = self._batch()
-        if remote_initial and reads:
-            results = streams.pool.read_initial(self, reads)
-        else:
-            results = (plan.read(frame, BlockCache(), 0) for plan, frame, _ in reads)
+        results = streams.pool.read_sync(self, reads) if reads else []
         self._apply_batch(batch, results)
 
-    def pump(self):
-        """Commit a complete viewport update, retrying any interrupted Blender write."""
-        self._poll_reads()
-        if not any(c.pending is not None for c in self.channels):
+    def refresh(self, *, interactive=True, budget=None, render_graph=None):
+        if budget is None:
+            if not self.prepare_view(render_graph):
+                return False
+            budget = streams.budget_for(self)
+        self.last_budget = budget
+        for channel in self.channels:
+            previous_view = channel.last_view
+            channel.plan(channel.view, self.frame_offset, budget)
+            if previous_view != channel.last_view:
+                self.fast_until = time.monotonic() + .5
+        return self.pump(interactive=interactive)
+
+    def pump(self, *, interactive=True):
+        """Stage a complete batch. Only attached streams can update the holder."""
+        if interactive:
+            self._poll_reads()
+            if any(c.pending is not None for c in self.channels):
+                return False
+        else:
+            self._read_now()
+        if self.holder_uid is not None:
             self.store_volume_data()
+        elif interactive:
+            # Recheck the final placement and animation when the holder is attached.
+            self.last_budget = None
+        return True
 
     def _poll_reads(self):
         reader = self.reader
@@ -403,7 +430,7 @@ class StreamingDataset:
         self._apply_batch(batch, results)
 
     def _world_to_cube(self, deps):
-        # A reload can request a preview before the new stream is attached.
+        # A reload can plan a read before the new stream is attached.
         if self.slice_cube is None and self.holder is not None:
             self.slice_cube = next((child for child in self.holder.children
                                     if (mod := get_min_gn(child)) and "slicecube" in mod.name.lower()), None)
@@ -417,15 +444,10 @@ class StreamingDataset:
             # A zero scale has no inverse. Keep the view readable during edits.
             return None
 
-    def refresh(self, *, interactive, budget=None, render_graph=None):
-        self._plan_channels(budget=budget, render_graph=render_graph)
-        if interactive:
-            self.pump()
-        else:
-            self._read_now()
-            self.store_volume_data()
-
-    def _plan_channels(self, *, budget=None, render_graph=None, preview=False):
+    def prepare_view(self, render_graph=None):
+        """Determine visibility before dividing RAM or choosing a resolution."""
+        if self.holder_uid is not None:
+            self.sync_switches(render_graph)
         prefs = addon_preferences()
         deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
         culling = prefs.ram_view
@@ -442,10 +464,6 @@ class StreamingDataset:
             else:
                 offset = int(holder_frame_socket(holder)[1].value)
         self.frame_offset = offset
-        if budget is None:
-            budget = streams.budget_for(self)
-        self.last_budget = budget
-
         # Share the world-to-clip transforms. Each channel still has its own affine.
         clips = []
         if culling == "CAMERA":
@@ -457,7 +475,7 @@ class StreamingDataset:
                     if channel.key is None:
                         raise ValueError("Open a 3D viewport or choose Camera or Off for culling")
                     channel.pending = channel.last_view = None
-                return
+                return False
             clips.append(projection)
         if prefs.ram_slice_cube:
             cube = self._world_to_cube(deps)
@@ -466,11 +484,12 @@ class StreamingDataset:
 
         holder_clips = [clip @ placement for clip in clips]
         for channel in self.channels:
-            view = None
-            if holder_clips:
+            channel._sync_mode()
+            channel.view = None
+            channel.visible = channel.enabled
+            if holder_clips and channel.enabled:
                 affine = Matrix(channel.channel.data.holder_affine(self.dataset_origin))
-                view = Frustum([clip @ affine for clip in holder_clips])
-            previous_view = channel.last_view
-            channel.plan(view, offset, budget, preview=preview)
-            if previous_view != channel.last_view:
-                self.fast_until = time.monotonic() + .5
+                channel.view = Frustum([clip @ affine for clip in holder_clips])
+                levels = channel.levels if channel.mode == "Multiscale" else [channel.static_level]
+                channel.visible = any(channel.view.classify(*level.bounds) >= 0 for level in levels)
+        return True

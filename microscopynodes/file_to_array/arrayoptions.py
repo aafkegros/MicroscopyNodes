@@ -27,10 +27,6 @@ class ArrayOption(bpy.types.PropertyGroup):
     def set_shape(self, shape):
         self.shape_str = "|".join([str(int(dim)) for dim in shape])
 
-    @property
-    def pixel_size(self):
-        return self.x_size, self.y_size, self.z_size
-
     def from_dataset(self, dataset_model, identifier=0, axes_order=None):
         channel_data = dataset_model.channels[0].data
         axes_order = axes_order or channel_data.axes_order

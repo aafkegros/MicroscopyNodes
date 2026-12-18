@@ -1,4 +1,4 @@
-"""Plan a Blender preview from pyramid metadata before reading any samples."""
+"""Select visible blocks and resolution from pyramid metadata before reading voxels."""
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from functools import cached_property
@@ -73,6 +73,13 @@ class Level:
                 edges = np.unique((edges + stride - 1) // stride)
             self.edges.append(edges)
 
+    @cached_property
+    def bounds(self):
+        """First and last voxel centers in reference space, with an exclusive upper bound."""
+        first = np.asarray(self.offset)
+        last = first + np.array([edge[-1] - 1 for edge in self.edges]) * self.step
+        return first, last + 1
+
     def sampled(self, stride):
         if stride == (1, 1, 1):
             return self
@@ -136,7 +143,7 @@ class Plan:
     batch_size: int = 32
 
     def read(self, frame, cache, cache_bytes):
-        """Single-plan entry point used by synchronous imports and renders."""
+        """Read a single plan directly for comparison with worker results."""
         values = np.zeros(tuple(b-a for a, b in zip(self.lo, self.hi)), dtype="f4", order="F")
         read_plans([(self, frame, cache, cache_bytes, values)])
         return values

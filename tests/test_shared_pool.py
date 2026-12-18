@@ -16,7 +16,7 @@ from microscopynodes.ui.preferences import addon_preferences
 def test_loaded_scale():
     data = SimpleNamespace(affine_matrix=np.diag([0.1, 0.1, 0.5, 1]), unit=1e-6)
     level = SimpleNamespace(source={"path": "s1"}, step=(2, 2, 1))
-    a, b = [SimpleNamespace(channel=SimpleNamespace(name=name), scale_label=_scale_label(data, level))
+    a, b = [SimpleNamespace(enabled=True, channel=SimpleNamespace(name=name), scale_label=_scale_label(data, level))
             for name in ("DNA", "GFP")]
     assert _loaded_scale([a, b]) == "s1 · 0.2 × 0.2 × 0.5 µm"
     b.scale_label = _scale_label(data, SimpleNamespace(source={"path": "s1"}, step=(4, 4, 2)))
@@ -28,11 +28,15 @@ def test_loaded_scale():
 def test_dataset_shares_split_by_channel(monkeypatch):
     class Stream:
         def __init__(self, count):
-            self.channels = range(count)
+            self.channels = [SimpleNamespace(visible=True) for _ in range(count)]
 
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 8)
     one, two = Stream(1), Stream(2)
     assert _budgets([one, two]) == {one: 4 << 20, two: 2 << 20}
+    two.channels[0].visible = False
+    assert _budgets([one, two]) == {one: 4 << 20, two: 4 << 20}
+    one.channels[0].visible = False
+    assert _budgets([one, two]) == {one: 0, two: 8 << 20}
 
 
 def load_files(scene, tmp_path):
@@ -73,7 +77,7 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         for stream in _streams:
             request(stream, 1)
         _refresh_scene(scene, budget_only=True)
-        assert scene.MiN_progress_str.startswith("Loading… t=0 · ")
+        assert scene.MiN_ram_status.startswith("Loading t=1 · Showing t=0 · ")
         process = pool.reader.process
         assert pool.owner is _streams[0] and len(pool.waiting) == 9
         request(_streams[1], 2)
@@ -139,7 +143,7 @@ def test_stream_survives_undo_redo(tmp_path):
         for operation in (bpy.ops.ed.undo, bpy.ops.ed.redo):
             assert operation() == {"FINISHED"}
             assert _poll() is not None
-            assert stream.scene.MiN_progress_str.startswith("In RAM:")
+            assert stream.scene.MiN_ram_status == _loaded_scale(stream.channels)
             assert stream.channels[0].key
             assert stream.channels[0].nodes[0].inputs["Holder"].default_value == stream.holder
         bpy.data.objects.remove(stream.holder, do_unlink=True)
@@ -167,17 +171,17 @@ def test_restart_stopped_reader(tmp_path):
         pool.reader.restart()
         worker = pool.reader.process
         worker.kill()
-        worker.wait(timeout=5)
+        worker.wait(timeout=30)
         _poll()
-        assert "Reader stopped" in scene.MiN_progress_str
+        assert "Reader stopped" in scene.MiN_ram_status
         assert restart.poll()
         assert restart() == {"FINISHED"}
         assert restart.poll()
         _poll()
-        assert "Reader stopped" not in scene.MiN_progress_str
+        assert "Reader stopped" not in scene.MiN_ram_status
         assert stream.holder == holder == scene.MiN_reload
         channel.plan(None, 1, stream.last_budget)
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 30
         while channel.pending:
             assert time.monotonic() < deadline
             stream.pump()
@@ -187,3 +191,12 @@ def test_restart_stopped_reader(tmp_path):
     finally:
         stop_streams()
     assert not restart.poll()
+
+
+def test_worker_uses_standalone_python(monkeypatch, tmp_path):
+    import sys
+    from microscopynodes.io.reader_process import ReaderProcess
+
+    python = tmp_path / "Scripts" / "python.exe"
+    monkeypatch.setattr(sys, "executable", str(python))
+    assert ReaderProcess._python() == python

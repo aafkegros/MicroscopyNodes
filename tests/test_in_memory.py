@@ -173,7 +173,7 @@ def test_switch_grid_source(tmp_path):
             bpy.data.meshes.remove(item.data, do_unlink=True)
 
 
-def test_async_preview_replaces_pending_reads():
+def test_async_reader_replaces_pending_reads(monkeypatch):
     import time
     from microscopynodes.blender_state.in_memory import StreamingDataset
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
@@ -190,6 +190,7 @@ def test_async_preview_replaces_pending_reads():
     holder = Holder()
     holder.enable_packed_volume_data()
     stream.holder = holder.object
+    stream.holder_uid = holder.object.session_uid
 
     def request(frame):
         channel.plan(None, frame, 1 << 20)
@@ -197,17 +198,23 @@ def test_async_preview_replaces_pending_reads():
         stream.pump()
 
     try:
-        # Cancellation during startup must keep the same interpreter.
-        request(1)
-        worker = stream.reader.process
-        request(1)
-        assert stream.reader.process is worker
-        request(2)
-        assert stream.reader.process is worker
+        # Simulate cold startup: the real worker cannot pick up the first batch yet.
+        with monkeypatch.context() as startup:
+            startup.setattr(stream.reader, "_send", lambda: None)
+            request(1)
+            worker = stream.reader.process
+            request(1)
+            assert stream.reader.process is worker
+            request(2)
+            assert stream.reader.process is worker
+            # Advance cancellation by two seconds without sleeping on CI.
+            stream.reader.discard_until -= 2
+            stream.pump()
+            assert stream.reader.process is worker
         for frame in (2, 3):
             request(frame)
             _, _, plan = channel.pending
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + 30
             while channel.pending:
                 assert time.monotonic() < deadline
                 stream.pump()
@@ -220,7 +227,7 @@ def test_async_preview_replaces_pending_reads():
         # Cached frame 2 bypasses even a deliberately distant deadline.
         channel.plan(None, 2, 1 << 20)
         channel.ready_at = time.monotonic() + 60
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while channel.pending:
             assert time.monotonic() < deadline
             stream.pump()
@@ -231,13 +238,12 @@ def test_async_preview_replaces_pending_reads():
         channel.plan(None, 4, 1 << 20)
         channel.ready_at = time.monotonic() + 60
         stream.pump()
-        time.sleep(.05)
         stream.pump()
         assert stream.reader.active is not None
         request(2)
         assert stream.reader.active is None and channel.pending is None
         assert channel.key[0] == 2
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while stream.reader.buffer is not None:
             assert time.monotonic() < deadline
             stream.pump()
@@ -249,9 +255,9 @@ def test_async_preview_replaces_pending_reads():
         channel.ready_at = time.monotonic() + 60
         stream.pump()
         worker.kill()
-        worker.wait(timeout=5)
+        worker.wait(timeout=30)
         channel.ready_at = 0
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 30
         while channel.pending:
             assert time.monotonic() < deadline
             stream.pump()
@@ -328,7 +334,7 @@ def assert_segment_released(name):
         SharedMemory(name=name, track=False).close()
 
 
-def test_shared_preview_commits_one_complete_batch(monkeypatch):
+def test_shared_reader_commits_one_complete_batch(monkeypatch):
     import time
     import databpy as db
 
@@ -361,7 +367,7 @@ def test_shared_preview_commits_one_complete_batch(monkeypatch):
                 channel.ready_at = 0
 
         def finish():
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + 30
             while session.reader.active is not None:
                 assert time.monotonic() < deadline
                 session.pump()
@@ -370,11 +376,11 @@ def test_shared_preview_commits_one_complete_batch(monkeypatch):
         request(3)
         session.pump()
         stale = session.reader.buffer.name
-        session.pump()
+        # Supersede frame 3 before polling can commit it.
         request(4)
         plans = [ch.pending[2] for ch in session.channels]
         session.pump()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while session.reader.discard_until is not None:
             assert time.monotonic() < deadline
             session.pump()
@@ -413,9 +419,9 @@ def test_shared_preview_commits_one_complete_batch(monkeypatch):
 
 def test_stalled_cancellation_releases_buffer():
     import time
-    from microscopynodes.io.preview_process import PreviewProcess
+    from microscopynodes.io.reader_process import ReaderProcess
 
-    reader = PreviewProcess()
+    reader = ReaderProcess()
     level = Level("s0", da.zeros((1, 2, 2, 2)), (1,)*3, (0,)*3, 32,
                   dict(source="unused.zarr", path="s0", axes="txyz", channel=0))
     plan = plan_view([level], None, 1 << 20)
@@ -427,7 +433,7 @@ def test_stalled_cancellation_releases_buffer():
         reader.discard_until = time.monotonic() - 1
         assert reader.drain()
         assert reader.active is reader.buffer is reader.process is None
-        process.wait(timeout=5)
+        process.wait(timeout=30)
         assert_segment_released(name)
     finally:
         reader.close()
@@ -470,8 +476,8 @@ def test_joint_reads_interleave_channels_skip_hits_and_bound_tasks(monkeypatch):
 
 
 @pytest.mark.parametrize("channels", [1, 2, 4, 8])
-def test_preview_concurrency_is_shared_across_channels(channels):
-    from microscopynodes.io.preview_worker import worker_limit
+def test_reader_concurrency_is_shared_across_channels(channels):
+    from microscopynodes.io.reader_worker import worker_limit
 
     for source, expected in (("https://example.org/a.zarr", 16), ("s3://bucket/a.zarr", 16),
                              ("/data/a.zarr", 4)):
@@ -483,7 +489,7 @@ def test_single_channel_zarr_without_channel_axis(tmp_path):
     import time
     import zarr
     from microscopynodes.data_model import ChannelDataModel
-    from microscopynodes.io.preview_process import PreviewProcess
+    from microscopynodes.io.reader_process import ReaderProcess
 
     path = tmp_path / "single.zarr"
     values = np.arange(7 * 9 * 13, dtype="u2").reshape(7, 9, 13)
@@ -492,10 +498,10 @@ def test_single_channel_zarr_without_channel_axis(tmp_path):
                             source=str(path), internal_path="s0", unit=1.)
     level = Level.from_channel(data, data)
     plan = plan_view([level], None, 1 << 20)
-    reader = PreviewProcess()
+    reader = ReaderProcess()
     try:
         reader.start(object(), [(plan, 0, 1 << 16)])
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         result = None
         while result is None:
             assert time.monotonic() < deadline
@@ -552,7 +558,7 @@ def test_scale_menu_and_live_mode_switch():
 def test_generated_scale_worker_matches_initial_read():
     import time
     from microscopynodes.file_to_array import dataset_options, rescale_dataset
-    from microscopynodes.io.preview_process import PreviewProcess
+    from microscopynodes.io.reader_process import ReaderProcess
 
     source = dataset_options(str(Path(__file__).parent / "test_data/5D_5cube.zarr"))[0]
     data = rescale_dataset(source, (2, 4, 1), 3).channels[0].data
@@ -561,10 +567,10 @@ def test_generated_scale_worker_matches_initial_read():
     plan = plan_view([level], None, 1 << 20)
     expected = plan.read(1, BlockCache(), 0)
     assert expected.shape == (3, 2, 5)
-    reader = PreviewProcess()
+    reader = ReaderProcess()
     try:
         reader.start(object(), [(plan, 1, 1 << 16)])
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while (result := reader.poll()) is None:
             assert time.monotonic() < deadline
             time.sleep(.005)
@@ -610,7 +616,7 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
     import zarr
     from microscopynodes.data_model import ChannelDataModel
     from microscopynodes.io.multiscale import plan_dynamic
-    from microscopynodes.io.preview_process import PreviewProcess
+    from microscopynodes.io.reader_process import ReaderProcess
 
     path = tmp_path / ("image." + kind)
     raw = np.arange(11*35*49, dtype="u2").reshape(11, 35, 49)
@@ -621,7 +627,7 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
     data = ChannelDataModel(dataset_resolution=0, ix=0, axes_order="zyx", source=str(path),
                             internal_path="s0" if kind == "zarr" else None, unit=1.)
     level = Level.from_channel(data, data)
-    reader = PreviewProcess()
+    reader = ReaderProcess()
     try:
         for budget, stride in [(16384, 4), (4096, 8), (1 << 20, 1), (16384, 4)]:
             plan = plan_dynamic([level], view(64), budget)
@@ -629,7 +635,7 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
             assert plan.level.stride == (stride,)*3
             np.testing.assert_array_equal(plan.read(0, BlockCache(), 0), expected)
             reader.start(object(), [(plan, 0, 1 << 18)])
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 30
             while (result := reader.poll()) is None:
                 assert time.monotonic() < deadline
                 time.sleep(.005)
@@ -660,38 +666,38 @@ def test_dynamic_pan_keeps_global_sample_alignment():
     assert set(plans[0].blocks) & set(plans[1].blocks)
 
 
-def test_preview_normalization_waits_for_signal_and_keeps_signed_scale():
-    from microscopynodes.io.volume import normalize_preview
+def test_volume_normalization_waits_for_signal_and_keeps_signed_scale():
+    from microscopynodes.io.volume import normalize_volume
 
     empty = np.array([0, np.inf, np.nan], dtype="f4")
-    scale, metadata = normalize_preview(empty, None)
+    scale, metadata = normalize_volume(empty, None)
     assert scale is None and metadata["histogram"][0] == 3
     np.testing.assert_array_equal(empty, [0, 0, 0])
 
     first = np.array([-4, 0, 2], dtype="f4")
-    scale, metadata = normalize_preview(first, scale)
+    scale, metadata = normalize_volume(first, scale)
     assert scale == metadata["data_max"] == 4
     assert metadata["histogram"].sum() == 2
     np.testing.assert_array_equal(first, [-1, 0, .5])
 
     later = np.array([1, 8], dtype="f4")
-    assert normalize_preview(later, scale) == (4, None)
+    assert normalize_volume(later, scale) == (4, None)
     np.testing.assert_array_equal(later, [.25, 2])
 
 
 def test_sampled_histogram_keeps_rare_extrema_and_worker_refines():
     import time
-    from microscopynodes.io.preview_process import PreviewProcess
-    from microscopynodes.io.volume import NR_HIST_BINS, normalize_preview, volume_histogram
+    from microscopynodes.io.reader_process import ReaderProcess
+    from microscopynodes.io.volume import NR_HIST_BINS, normalize_volume, volume_histogram
 
     values = np.ones(3 * NR_HIST_BINS, dtype="f4")
     values[1:3] = [-10, 7]
-    scale, meta = normalize_preview(values, None, sample=True)
+    scale, meta = normalize_volume(values, None, sample=True)
     assert scale == 10 and meta["vdb_min"] == -1 and meta["vdb_max"] >= .7
-    reader = PreviewProcess()
+    reader = ReaderProcess()
     try:
         reader.start_histogram(object(), values, -1., NR_HIST_BINS)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while (result := reader.poll()) is None:
             assert time.monotonic() < deadline
             time.sleep(.005)

@@ -94,7 +94,7 @@ def register_scene_props():
             ("PATH", "Cache at Path", "Choose where to store the cache files", "FILE_NEW", 1),
             ("WITH_PROJECT", "Cache with Blender project", "Store the cache beside the saved .blend file", "FILE_NEW", 2),
         ],
-        description="Choose file storage or a session-only in-memory preview",
+        description="Choose file storage or session-only RAM streaming",
         default='IN_RAM',
         update=change_storage,
     )

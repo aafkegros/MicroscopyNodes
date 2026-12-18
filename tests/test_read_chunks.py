@@ -9,7 +9,7 @@ import zarr
 from microscopynodes.file_to_array.sources import get_loader
 from microscopynodes.file_to_array.sources.chunks import MAX_BLOCK_BYTES, TARGET_BLOCKS, read_chunks
 from microscopynodes.io.multiscale import Frustum, Level, plan_view
-from microscopynodes.io.preview_process import PreviewPool
+from microscopynodes.io.reader_process import ReaderPool
 
 
 def test_read_limits():
@@ -72,9 +72,9 @@ def test_grouped_zarr_preview(tmp_path, version):
     clip[:3, 3] = -4 * np.array([105, 103, 17])
     plan = plan_view([level], Frustum(clip), 1 << 20)
     assert len(plan.blocks) == 1
-    pool = PreviewPool()
+    pool = ReaderPool()
     try:
-        [result] = pool.read_initial(SimpleNamespace(registration=1), [(plan, 1, 0)])
+        [result] = pool.read_sync(SimpleNamespace(registration=1), [(plan, 1, 0)])
         assert result[tuple(np.array([105, 103, 17]) - plan.lo)] == 123
         assert np.count_nonzero(result) == 1
     finally:

@@ -169,16 +169,16 @@ def test_reject_unrelated_hdf5(tmp_path):
 def test_ram_worker_reads_hdf5_pyramid(tmp_path, suffix):
     from types import SimpleNamespace
     from microscopynodes.io.multiscale import plan_view
-    from microscopynodes.io.preview_process import PreviewPool
+    from microscopynodes.io.reader_process import ReaderPool
 
     path = tmp_path / ("preview" + suffix)
     pixels = write_pyramid(path)
     fine, coarse = get_loader(path).native_options(path)
     level = Level.from_channel(coarse.channels[1].data, fine.channels[1].data)
     plan = plan_view([level], None, 1 << 20)
-    pool = PreviewPool()
+    pool = ReaderPool()
     try:
-        [result] = pool.read_initial(SimpleNamespace(registration=1), [(plan, 1, 0)])
+        [result] = pool.read_sync(SimpleNamespace(registration=1), [(plan, 1, 0)])
         np.testing.assert_array_equal(result, pixels[1, 1, :, ::2, ::2].T)
     finally:
         pool.close()
