@@ -177,16 +177,18 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         stop_streams()
 
 
-def detach_stream(holder, *, replacing=False, keep_reader=False):
+def detach_stream(holder, *, replacing=False):
     """Stop only this holder's reader, including any unfinished batch."""
     for stream in list(_streams):
         if stream.holder == holder:
             _streams.remove(stream)
             pool.release(stream)
-    if not _streams and not keep_reader:
+    if replacing:
+        return  # Registration rebalances the shared reader, including its caches.
+    if not _streams:
         bpy.context.scene.MiN_ram_status = ""
         stop_streams()
-    elif not replacing:
+    else:
         _refresh_scene(bpy.context.scene, budget_only=True)
 
 

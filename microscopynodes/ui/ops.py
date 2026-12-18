@@ -1,3 +1,5 @@
+import time
+
 import bpy
 from bpy.types import Operator
 from ..data_model import DatasetModel
@@ -132,7 +134,11 @@ class TifLoadOperator(bpy.types.Operator):
                     if context.scene != self.pending_stream.scene:
                         self._cleanup(context)
                         return {'CANCELLED'}
-                    if bpy.app.is_job_running("RENDER") or not self.pending_stream.poll_load():
+                    if bpy.app.is_job_running("RENDER"):
+                        return {'RUNNING_MODAL'}
+                    if time.monotonic() >= self.load_deadline:
+                        raise TimeoutError("Timed out loading the initial volume data")
+                    if not self.pending_stream.refresh():
                         return {'RUNNING_MODAL'}
                     result = apply_import(context, self.dataset_model, self.prev_active_obj,
                                           pending_stream=self.pending_stream, **self.import_settings)
@@ -169,6 +175,7 @@ class TifLoadOperator(bpy.types.Operator):
             if ram:
                 from ..blender_state.in_memory import StreamingDataset
                 self.pending_stream = StreamingDataset(context, self.dataset_model)
+                self.load_deadline = time.monotonic() + 120
                 self.pending_stream.begin_load(self.import_settings["holder"], self.dataset_model)
                 clear_progress()
             else:

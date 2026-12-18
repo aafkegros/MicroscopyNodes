@@ -190,6 +190,7 @@ def test_async_reader_replaces_pending_reads(monkeypatch):
     holder = Holder()
     holder.enable_packed_volume_data()
     stream.holder = holder.object
+    stream.holder_uid = holder.object.session_uid
 
     def request(frame):
         channel.plan(None, frame, 1 << 20)

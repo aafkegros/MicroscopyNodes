@@ -53,7 +53,7 @@ def test_reload_roundtrip(reload_scene, settings):
     assert process is not None
     scene.MiN_selected_array_option = "1"
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
-    assert process.poll() is not None
+    assert _streams[0].reader.process is process and process.poll() is None
     assert len(_streams) == 1 and _streams[0] is not old
     assert _streams[0].channels[0].key[1] == "s1"
     assert len(holder.data.vertices) == 9
@@ -69,6 +69,8 @@ def test_reload_roundtrip(reload_scene, settings):
         ram = storage == "IN_RAM"
         assert bool(holder.get("_MiN_packed_volume_data")) == ram
         assert len(_streams) == int(ram)
+        if not ram:
+            assert process.poll() is not None
         assert len(holder.data.vertices) == (42 if ram else 1)
         assert ("scene import transform" in holder.data.attributes) != ram
         for node in nodes:
@@ -327,6 +329,35 @@ def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
     model.channels[0].force_remaking_files = False
     next(Path(scene.MiN_cache_path).rglob("*.npz")).unlink()
     assert generate_local_files(model, cached_only=True) is None
+
+
+def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
+    import time
+    from microscopynodes.blender_state.in_memory import StreamingDataset
+    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+
+    scene, _ = reload_scene
+    scene.frame_set(0)
+    model = parse_blender_ui()
+    stream = StreamingDataset(bpy.context, model)
+    stream.begin_load(None, model)
+    deadline = time.monotonic() + 30
+    while not stream.refresh():
+        assert time.monotonic() < deadline
+        time.sleep(.005)
+    assert scene.MiN_reload is None and not _streams
+    assert stream.channels[0].values is not None
+
+    with monkeypatch.context() as patch:
+        patch.setattr("microscopynodes.io.multiscale.Plan.read",
+                      lambda *args: pytest.fail("Re-read the staged volume"))
+        Dataset().set_state(model, pending_stream=stream)
+    bpy.context.view_layer.update()
+    assert _streams == [stream] and stream.holder == scene.MiN_reload
+    np.testing.assert_allclose(stream.holder.matrix_world, stream.placement, atol=1e-6)
+    assert stream.channels[0].values is None
+    scene.frame_set(2)
+    assert stream.channels[0].key[0] == 2
 
 
 def test_cancel_pending_ram_load(reload_scene):

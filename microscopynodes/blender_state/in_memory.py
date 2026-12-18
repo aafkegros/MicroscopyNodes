@@ -160,6 +160,7 @@ class ChannelStream:
 class StreamingDataset:
     def __init__(self, context, model):
         self.scene, self.window = context.scene, context.window
+        self.holder_uid = None
         self.slice_cube = None
         self.registration = next(streams.registrations)
         self.reader = streams.pool.reader
@@ -182,24 +183,16 @@ class StreamingDataset:
     def begin_load(self, holder, model):
         """Plan without changing an existing holder or creating a placeholder."""
         self.holder = holder
-        self.deadline = time.monotonic() + 120
         self.frame_start, self.frame_end = dataset_frame_bounds(model)
         if holder is None:
             from .scene import Scene
             scene = Scene(self.scene)
             scene.resolve_auto_import_scale(model)
-            scale = float(model.channels[0].data.unit) / scene.output_scale
+            scale, offset = scene.scene_model.import_placement(
+                model.channels[0].data.unit, model.intermediate_bbox[2])
             self.placement = Matrix.Scale(scale, 4)
-            extent = model.intermediate_bbox[2] * scale
-            self.placement.translation = -np.asarray(scene.scene_model.import_transform) * extent
-        self.poll_load()
-
-    def poll_load(self):
-        if time.monotonic() >= self.deadline:
-            raise TimeoutError("Timed out loading the initial volume data")
-        self._plan_channels()
-        self._poll_reads()
-        return all(c.pending is None for c in self.channels)
+            self.placement.translation = offset
+        self.refresh()
 
     def cancel_load(self):
         streams.pool.release(self)
@@ -208,18 +201,6 @@ class StreamingDataset:
             self.reader.configure(streams.pool.limits)
         else:
             streams.pool.close()
-
-    def prepare(self, holder):
-        self.holder = holder
-        if all(c.values is not None for c in self.channels):
-            # Recheck the evaluated transform and animation after attachment.
-            self.last_budget = None
-            return
-        bpy.context.view_layer.update()
-        # Read before committing to the mesh so a failed read leaves the
-        # current holder and reader intact.
-        self._plan_channels()
-        self._read_now(remote_initial=self.remote)
 
     def attach(self, dataset):
         self.scene_uid = self.scene.session_uid
@@ -323,21 +304,34 @@ class StreamingDataset:
             channel.apply(key, plan, next(volumes) if plan is not None else None)
             channel.pending = None
 
-    def _read_now(self, *, remote_initial=False):
+    def _read_now(self):
         """Renders and background imports must finish before Blender continues."""
         streams.pool.release(self)
         batch, reads = self._batch()
-        if remote_initial and reads:
+        if self.holder_uid is None and self.remote and reads:
             results = streams.pool.read_initial(self, reads)
         else:
             results = (plan.read(frame, BlockCache(), 0) for plan, frame, _ in reads)
         self._apply_batch(batch, results)
 
-    def pump(self):
-        """Commit a complete viewport update, retrying any interrupted Blender write."""
-        self._poll_reads()
-        if not any(c.pending is not None for c in self.channels):
+    def refresh(self, *, interactive=True, budget=None, render_graph=None):
+        self._plan_channels(budget=budget, render_graph=render_graph)
+        return self.pump(interactive=interactive)
+
+    def pump(self, *, interactive=True):
+        """Stage a complete batch. Only attached streams can update the holder."""
+        if interactive:
+            self._poll_reads()
+            if any(c.pending is not None for c in self.channels):
+                return False
+        else:
+            self._read_now()
+        if self.holder_uid is not None:
             self.store_volume_data()
+        elif interactive:
+            # Recheck the final placement and animation when the holder is attached.
+            self.last_budget = None
+        return True
 
     def _poll_reads(self):
         reader = self.reader
@@ -403,14 +397,6 @@ class StreamingDataset:
         except ValueError:
             # A zero scale has no inverse. Keep the view readable during edits.
             return None
-
-    def refresh(self, *, interactive, budget=None, render_graph=None):
-        self._plan_channels(budget=budget, render_graph=render_graph)
-        if interactive:
-            self.pump()
-        else:
-            self._read_now()
-            self.store_volume_data()
 
     def _plan_channels(self, *, budget=None, render_graph=None):
         prefs = addon_preferences()

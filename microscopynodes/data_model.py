@@ -382,6 +382,11 @@ class SceneModel(BaseModel):
     output_scale: float # conversion factor for blender scales
     import_transform: Tuple[float, float, float] = (0.5, 0.5, 0.0) # offset from world origin in inferred bbox
 
+    def import_placement(self, input_scale, extents):
+        """Scale and origin offset before any user edits to the holder."""
+        scale = float(input_scale) / self.output_scale
+        return scale, -np.asarray(self.import_transform) * (np.asarray(extents) * scale)
+
     @field_validator("output_scale", mode="before")
     def parse_output_scale(cls, v):
         return cls.output_scale_value(v)

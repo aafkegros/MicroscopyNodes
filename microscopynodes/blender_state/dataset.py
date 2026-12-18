@@ -81,14 +81,16 @@ class Dataset():
                 if update_settings or initialize:
                     self.scene.update_dataset_scale(self, dataset_model)
                 if stream is not None:
-                    stream.prepare(min_obj.object)
+                    stream.holder = min_obj.object
+                    if pending_stream is None:
+                        bpy.context.view_layer.update()
+                        stream.refresh(interactive=False)
                 min_obj.enable_packed_volume_data(stream is not None)
                 if stream is not None:
                     stream.store_volume_data()
                 if not initialize:
                     from .streams import detach_stream
-                    detach_stream(min_obj.object, replacing=stream is not None,
-                                  keep_reader=pending_stream is not None or (stream is not None and stream.remote))
+                    detach_stream(min_obj.object, replacing=stream is not None)
             elif not update_settings:
                 # New representations still need their data links on data-only reloads.
                 if initialize:
