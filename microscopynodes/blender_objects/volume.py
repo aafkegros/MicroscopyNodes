@@ -10,8 +10,6 @@ from ..min_nodes.shader_nodes.nodeMicroscopyShading import microscopy_shading_no
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch, volume_alpha_node
 
 
-NR_HIST_BINS = 2**16
-
 class VolumeObject(ChannelObject):
     min_type = min_keys.VOLUME
     shader_y_step = 750
@@ -55,15 +53,6 @@ class VolumeObject(ChannelObject):
 
         self.add_channel_to_bundle(ch, masked_grid, "FLOAT")
         self.frame_gn_nodes([import_node, affine_node, mask_grid])
-        return
-
-    def update_import_node(self, import_node, file_constructors, ch):
-        super().update_import_node(import_node, file_constructors, ch)
-        metadata = ch.files_for(self.min_type).metadata
-        ch_to_node = {"VDB Maximum":"vdb_max","VDB Minimum":"vdb_min", "Original Maximum":"data_max"}
-        for key, val in ch_to_node.items():
-            import_node.inputs.get(key).default_value = metadata[val]
-        import_node.inputs.get('Grid Name').default_value = 'data' # TEMPORARY
         return
 
     def infer_visibility(self):
@@ -144,22 +133,26 @@ class VolumeObject(ChannelObject):
             histmap.curves[0].points[ix].handle_type = 'VECTOR'
         return histnode
 
+    def update_histogram(self, ch, histogram):
+        nodes = self.object.data.materials[0].node_tree.nodes
+        old = nodes.get(f'[Histogram_{ch.identifier}]')
+        if old is not None:
+            new = self.draw_histogram(nodes, old.location, old.width, histogram)
+            name = old.name
+            new.label, new.parent = old.label, old.parent
+            nodes.remove(old)
+            new.name = name
+
     def update_material(self, mat, ch):
         nodes = mat.node_tree.nodes
-        metadata = ch.files_for(self.min_type).metadata
+        metadata = ch.import_for(self.min_type).metadata
 
         color_lut = nodes.get(f'[color_lut_{ch.identifier}]')
         if color_lut is not None:
             set_color_ramp_from_ch(ch, color_lut)
 
         if metadata:
-            histnode = nodes.get(f'[Histogram_{ch.identifier}]')
-            if histnode is not None:
-                new_histnode = self.draw_histogram(nodes, histnode.location, histnode.width, metadata['histogram'])
-                new_histnode.name = histnode.name
-                new_histnode.label = histnode.label
-                new_histnode.parent = histnode.parent
-                nodes.remove(histnode)
+            self.update_histogram(ch, metadata["histogram"])
 
         microscopy_shading = nodes.get(f'[microscopy_shading_{ch.identifier}]')
         if microscopy_shading is not None:
@@ -168,7 +161,7 @@ class VolumeObject(ChannelObject):
 
     def init_channel_shader(self, mat, ch):
         mat.use_nodes = True
-        metadata = ch.files_for(self.min_type).metadata
+        metadata = ch.import_for(self.min_type).metadata
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
         y_offset = -self.shader_y_step * ch.data.ix

@@ -6,7 +6,6 @@ class ArrayOption(bpy.types.PropertyGroup):
     x_size: bpy.props.FloatProperty()
     y_size: bpy.props.FloatProperty()
     z_size: bpy.props.FloatProperty()
-    is_rescaled: bpy.props.BoolProperty(default=False)
     icon: bpy.props.StringProperty()
     ui_text: bpy.props.StringProperty()
     description: bpy.props.StringProperty()
@@ -28,9 +27,6 @@ class ArrayOption(bpy.types.PropertyGroup):
     def set_shape(self, shape):
         self.shape_str = "|".join([str(int(dim)) for dim in shape])
 
-    def scale(self):
-        return [1, 1, 1]
-
     def from_dataset(self, dataset_model, identifier=0, axes_order=None):
         channel_data = dataset_model.channels[0].data
         axes_order = axes_order or channel_data.axes_order
@@ -47,7 +43,6 @@ class ArrayOption(bpy.types.PropertyGroup):
         self.x_size = float(affine[0][0])
         self.y_size = float(affine[1][1])
         self.z_size = float(affine[2][2])
-        self.is_rescaled = _is_rescaled(channel_data)
         self.path = dataset_model.name or ""
         self.set_shape(shape)
         self.human_size = _human_dataset_size(dataset_model)
@@ -59,21 +54,42 @@ class ArrayOption(bpy.types.PropertyGroup):
         if self.path:
             self.ui_text = f"{self.path}: {self.ui_text}"
         self.description = "Native dataset option."
-        self.icon = 'VOLUME_DATA' if self.is_rescaled else 'OUTLINER_OB_VOLUME'
+        self.icon = 'VIEW_ORTHO'
         return self
+
+
+DYNAMIC = "DYNAMIC"
+
+
+def default_scale(scene):
+    if scene.MiN_cache_option == "IN_RAM":
+        return DYNAMIC
+    return str(len(scene.MiN_array_options) - 1)
+
+
+def selected_index(scene, count):
+    selection = scene.MiN_selected_array_option
+    if selection == DYNAMIC:
+        return 0  # Native OME-Zarr levels are ordered finest first.
+    return int(selection) if selection.isdigit() and int(selection) < count else count - 1
 
 
 def selected_array_option():
     try:
-        return bpy.context.scene.MiN_array_options[int(bpy.context.scene.MiN_selected_array_option)]
+        scene = bpy.context.scene
+        return scene.MiN_array_options[selected_index(scene, len(scene.MiN_array_options))]
     except (IndexError, ValueError):
         return None
 
 
 def get_array_options(scene, context):
-    if len(context.scene.MiN_array_options) == 0:
+    if not scene.MiN_array_options:
         return [('0', '', '', '', 0)]
-    return [
+    items = []
+    if scene.MiN_cache_option == "IN_RAM":
+        items.append((DYNAMIC, "Dynamic Data Scale", "Choose a level using the view and RAM limit", "VIEW_PERSPECTIVE", -1))
+    # Keep stored numeric IDs stable when Dynamic is hidden.
+    return items + [
         (
             str(ix),
             option.ui_text,
@@ -81,16 +97,13 @@ def get_array_options(scene, context):
             option.icon,
             ix,
         )
-        for ix, option in enumerate(context.scene.MiN_array_options)
+        for ix, option in enumerate(scene.MiN_array_options)
     ]
 
 
 def _human_dataset_size(dataset_model):
     return _human_size(sum(_channel_size_bytes(channel) for channel in dataset_model.channels))
 
-
-def _is_rescaled(channel_data):
-    return tuple(channel_data.min_rescale_xyz) != (1.0, 1.0, 1.0)
 
 
 def _channel_size_bytes(channel_model):

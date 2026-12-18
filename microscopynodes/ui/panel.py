@@ -3,6 +3,7 @@ import textwrap
 import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
+from .gui_to_data_model import get_cache_dir
 from .preferences import addon_preferences
 
 def wrapped(text, width, ui_scale):
@@ -35,17 +36,15 @@ class TIFLoadPanel(bpy.types.Panel):
         row.prop(bpy.context.scene, 'MiN_input_file', text= '')
         row.operator("microscopynodes.select_path", text="", icon='FILEBROWSER')
 
-        
-        
-        if bpy.context.scene.MiN_selected_array_option != "" and len(bpy.context.scene.MiN_array_options) != 0:
+        prefs = addon_preferences(context)
+        option = selected_array_option()
+        storage = scn.MiN_cache_option if scn.MiN_enable_ui and option is not None else None
+        if option is not None:
             row = source_col.row(align=True)
-            row.prop(bpy.context.scene, 'MiN_selected_array_option')
-            row.enabled = True
-            if len(bpy.context.scene.MiN_array_options) == 0:
-                row.enabled = False
-            if selected_array_option().is_rescaled:
-                row.prop(bpy.context.scene, 'MiN_pixel_sizes_are_rescaled', icon="FIXED_SIZE", icon_only=True)
-            # col.menu(menu='SCENE_MT_ArrayOptionMenu', text=selected_array_option().ui_text)
+            row.prop(scn, "MiN_selected_array_option", text="")
+            if storage:
+                row.prop(scn, "MiN_cache_option", text="")
+
         source_col.enabled = data_inputs_enabled
         
         
@@ -62,13 +61,8 @@ class TIFLoadPanel(bpy.types.Panel):
             size_fields = [("x", "MiN_x_size"), ("y", "MiN_y_size")]
         size_fields.append(("z", "MiN_z_size"))
 
-        option = selected_array_option()
-        rescaled = option is not None and option.is_rescaled and scn.MiN_pixel_sizes_are_rescaled
         for axis, prop in size_fields:
-            label = f"{axis} pixel size"
-            if rescaled:
-                label = f"{option.path} {label}" if option.path else f"{label} (after rescaling)"
-            col1.label(text=f"{label}:")
+            col1.label(text=f"{axis} pixel size:")
             row = col2.row(align=True)
             row.prop(scn, prop, emboss=True)
             row.prop(scn, "MiN_unit", emboss=False)
@@ -98,7 +92,10 @@ class TIFLoadPanel(bpy.types.Panel):
         row.label(text="", icon='FILE_REFRESH')
         row.prop(bpy.context.scene, 'MiN_reload', icon="OUTLINER_OB_MESH")
         if reload_object_is_valid:
-            row.prop(bpy.context.scene, 'MiN_load_with_mask', icon="HIDE_OFF")
+            if storage and storage != "IN_RAM":
+                mask = row.row(align=True)
+                mask.enabled = data_inputs_enabled
+                mask.prop(scn, 'MiN_load_with_mask', icon="HIDE_OFF")
             row.prop(bpy.context.scene, 'MiN_update_data', icon="FILE")
             row.prop(bpy.context.scene, 'MiN_update_settings', icon="MATERIAL_DATA")
         row.enabled = scn.MiN_enable_ui
@@ -118,14 +115,18 @@ class TIFLoadPanel(bpy.types.Panel):
             action.operator("microscopynodes.load", text="Reload")
         action.enabled = wm.MiN_load_running or scn.MiN_enable_ui
 
-        if scn.MiN_progress_str and not (wm.MiN_load_running or scn.MiN_enable_ui):
-            # Loading failed. Show the message in full, a disabled field would truncate it.
+        from ..blender_state import streams
+        show_restart = storage == "IN_RAM" and streams.can_restart_reader(context)
+        stopped = not wm.MiN_load_running and streams.reader_stopped()
+        if scn.MiN_progress_str and not wm.MiN_load_running and (
+                not scn.MiN_enable_ui or scn.MiN_progress_str.startswith(("RAM error:", "Error loading:"))):
+            # Errors can outlive a load while the previous dataset stays active.
             error = layout.column(align=True)
             error.alert = True
             for ix, line in enumerate(wrapped(scn.MiN_progress_str, context.region.width, context.preferences.system.ui_scale)):
                 error.label(text=line, icon="ERROR" if ix == 0 else "BLANK1")
         else:
-            action.prop(context.scene, 'MiN_progress_str', emboss=False)
+            action.prop(scn, 'MiN_progress_str', emboss=False)
 
         box = layout.box()
         on_load_split = box.split(factor=0.17, align=True)
@@ -171,18 +172,40 @@ class TIFLoadPanel(bpy.types.Panel):
         )
         on_load_split.enabled = settings_inputs_enabled
 
-        row = box.row(align=True)
-        row.label(text="Data Storage:", icon="FILE_FOLDER")
-        row.prop(addon_preferences(context), 'cache_option', text="", icon="NONE", emboss=True)
-        row.enabled = data_inputs_enabled
+        if storage == "IN_RAM" and data_inputs_enabled and any(ch.labelmask for ch in scn.MiN_channelList):
+            box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
 
-        if addon_preferences().cache_option == 'PATH':
-            row = box.row()
-            row.prop(addon_preferences(context), 'cache_path', text="")
-            row.enabled = data_inputs_enabled
-        if addon_preferences().cache_option == 'WITH_PROJECT' and bpy.path.abspath('//') == '':
-            row = box.row()
-            row.label(text = "Don't forget to save your blend file :)")
+        if storage:
+            row = layout.split(factor=0.17, align=True)
+            row.label(text="Cache:")
+            if storage == "IN_RAM":
+                settings = row.row(align=True)
+                controls = settings.row(align=True)
+                controls.enabled = data_inputs_enabled
+                controls.prop(prefs, "ram_limit_mib")
+                controls.prop(prefs, "ram_slice_cube", text="", icon="SURFACE_NCURVE", toggle=True)
+                if show_restart:
+                    restart = settings.row(align=True)
+                    restart.alert = stopped
+                    restart.operator("microscopynodes.restart_reader", text="", icon="FILE_REFRESH")
+                if wm.MiN_load_running:
+                    layout.label(text="Loading…")
+                elif stopped:
+                    layout.label(text="RAM reader stopped · Restart above", icon="ERROR")
+                elif scn.MiN_ram_status:
+                    status = scn.MiN_ram_status
+                    icon = 'TIME' if status.startswith("Loading") else 'CHECKMARK'
+                    layout.label(text=status, icon=icon)
+            elif storage == "PATH":
+                row.prop(scn, "MiN_cache_path", text="")
+            elif storage == "WITH_PROJECT" and not bpy.data.is_saved:
+                row.label(text="Save the .blend file first", icon='ERROR')
+            else:
+                row.label(text=get_cache_dir())
+            row.enabled = data_inputs_enabled or show_restart
+
+        if stopped and not show_restart:
+            layout.operator("microscopynodes.restart_reader", text="RAM reader stopped · Restart", icon="FILE_REFRESH")
 
         row = layout.row(align=True)
         row.label(text="", icon='CON_SIZELIKE')

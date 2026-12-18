@@ -17,19 +17,24 @@ def _json_safe(value):
     return value
 
 
-class ChannelFilesModel(BaseModel):
+class ChannelImportModel(BaseModel):
+    """Node inputs and display metadata for one representation of a channel."""
     constructors: List[Dict[str, Any]] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def file_backed(self):
+        return bool(self.constructors) and "template_str" in self.constructors[0]
 
     @field_serializer("metadata", when_used="json")
     def serialize_metadata(self, metadata):
         return _json_safe(metadata)
 
 
-class GeneratedChannelFilesModel(BaseModel):
-    volume: ChannelFilesModel = Field(default_factory=ChannelFilesModel)
-    surface: ChannelFilesModel = Field(default_factory=ChannelFilesModel)
-    labelmask: ChannelFilesModel = Field(default_factory=ChannelFilesModel)
+class GeneratedImportsModel(BaseModel):
+    volume: ChannelImportModel = Field(default_factory=ChannelImportModel)
+    surface: ChannelImportModel = Field(default_factory=ChannelImportModel)
+    labelmask: ChannelImportModel = Field(default_factory=ChannelImportModel)
 
     def for_type(self, min_type):
         return getattr(self, min_type.name.lower())

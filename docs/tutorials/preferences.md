@@ -8,8 +8,6 @@ You can find these under `Edit > Preferences > Add-ons > Microscopy Nodes`.
 
 Here we get multiple options for defaults and settings:
 
-- Default "Path"
-  > The cache path that is set if the [load option](./2_loading_data.md#5-extra-import-settings-optional) `Path` is selected   
 - Default "Temporary"
   > The cache path that is generated when [load option](./2_loading_data.md#5-extra-import-settings-optional) `Temporary` is selected   
 - Default channels + channel number

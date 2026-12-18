@@ -1,12 +1,14 @@
-import importlib.util
-import os
+import asyncio
 from pathlib import Path
-from urllib.parse import unquote_to_bytes, urljoin
+from urllib.parse import urljoin
 
 import clearscale as cs
 import numpy as np
+import dask.array as da
 import zarr
+from zarr.core.sync import sync
 
+from .source_array import open_zarr_group
 from ..data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel
 from ..handle_blender_structs.progress_handling import log
 from ..handle_blender_structs.units import unit_value
@@ -20,6 +22,20 @@ class OmeZarrLoadError(ValueError):
     """The zarr group does not hold a valid OME-Zarr image that can be loaded."""
 
 
+def remote_zarr(path):
+    return str(path).startswith(("https://", "http://", "s3://")) and ".zarr" in str(path)
+
+
+async def _open_levels(group, paths):
+    # Zarr's own loop overlaps metadata requests. The caller waits for all levels.
+    arrays = await asyncio.gather(*(
+        zarr.api.asynchronous.open_array(store=group.store, path=path, mode="r",
+                                         zarr_format=group.metadata.zarr_format)
+        for path in paths
+    ))
+    return {path: zarr.Array(array) for path, array in zip(paths, arrays)}
+
+
 class ZarrLoader:
     """Create DatasetModels for OME-Zarr inputs.
 
@@ -31,8 +47,8 @@ class ZarrLoader:
 
     suffixes = ['.zarr']
 
-    def native_options(self, input_file, axes_order=None, unit=None, **data_kwargs):
-        metadata = self.metadata(input_file)
+    def native_options(self, input_file, axes_order=None, unit=None, metadata=None, **data_kwargs):
+        metadata = metadata or self.metadata(input_file)
         axes_order = axes_order or metadata["axes_order"]
         unit = unit_value(unit if unit is not None else metadata["unit"])
 
@@ -42,12 +58,13 @@ class ZarrLoader:
             channel_count = array.shape[axes_order.find('c')] if 'c' in axes_order else 1
             data_axes_order = axes_order.replace('c', '')
 
+            lazy = da.from_zarr(array)
             channels = []
             for ch_ix in range(channel_count):
                 channels.append(ChannelModel(
                     cache_path="",
                     source_name=self._channel_name(metadata["ch_names"], ch_ix),
-                    data=ChannelDataModel(
+                    data=ChannelDataModel.model_validate(dict(
                         dataset_resolution=option["identifier"],
                         ix=ch_ix,
                         axes_order=data_axes_order,
@@ -57,7 +74,7 @@ class ZarrLoader:
                         unit=unit,
                         source=str(input_file),
                         **data_kwargs,
-                    ),
+                    ), context={"source_array": lazy}),
                     viz=ChannelVizModel(ix=ch_ix),
                 ))
 
@@ -90,17 +107,7 @@ class ZarrLoader:
             return option["array"]
         return self.open_zarr(option["store"])[option["path"]]
 
-    def open_zarr(self, uri):
-        if uri.startswith("file:"):
-            uri = os.fsdecode(unquote_to_bytes(uri))
-        uri = str(uri)
-        store = _s3_store(uri) if uri.startswith("s3://") else uri
-        try:
-            return zarr.open_group(store, mode='r')
-        except ModuleNotFoundError as e:
-            if "fsspec" not in str(e):
-                raise
-            raise ModuleNotFoundError(f"Could not import fsspec dependency ({_fsspec_info()})") from e
+    open_zarr = staticmethod(open_zarr_group)
 
     def parse_zattrs(self, uri):
         group = self.open_zarr(uri)
@@ -108,8 +115,16 @@ class ZarrLoader:
         zarrays = {}
 
         def array_shape(path):
-            """Callback to cache zarray handles while from_attrs uses them to obtain array shapes"""
-            zarrays[path] = zarr.open_array(store=group.store, path=path)
+            # Fetch just the pyramid that clearscale is requesting.
+            if path not in zarrays and remote_zarr(uri):
+                attrs = group.attrs.get("ome", group.attrs)
+                for scale in attrs.get("multiscales", []):
+                    paths = [d["path"] for d in scale["datasets"]]
+                    if path in paths:
+                        zarrays.update(sync(_open_levels(group, paths)))
+                        break
+            if path not in zarrays:
+                zarrays[path] = zarr.open_array(store=group.store, path=path, mode="r")
             return zarrays[path].shape
 
         multiscale = _loadable_multiscale(cs.OmeZarrGroup.from_attrs(group.attrs, shape_source=array_shape))
@@ -139,8 +154,6 @@ class ZarrLoader:
                 "array": zarray,
                 "shape": zarray.shape,
             }
-            if np.issubdtype(zarray.dtype, np.floating):
-                log("Floating point arrays cannot be loaded lazily, will use a lot of RAM")
             options.append(option)
 
         return file_globals, options
@@ -198,24 +211,3 @@ def append_uri(uri, append):
     if uri[-1] != '/':
         uri += "/"
     return urljoin(uri, append)
-
-
-def _s3_store(uri):
-    try:
-        import s3fs
-    except ModuleNotFoundError as e:
-        raise ModuleNotFoundError(f"s3 zarr requires s3fs ({_fsspec_info()})") from e
-    return s3fs.S3Map(root=uri, s3=s3fs.S3FileSystem(anon=True), check=False)
-
-
-def _fsspec_info():
-    try:
-        import fsspec
-    except ModuleNotFoundError:
-        return "missing"
-
-    chained = importlib.util.find_spec("fsspec.implementations.chained") is not None
-    return (
-        f"{getattr(fsspec, '__version__', 'unknown')} "
-        f"at {getattr(fsspec, '__file__', 'unknown')}, chained={chained}"
-    )

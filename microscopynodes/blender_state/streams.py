@@ -1,0 +1,222 @@
+"""Blender timers, shared reader and budgets for active RAM imports."""
+from itertools import count
+import time
+import traceback
+
+import bpy
+
+from ..io.reader_process import ReaderPool
+from ..ui.preferences import addon_preferences
+
+
+_streams = []
+registrations = count(1)
+pool = ReaderPool()
+
+
+def register(stream):
+    _streams.append(stream)
+    _refresh_scene(stream.scene, budget_only=True)
+    _ensure_timer()
+    if _frame_changed not in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.append(_frame_changed)
+    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if _history_changed not in handlers:
+            handlers.append(_history_changed)
+    if stop_streams not in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.append(stop_streams)
+
+
+def _ensure_timer():
+    if not bpy.app.background and not bpy.app.timers.is_registered(_poll):
+        bpy.app.timers.register(_poll, first_interval=0.05)
+
+
+def can_restart_reader(context):
+    # A stalled reader may still have a live process and a registered timer.
+    return bool(_streams) and not context.window_manager.MiN_load_running
+
+
+def reader_stopped():
+    return bool(_streams) and (pool.reader.stopped or (
+        not bpy.app.background and not bpy.app.timers.is_registered(_poll)))
+
+
+def restart_reader():
+    """Keep the displayed grids and replan interrupted reads on the next tick."""
+    _ensure_timer()
+    if pool.owner is not None:
+        pool.release(pool.owner)
+    pool.reader.restart()
+    for stream in _streams:
+        stream.retrying_read = False
+        for channel in stream.channels:
+            channel.last_view = channel.error = None
+
+
+def _history_changed(*_):
+    # Defer Blender data access until the next refresh.
+    for stream in _streams:
+        stream.needs_rebind = True
+
+
+def budget_for(stream):
+    # Count the replacement once, before committing changes to its holder.
+    others = [s for s in _streams if s.holder != stream.holder]
+    return _budgets([*others, stream])[stream]
+
+
+def _budgets(streams):
+    """Split the shared limit by dataset, then by visible channel."""
+    counts = {s: sum(c.visible for c in s.channels) for s in streams}
+    share = (addon_preferences().ram_limit_mib << 20) // max(1, sum(bool(n) for n in counts.values()))
+    return {s: share // n if n else 0 for s, n in counts.items()}
+
+
+def _rebalance():
+    budgets = _budgets(_streams)
+    pool.configure({
+        s.registration: {c.channel.data.ix: budget // 4 for c in s.channels if c.visible}
+        for s, budget in budgets.items()
+    })
+    return budgets
+
+
+def _poll():
+    if not bpy.app.is_job_running("RENDER"):
+        try:
+            _refresh_scene(bpy.context.scene)
+        except Exception:
+            # Blender unregisters timers that let an exception escape.
+            traceback.print_exc()
+            return 1. if _streams else None
+    if _streams:
+        now = time.monotonic()
+        if pool.reader.buffer is not None or pool.waiting or any(s.fast_until > now for s in _streams):
+            return .01
+        return .04
+    return None
+
+
+def _frame_changed(scene, depsgraph=None):
+    # Blender evaluates a render graph even for a still at the current frame.
+    # Its animated camera and holder can differ from the viewport graph.
+    if depsgraph is not None and depsgraph.mode == "RENDER":
+        _refresh_scene(scene, render_graph=depsgraph)
+    elif bpy.app.background and not bpy.app.is_job_running("RENDER"):
+        _refresh_scene(scene)
+    # In the UI the timer reads the evaluated holder and commits samples
+    # after Blender finishes changing frames, including for instant cache hits.
+
+
+def _loaded_scale(channels):
+    """Report the applied levels, even while the next view is pending."""
+    channels = [c for c in channels if c.enabled]
+    if not channels or all(c.scale_label is None for c in channels):
+        return ""
+    levels = [c.scale_label or "…" for c in channels]
+    if len(set(levels)) == 1:
+        return levels[0]
+    return ", ".join(f"{c.channel.name}: {level}" for c, level in zip(channels, levels))
+
+
+def _refresh_failed(stream, error):
+    pool.release(stream)
+    if isinstance(error, ReferenceError):
+        _streams.remove(stream)
+        return
+    # Planning, histogram and mesh failures can happen without a pending read.
+    pending = [c for c in stream.channels if c.pending is not None]
+    for channel in pending or stream.channels:
+        channel.pending = None
+        channel.error = str(error) or type(error).__name__
+
+
+def _refresh_scene(scene, *, budget_only=False, render_graph=None):
+    for stream in list(_streams):
+        try:
+            if stream.needs_rebind:
+                pool.release(stream)
+                if stream.rebind():
+                    continue
+            elif (stream.scene.objects.get(stream.holder.name) == stream.holder and
+                    (not stream.window or stream.window in bpy.context.window_manager.windows[:])):
+                continue
+        except (ReferenceError, AttributeError, KeyError):
+            pass
+        _streams.remove(stream)
+        pool.release(stream)
+
+    interactive = not bpy.app.background and render_graph is None
+    ready = []
+    for stream in list(_streams):
+        if stream.scene != scene:
+            pool.release(stream)
+            continue
+        try:
+            if stream.prepare_view(render_graph):
+                ready.append(stream)
+        except Exception as error:
+            _refresh_failed(stream, error)
+
+    budgets = _rebalance()
+    for stream in ready:
+        if budget_only and stream.last_budget == budgets[stream]:
+            continue
+        try:
+            stream.refresh(interactive=interactive,
+                           budget=budgets[stream], render_graph=render_graph)
+        except Exception as error:
+            _refresh_failed(stream, error)
+
+    channels = [c for s in _streams if s.scene == scene for c in s.channels]
+    error = next((c.error for c in channels if c.error), None)
+    loading = any(c.pending is not None for c in channels)
+    selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
+    if any(s.retrying_read for s in _streams if s.scene == scene):
+        message = "Reader exited · retrying…"
+    elif pool.reader.stopped and channels:
+        message = "Reader stopped · restart next to slice culling"
+    elif loading:
+        message = selected.loading_status() if selected else "Loading…"
+    else:
+        message = _loaded_scale(selected.channels) if selected else ""
+    if scene.MiN_ram_status != message:
+        scene.MiN_ram_status = message
+
+    # Only update our own errors. Other logs belong to the import operator.
+    current = scene.MiN_progress_str
+    if not current or current.startswith("RAM error:"):
+        log = f"RAM error: {error}" if error else ""
+        if current != log:
+            scene.MiN_progress_str = log
+    if not _streams:
+        stop_streams()
+
+
+def detach_stream(holder, *, replacing=False):
+    """Stop only this holder's reader, including any unfinished batch."""
+    for stream in list(_streams):
+        if stream.holder == holder:
+            _streams.remove(stream)
+            pool.release(stream)
+    if replacing:
+        return  # Registration rebalances the shared reader, including its caches.
+    if not _streams:
+        bpy.context.scene.MiN_ram_status = ""
+        stop_streams()
+    else:
+        _refresh_scene(bpy.context.scene, budget_only=True)
+
+
+def stop_streams(*_):
+    _streams.clear()
+    pool.close()
+    if bpy.app.timers.is_registered(_poll):
+        bpy.app.timers.unregister(_poll)
+    for handlers, callback in ((bpy.app.handlers.frame_change_post, _frame_changed),
+                               (bpy.app.handlers.undo_post, _history_changed),
+                               (bpy.app.handlers.redo_post, _history_changed),
+                               (bpy.app.handlers.load_pre, stop_streams)):
+        if callback in handlers:
+            handlers.remove(callback)

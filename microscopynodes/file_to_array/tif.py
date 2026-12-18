@@ -19,8 +19,8 @@ class TifLoader:
 
     suffixes = ['.tif', '.TIF', '.tiff', '.TIFF']
 
-    def native_options(self, input_file, axes_order=None, unit=None, **data_kwargs):
-        metadata = self.metadata(input_file)
+    def native_options(self, input_file, axes_order=None, unit=None, metadata=None, **data_kwargs):
+        metadata = metadata or self.metadata(input_file)
         axes_order = axes_order or metadata["axes_order"]
         unit = unit_value(unit if unit is not None else metadata["unit"])
 

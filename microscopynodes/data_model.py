@@ -4,7 +4,7 @@ import numpy as np
 from cmap import Color, Colormap
 from .handle_blender_structs.min_keys import min_keys
 from .handle_blender_structs.units import output_scale_for_import_scale, unit_label_from_value, unit_value
-from .io.artifacts import GeneratedChannelFilesModel, write_mask
+from .io.artifacts import GeneratedImportsModel, write_mask
 
 #######
 #
@@ -82,9 +82,17 @@ class ChannelDataModel(BaseModel):
     source: str  # URI of the data
     internal_path: str | None = None # path inside container sources such as zarr
     min_rescale_xyz: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    _source_chunk_bytes: int = PrivateAttr(default=0)
     _source_array_cache: Any = PrivateAttr(default=None)
     _data_cache: Any = PrivateAttr(default=None) # check if necessary?
     _mask_cache: Any = PrivateAttr(default=None)
+
+    def model_post_init(self, context):
+        # Time-axis validation needs the array shape before the model is returned.
+        if context and context.get("source_array") is not None:
+            data = context["source_array"]
+            self._source_array_cache = data
+            self._source_chunk_bytes = int(np.prod(data.chunksize)) * data.dtype.itemsize
 
     @property
     def mask(self):
@@ -131,16 +139,17 @@ class ChannelDataModel(BaseModel):
             from .file_to_array.source_array import open_source_array
 
             data = open_source_array(self.source, self.internal_path)
+            self._source_chunk_bytes = int(np.prod(data.chunksize)) * data.dtype.itemsize
             data = self._stride_rescale(data)
             self._source_array_cache = data
         return self._source_array_cache
 
-    def _stride_rescale(self, data):
+    def _stride_rescale(self, data, stride=None):
         slices = []
         axes_order = self.source_axes_order or self.axes_order
         for axis in axes_order:
             if axis in "xyz":
-                step = int(self.min_rescale_xyz["xyz".find(axis)])
+                step = int((stride or self.min_rescale_xyz)["xyz".find(axis)])
                 slices.append(slice(None, None, max(step, 1)))
             else:
                 slices.append(slice(None))
@@ -266,7 +275,7 @@ class ChannelModel(BaseModel):
     source_name: str | None = None
     cache_path: str
     force_remaking_files: bool = False
-    generated: GeneratedChannelFilesModel = Field(default_factory=GeneratedChannelFilesModel)
+    generated: GeneratedImportsModel = Field(default_factory=GeneratedImportsModel)
 
     @property
     def identifier(self):
@@ -276,7 +285,7 @@ class ChannelModel(BaseModel):
     def name(self):
         return self.viz.name
 
-    def files_for(self, min_type):
+    def import_for(self, min_type):
         return self.generated.for_type(min_type)
 
     def store_mask(self, mask):
@@ -305,6 +314,10 @@ class DatasetModel(BaseModel):
     channels: Annotated[List[ChannelModel], Field(min_length=1)]
 
     name: str | None = None
+    cache_option: Literal["IN_RAM", "TEMPORARY", "PATH", "WITH_PROJECT"] = "IN_RAM"
+    # User-selected root. ChannelModel.cache_path includes the dataset hash.
+    cache_path: str = ""
+    dynamic_scale: bool = False
     slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER"
 
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
@@ -316,7 +329,7 @@ class DatasetModel(BaseModel):
         for channel in self.channels:
             for min_type in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
                 if getattr(channel.viz, min_type.name.lower(), False):
-                    if not channel.files_for(min_type).constructors:
+                    if not channel.import_for(min_type).file_backed:
                         return False
         return True
 
@@ -368,6 +381,11 @@ class DatasetModel(BaseModel):
 class SceneModel(BaseModel):
     output_scale: float # conversion factor for blender scales
     import_transform: Tuple[float, float, float] = (0.5, 0.5, 0.0) # offset from world origin in inferred bbox
+
+    def import_placement(self, input_scale, extents):
+        """Scale and origin offset before any user edits to the holder."""
+        scale = float(input_scale) / self.output_scale
+        return scale, -np.asarray(self.import_transform) * (np.asarray(extents) * scale)
 
     @field_validator("output_scale", mode="before")
     def parse_output_scale(cls, v):

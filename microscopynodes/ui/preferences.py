@@ -1,6 +1,5 @@
 import bpy
-from bpy.props import StringProperty, BoolProperty, EnumProperty
-from pathlib import Path
+from bpy.props import BoolProperty, EnumProperty
 import tempfile
 from types import SimpleNamespace
 
@@ -68,22 +67,22 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         default="SHADER",
     )
 
-    
-    cache_path: StringProperty(
-        description = 'Only used if cache option is PATH',
-        options = {'TEXTEDIT_UPDATE'},
-        default = str(Path('~', '.microscopynodes').expanduser()),
-        subtype = 'DIR_PATH',
+    ram_limit_mib: bpy.props.IntProperty(
+        name="Shared RAM Limit (MiB)", default=512, min=1, soft_max=8192,
+        description="Shared streaming budget across all RAM datasets and their channels, excluding Blender and GPU allocations",
     )
-    cache_option: bpy.props.EnumProperty(
-        name = "Data storage",
+    ram_slice_cube: BoolProperty(
+        name="Cull by Slice Cube", default=False,
+        description="Only read chunks intersecting each dataset's Slice Cube, in addition to view culling",
+    )
+    ram_view: EnumProperty(
+        name="Culling",
         items=[
-            ("TEMPORARY", "Temporary","See the current temp path in Addon Preferences" ,"", 0),
-            ("PATH", "Path", "","", 1),
-            ("WITH_PROJECT", "With Project","", "", 2),
-        ], 
-        description= "Data is resaved into vdb files (large 32bit volume files) for volumes and isosurfaces, and smaller abc mesh files for labelmasks. Microscopy Nodes does not clean out the files.",
-        default='TEMPORARY',
+            ("AUTO", "Automatic", "Follow the largest 3D viewport while working and the active camera for final renders"),
+            ("CAMERA", "Camera", "Follow the active scene camera"),
+            ("NONE", "Off", "Disable camera and viewport culling"),
+        ],
+        default="AUTO",
     )
 
     channels : bpy.props.CollectionProperty(type=ChannelDescriptor)
@@ -113,8 +112,6 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
     def draw(self, context):
         layout = self.layout
         row = layout.row()
-        row.prop(self, 'cache_path', text='Data storage "Path" default:')
-        row = layout.row()
         row.label(text='Data storage "Temporary" default:')
         row.label(text=tempfile.gettempdir())
         col = layout.column(align=True)
@@ -127,6 +124,7 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         # col.label(text="Transformations upon import:")
         col.prop(self, "surf_resolution")
         col.prop(self, "rescale_trigger_gib")
+        col.prop(self, "ram_view", text="RAM Culling")
         col.prop(self, "invert_color")
         col.prop(self, "always_show_xyz_pixel_sizes")
         row = layout.row()
@@ -149,8 +147,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 extra_channel_slots=2,
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
-                cache_option="TEMPORARY",
-                cache_path=str(Path("~", "microscopynodes_cache").expanduser()),
+                ram_limit_mib=512, ram_view="AUTO", ram_slice_cube=False,
                 channels=[default_channel(ix) for ix in range(8)],
             )
         return DEFAULT_PREFERENCES

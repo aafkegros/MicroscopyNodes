@@ -14,7 +14,7 @@ import tomllib
 toml_path = "microscopynodes/blender_manifest.toml"
 whl_path = "./microscopynodes/wheels"
 pyproject_path = Path("pyproject.toml")
-DEFAULT_BLENDER_PATH = "/Users/oanegros/Documents/blenderBuilds/daily/blender-5.2.0-beta+daily.29232053cf55+v5/Blender/Blender.app/Contents/MacOS/Blender"
+DEFAULT_BLENDER_PATH = "/Users/aafkegros/Applications/Blender Launcher/stable/blender-5.2.6-macos-arm64+lts.7ff2de0bb2c1/Blender.app"
 blender_path = os.environ.get("BLENDER_BIN", shutil.which("blender") or DEFAULT_BLENDER_PATH)
 
 
@@ -159,16 +159,15 @@ def build_extension(split: bool = True) -> None:
     for suffix in [".blend1", ".MNSession"]:
         clean_files(suffix=suffix)
 
+    executable = Path(blender_path).expanduser()
+    if executable.suffix.lower() == ".app":
+        executable = executable / "Contents" / "MacOS" / "Blender"
+
+    command = [str(executable), "--command", "extension", "build"]
     if split:
-        subprocess.run(
-            f"{blender_path} --command extension build"
-            " --split-platforms --source-dir microscopynodes --output-dir .".split(" ")
-        )
-    else:
-        subprocess.run(
-            f"{blender_path} --command extension build "
-            "--source-dir microscopynodes --output-dir .".split(" ")
-        )
+        command.append("--split-platforms")
+    command.extend(["--source-dir", "microscopynodes", "--output-dir", "."])
+    subprocess.run(command, check=True)
 
 
 def build(platform) -> None:

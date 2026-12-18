@@ -1,3 +1,5 @@
+import time
+
 import bpy
 from bpy.types import Operator
 from ..data_model import DatasetModel
@@ -5,7 +7,6 @@ from ..io.local_file_process import LocalFileProcess
 from ..io.generate import generate_local_files
 from ..blender_state import Scene, Dataset
 from .gui_to_data_model import parse_blender_ui
-from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
 from ..handle_blender_structs.progress_handling import clear_progress
 from ..data_model import channel_name_error
 
@@ -41,12 +42,33 @@ def select_post_load_object(context, dataset, previous_active_obj):
             continue
 
 
+def apply_import(context, model, previous, *, holder, update_data, update_settings, pending_stream=None):
+    if not update_data and not update_settings:
+        return {'FINISHED'}
+    scene = Scene.from_blender_ui(context) if update_settings else Scene(context.scene)
+    dataset = Dataset(holder=holder, scene=scene)
+    if holder is not None and dataset.holder is None:
+        raise ValueError("The reload holder is no longer available")
+    clear_progress()
+    dataset.set_state(model, update_data, update_settings, pending_stream=pending_stream)
+    select_post_load_object(context, dataset, previous)
+    if update_settings:
+        context.scene.MiN_overwrite_render_settings = False
+    return {'FINISHED'}
+
+
+def import_options(scene):
+    return dict(holder=scene.MiN_reload, update_data=scene.MiN_update_data,
+                update_settings=scene.MiN_update_settings)
+
+
 class TifLoadOperator(bpy.types.Operator):
-    """ Load a microscopy dataset. Resaves your data into vdb (volume) and abc (mask) formats into Cache Folder"""
+    """ Load a microscopy dataset using the selected storage mode"""
     bl_idname ="microscopynodes.load"
     bl_label = "Load"
 
     _timer = None
+    pending_stream = None
     local_file_process = None
     dataset_model: DatasetModel = None
 
@@ -71,12 +93,23 @@ class TifLoadOperator(bpy.types.Operator):
 
     def _cleanup(self, context):
         self._remove_timer(context)
+        if self.pending_stream is not None:
+            self.pending_stream.cancel_load()
+            self.pending_stream = None
         if self.local_file_process is not None:
             self.local_file_process.close()
             self.local_file_process = None
         context.window_manager.MiN_load_running = False
         context.window_manager.MiN_cancel_load_requested = False
         clear_progress()
+
+    def _failed(self, context, error):
+        self._cleanup(context)
+        if context.scene.MiN_cache_option == "IN_RAM":
+            # Keep a failed replacement visible while the previous stream continues.
+            context.scene.MiN_progress_str = f"Error loading: {error}"
+        self.report({'ERROR'}, str(error))
+        return {'CANCELLED'}
 
     def _read_progress(self, context):
         progress = self.local_file_process.progress()
@@ -86,18 +119,7 @@ class TifLoadOperator(bpy.types.Operator):
     def _finish(self, context):
         self.dataset_model = self.local_file_process.result()
         self._cleanup(context)
-        Scene.from_blender_ui(context)
-        ensure_valid_reload_object(context.scene)
-        dataset = Dataset(holder=context.scene.MiN_reload)
-        dataset.set_state(
-            self.dataset_model,
-            update_data=context.scene.MiN_update_data,
-            update_settings=context.scene.MiN_update_settings,
-        )
-        select_post_load_object(context, dataset, self.prev_active_obj)
-        context.scene.MiN_overwrite_render_settings = False
-        clear_progress()
-        return {'FINISHED'}
+        return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
 
     def modal(self, context, event):
         if context.window_manager.MiN_cancel_load_requested:
@@ -107,21 +129,31 @@ class TifLoadOperator(bpy.types.Operator):
             if context.area is not None:
                 for region in context.area.regions:
                     region.tag_redraw()
-            self._read_progress(context)
-            returncode = self.local_file_process.poll()
-            if returncode is None:
-                return {"RUNNING_MODAL"}
-            if returncode != 0:
-                error = self.local_file_process.error()
-                self._cleanup(context)
-                self.report({'ERROR'}, error)
-                return {'CANCELLED'}
             try:
+                if self.pending_stream is not None:
+                    if context.scene != self.pending_stream.scene:
+                        self._cleanup(context)
+                        return {'CANCELLED'}
+                    if bpy.app.is_job_running("RENDER"):
+                        return {'RUNNING_MODAL'}
+                    if time.monotonic() >= self.load_deadline:
+                        raise TimeoutError("Timed out loading the initial volume data")
+                    if not self.pending_stream.refresh():
+                        return {'RUNNING_MODAL'}
+                    result = apply_import(context, self.dataset_model, self.prev_active_obj,
+                                          pending_stream=self.pending_stream, **self.import_settings)
+                    self.pending_stream = None
+                    self._cleanup(context)
+                    return result
+                self._read_progress(context)
+                returncode = self.local_file_process.poll()
+                if returncode is None:
+                    return {"RUNNING_MODAL"}
+                if returncode != 0:
+                    raise RuntimeError(self.local_file_process.error())
                 return self._finish(context)
             except Exception as error:
-                self._cleanup(context)
-                self.report({'ERROR'}, str(error))
-                return {'CANCELLED'}
+                return self._failed(context, error)
         if event.type in {'RIGHTMOUSE', 'ESC'}:  # Cancel
             self._cleanup(context)
             return {'CANCELLED'}
@@ -133,20 +165,30 @@ class TifLoadOperator(bpy.types.Operator):
         wm = context.window_manager
         try:
             self.dataset_model = parse_blender_ui()
+            # A modal export can finish after the panel selection changed.
+            self.import_settings = import_options(context.scene)
             self.prev_active_obj = context.active_object
-            package_name = __package__.rsplit(".ui", 1)[0]
-            self.local_file_process = LocalFileProcess(
-                self.dataset_model,
-                blender_binary=bpy.app.binary_path,
-                package_name=package_name,
-            )
+            ram = self.dataset_model.cache_option == "IN_RAM"
+            if (not self.import_settings["update_data"] or (ram and bpy.app.background)
+                    or (not ram and generate_local_files(self.dataset_model, cached_only=True) is not None)):
+                return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
+            if ram:
+                from ..blender_state.in_memory import StreamingDataset
+                self.pending_stream = StreamingDataset(context, self.dataset_model)
+                self.load_deadline = time.monotonic() + 120
+                self.pending_stream.begin_load(self.import_settings["holder"], self.dataset_model)
+                clear_progress()
+            else:
+                self.local_file_process = LocalFileProcess(
+                    self.dataset_model,
+                    blender_binary=bpy.app.binary_path,
+                    package_name=__package__.rsplit(".ui", 1)[0],
+                )
         except Exception as error:
-            self._cleanup(context)
-            self.report({'ERROR'}, str(error))
-            return {'CANCELLED'}
+            return self._failed(context, error)
         context.window_manager.MiN_cancel_load_requested = False
         context.window_manager.MiN_load_running = True
-        self._timer = wm.event_timer_add(0.1, window=context.window)
+        self._timer = wm.event_timer_add(0.02 if ram else 0.1, window=context.window)
         wm.modal_handler_add(self)
         return {'RUNNING_MODAL'}
 
@@ -155,7 +197,7 @@ class TifLoadOperator(bpy.types.Operator):
 
 
 class TifLoadCancelOperator(bpy.types.Operator):
-    """Cancel resaving the microscopy dataset to local cache files [Esc]"""
+    """Cancel the current load [Esc]"""
 
     bl_idname = "microscopynodes.cancel_load"
     bl_label = "Cancel"
@@ -185,22 +227,33 @@ class TifLoadBackgroundOperator(bpy.types.Operator):
     def execute(self, context):
         try:
             dataset_model = parse_blender_ui()
-        except ValueError as error:
+            return apply_import(context, dataset_model, context.active_object,
+                                **import_options(context.scene))
+        except (ValueError, RuntimeError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
-        generate_local_files(dataset_model)
-        Scene.from_blender_ui(context)
-        ensure_valid_reload_object(context.scene)
-        dataset = Dataset(holder=context.scene.MiN_reload)
-        dataset.set_state(
-            dataset_model,
-            update_data=context.scene.MiN_update_data,
-            update_settings=context.scene.MiN_update_settings,
-        )
-        select_post_load_object(context, dataset, context.active_object)
-        context.scene.MiN_overwrite_render_settings = False
-        clear_progress()
-        return {'FINISHED'}
+
+
+class RestartReaderOperator(Operator):
+    """Restart the shared RAM reader and resume the current view without reloading datasets"""
+    bl_idname = "microscopynodes.restart_reader"
+    bl_label = "Restart RAM Reader"
+
+    @classmethod
+    def poll(cls, context):
+        from ..blender_state import streams
+        return streams.can_restart_reader(context)
+
+    def execute(self, context):
+        from ..blender_state import streams
+        try:
+            streams.restart_reader()
+            if context.scene.MiN_progress_str.startswith("Error loading:"):
+                clear_progress()
+        except OSError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
 
 
 class ArrayOptionSelectOperator(bpy.types.Operator):
@@ -255,4 +308,4 @@ class SelectPathOperator(Operator):
         return {'RUNNING_MODAL'}
 
 
-CLASSES = [TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]
+CLASSES = [RestartReaderOperator, TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]

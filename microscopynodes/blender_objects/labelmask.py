@@ -9,9 +9,6 @@ class LabelmaskObject(MeshChannelObject):
     gn_frame_label = "Labelmask"
     frame_color = (0.663, 0.506, 0.663)
 
-    def update_import_node(self, import_node, file_constructors, ch):
-        super().update_import_node(import_node, file_constructors, ch)
-
     def init_shader(self, mat):
         super().init_shader(mat)
         mat.blend_method = "BLEND"
@@ -52,7 +49,7 @@ class LabelmaskObject(MeshChannelObject):
 
     def init_channel_shader(self, mat, ch):
         super().init_channel_shader(mat, ch)
-        metadata = ch.files_for(self.min_type).metadata
+        metadata = ch.import_for(self.min_type).metadata
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
         y_offset = -self.shader_y_step * ch.data.ix
@@ -81,7 +78,7 @@ class LabelmaskObject(MeshChannelObject):
 
     def update_material(self, mat, ch):
         try:
-            metadata = ch.files_for(self.min_type).metadata
+            metadata = ch.import_for(self.min_type).metadata
             nodes =  mat.node_tree.nodes
             color_lut = nodes.get(f'[color_lut_{ch.identifier}]')
             remap = nodes.get(f'[remap_oid_{ch.identifier}]')
@@ -90,7 +87,8 @@ class LabelmaskObject(MeshChannelObject):
             if idnode is not None:
                 idnode.attribute_type = 'INSTANCER'
             if remap is not None and color_lut is not None:
-                remap.inputs.get('# Objects').default_value = metadata['max']
+                if 'max' in metadata:
+                    remap.inputs.get('# Objects').default_value = metadata['max']
                 remap.inputs.get('Revolving Colormap').default_value = (color_lut.color_ramp.interpolation == 'CONSTANT')
                 remap.inputs.get('# Colors').default_value = max(len(color_lut.color_ramp.elements), 5)
             princ = mat.node_tree.nodes.get(f"[{ch.identifier}] principled")

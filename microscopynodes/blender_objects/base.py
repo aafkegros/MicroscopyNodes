@@ -17,6 +17,13 @@ from databpy import BlenderObject
 import numpy as np
 
 
+def apply_volume_metadata(node, metadata):
+    node.inputs["VDB Minimum"].default_value = metadata["vdb_min"]
+    node.inputs["VDB Maximum"].default_value = metadata["vdb_max"]
+    node.inputs["Original Maximum"].default_value = metadata["data_max"]
+    node.inputs["Grid Name"].default_value = "data"
+
+
 class MiNObject(BlenderObject):
     min_type = None # needs to be of type min_keys
 
@@ -181,21 +188,54 @@ class ChannelObject(MiNObject):
         self.dataset_name = dataset_model.name
         self.slice_cube_mode = dataset_model.slice_cube_mode
         self.set_channel_capacity(dataset_model)
-        for ch in dataset_model.channels:
-            if not getattr(ch.viz, self.min_type.name.lower(), False):
+        enabled = {ch.identifier for ch in dataset_model.channels
+                   if getattr(ch.viz, self.min_type.name.lower(), False)}
+        # Offsets are rebuilt when channels change. An omitted channel must
+        # never display another channel's data from a recycled buffer slot.
+        for node in self.node_group.nodes:
+            if not node.name.startswith("IMPORT_ch_id"):
                 continue
-            self.update_ch_data(ch)
+            identifier = node.name.removeprefix("IMPORT_")
+            if identifier not in enabled:
+                node["_MiN_unloaded"] = True
+                for socket in self.node_group.interface.items_tree:
+                    if getattr(socket, "default_attribute_name", "") == f"[{identifier}_SWITCH_]":
+                        set_modifier_input_socket(self.gn_mod, socket, False)
+                        break
+        for ch in dataset_model.channels:
+            if ch.identifier in enabled:
+                self.update_ch_data(ch)
 
     def update_ch_data(self, ch):
-        file_constructors = ch.files_for(self.min_type).constructors
-        if not file_constructors:
+        artifact = ch.import_for(self.min_type)
+        if not artifact.constructors:
             return
-        if not self.ch_present(ch):
+        new = not self.ch_present(ch)
+        if new:
             self.add_ch_to_gn(ch)
             self.init_channel_shader(self.add_material(ch), ch)
         importnode = self.node_group.nodes[f"IMPORT_{ch.identifier}"]
-        self.update_import_node(importnode, file_constructors, ch)  
-        return
+        if new or importnode.get("_MiN_unloaded"):
+            importnode.pop("_MiN_unloaded", None)
+            socket = get_socket(self.node_group, ch, min_type="SWITCH")
+            set_modifier_input_socket(self.gn_mod, socket, True)
+        inputs = artifact.constructors[0]
+        if self.min_type in (min_keys.VOLUME, min_keys.SURFACE):
+            if "Vertex Offset" not in importnode.inputs:
+                # v3.1.4 sockets have different identifiers. Reconnect this instance by name.
+                from nodebpy.live import GroupLinks
+                from ..min_nodes.geo_nodes.utilities.import_microscopy_volume import import_microscopy_volume_node_group
+
+                links = GroupLinks(importnode.node_tree)
+                importnode.node_tree = import_microscopy_volume_node_group()
+                links.restore(importnode.node_tree)
+                for socket in importnode.inputs:
+                    socket.hide = socket.name not in ("Include", "Normalized")
+            # Reset both menus when reusing an existing RAM node for a VDB.
+            inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **inputs}
+            importnode.inputs["Scale Mode"].hide = artifact.file_backed
+            apply_volume_metadata(importnode, artifact.metadata)
+        self.update_import_node(importnode, inputs, ch)
 
     def set_settings(self, dataset_model):
         self.dataset_name = dataset_model.name
@@ -211,7 +251,7 @@ class ChannelObject(MiNObject):
 
 
     def update_ch_settings(self, ch):
-        if not self.ch_present(ch): 
+        if not self.ch_present(ch) or self.node_group.nodes[f"IMPORT_{ch.identifier}"].get("_MiN_unloaded"):
             return
 
         self.update_channel_bundle_name(ch)
@@ -234,8 +274,8 @@ class ChannelObject(MiNObject):
         return
     
 
-    def update_import_node(self, import_node, file_constructors, ch):
-        for key,val in file_constructors[0].items():
+    def update_import_node(self, import_node, inputs, ch):
+        for key, val in inputs.items():
             if key == 't':
                 key = 'Frame'
             if import_node.inputs.get(key) is None:
@@ -246,7 +286,7 @@ class ChannelObject(MiNObject):
                         val = "/"
                 except ValueError:
                     pass
-            if import_node.inputs.get(key).type == "STRING":
+            if import_node.inputs.get(key).type in {"STRING", "MENU"}:
                 import_node.inputs.get(key).default_value = str(val)
                 continue
             try:

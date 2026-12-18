@@ -43,6 +43,10 @@ class LabelmaskIO(DataIO):
             })
         return file_constructors
 
+    def cached(self, constructor):
+        path = Path(str(self.MASK_TEMPLATE).format(**constructor))
+        return path.with_suffix(".obj").is_file() and path.with_suffix(".csv").is_file()
+
     def export_ch(self, ch, file_constructors):
         mesher = zmesh.Mesher((1, 1, 1))
         for constructor in file_constructors:
@@ -51,7 +55,7 @@ class LabelmaskIO(DataIO):
             fname.parent.mkdir(parents=True, exist_ok=True)
 
             if Path(fname).exists():
-                if ch.force_remaking_files:
+                if ch.force_remaking_files or not self.cached(constructor):
                     Path(fname).unlink()
                     fname_ids.unlink(missing_ok=True)
                 else:
@@ -91,7 +95,7 @@ class LabelmaskIO(DataIO):
             mesher.clear()
         return
 
-    def get_metadata(self, file_constructors):
+    def get_metadata(self, file_constructors, *, strict=False):
         files = [Path(str(self.MASK_TEMPLATE).format(**constructor)).with_suffix(".csv") for constructor in file_constructors]
         max_oid = max(
             (

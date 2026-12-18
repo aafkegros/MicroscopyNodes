@@ -1,6 +1,6 @@
 import numpy as np
 
-from ..data_model import ChannelModel, DatasetModel
+from ..data_model import ChannelModel
 
 DEFAULT_RESCALE_VECTORS = (
     (2, 2, 1),
@@ -35,10 +35,10 @@ def rescale_dataset(dataset_model, rescale_xyz, dataset_resolution=None):
         _rescale_channel(channel, rescale_xyz, dataset_resolution)
         for channel in dataset_model.channels
     ]
-    return DatasetModel(
-        name=_rescaled_name(dataset_model.name, rescale_xyz),
-        channels=channels,
-    )
+    return dataset_model.model_copy(update={
+        "name": _rescaled_name(dataset_model.name, rescale_xyz),
+        "channels": channels,
+    })
 
 
 def rescale_dataset_to_target_shape(dataset_model, target_shape_xyz, dataset_resolution=None):
@@ -59,7 +59,8 @@ def _rescale_channel(channel_model, rescale_xyz, dataset_resolution):
         float(existing) * float(new)
         for existing, new in zip(data.min_rescale_xyz, rescale_xyz)
     )
-    data._source_array_cache = None
+    if data._source_array_cache is not None:
+        data._source_array_cache = data._stride_rescale(data._source_array_cache, rescale_xyz)
     data._data_cache = None
     data.affine = _rescale_affine(data.affine, rescale_xyz)
     if dataset_resolution is not None:
@@ -71,7 +72,6 @@ def _rescale_channel(channel_model, rescale_xyz, dataset_resolution):
         source_name=channel_model.source_name,
         cache_path=channel_model.cache_path,
         force_remaking_files=channel_model.force_remaking_files,
-        generated=channel_model.generated.model_copy(deep=True),
     )
 
 
