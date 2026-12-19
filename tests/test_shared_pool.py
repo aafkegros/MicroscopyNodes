@@ -16,11 +16,14 @@ from microscopynodes.ui.preferences import addon_preferences
 def test_loaded_scale():
     data = SimpleNamespace(affine_matrix=np.diag([0.1, 0.1, 0.5, 1]), unit=1e-6)
     level = SimpleNamespace(source={"path": "s1"}, step=(2, 2, 1))
-    a, b = [SimpleNamespace(enabled=True, channel=SimpleNamespace(name=name), scale_label=_scale_label(data, level))
+    a, b = [SimpleNamespace(enabled=True, channel=SimpleNamespace(name=name, data=SimpleNamespace(source="one.tif")), scale_label=_scale_label(data, level))
             for name in ("DNA", "GFP")]
     assert _loaded_scale([a, b]) == "s1 · 0.2 × 0.2 × 0.5 µm"
     b.scale_label = _scale_label(data, SimpleNamespace(source={"path": "s1"}, step=(4, 4, 2)))
     assert _loaded_scale([a, b]) == "DNA: s1 · 0.2 × 0.2 × 0.5 µm, GFP: s1 · 0.4 × 0.4 × 1 µm"
+    b.channel.data.source = "two.tif"
+    assert _loaded_scale([a, b]).splitlines() == [
+        f"one.tif · {a.scale_label}", f"two.tif · {b.scale_label}"]
     a.scale_label = "culled"
     assert _loaded_scale([a]) == "culled"
 

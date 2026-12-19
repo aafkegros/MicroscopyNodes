@@ -4,7 +4,7 @@ import pytest
 import zarr
 from mathutils import Vector
 
-from microscopynodes.blender_state import DatasetState
+from microscopynodes.blender_state import Dataset
 from microscopynodes.ui.gui_to_data_model import parse_channellist
 from microscopynodes.ui.preferences import addon_preferences
 
@@ -178,7 +178,7 @@ def test_zarr_anisotropic_dataset_has_physical_extents(tmp_path):
     load(write_multiscale(tmp_path / "aniso.zarr", ZYX_AXES, levels))
     do_load()
 
-    holder = DatasetState(holder=bpy.context.scene.MiN_reload).holder
+    holder = Dataset(holder=bpy.context.scene.MiN_reload).holder
     assert holder.dataset_extents == pytest.approx([16 * 0.5, 16 * 2.0, 8 * 1.0])
 
 
@@ -249,7 +249,7 @@ def surface_center_and_size(path, level):
     for channel in scene.MiN_channelList:
         channel.surface = True
     do_load()
-    surface = DatasetState(holder=bpy.context.scene.MiN_reload).surface.object
+    surface = Dataset(holder=bpy.context.scene.MiN_reload).surface.object
     depsgraph = bpy.context.evaluated_depsgraph_get()
     corners = np.array([surface.matrix_world @ Vector(corner) for corner in surface.evaluated_get(depsgraph).bound_box])
     return (corners.min(axis=0) + corners.max(axis=0)) / 2, corners.max(axis=0) - corners.min(axis=0)

@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 
 import microscopynodes
-from microscopynodes.blender_state import DatasetState, Scene
+from microscopynodes.blender_state import Dataset, Scene
 from microscopynodes.handle_blender_structs.min_keys import min_keys
 from microscopynodes.handle_blender_structs.node_handling import get_modifier_input_socket, get_socket
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
@@ -13,7 +13,7 @@ from ..utils import prep_load, do_load
 
 
 def _dataset_from_reload():
-    return DatasetState(holder=bpy.context.scene.MiN_reload)
+    return Dataset(holder=bpy.context.scene.MiN_reload)
 
 
 def _set_slice_cube_to_normalized_bounds(dataset_model, dataset, bounds_min, bounds_max):
@@ -55,7 +55,7 @@ def _load_single_surface_with_affine_translation(translation):
     dataset_model.channels[0].data.affine = affine.tolist()
 
     Scene.from_blender_ui()
-    dataset = DatasetState(holder=bpy.context.scene.MiN_reload)
+    dataset = Dataset(holder=bpy.context.scene.MiN_reload)
     dataset.set_state(
         dataset_model,
         update_data=bpy.context.scene.MiN_update_data,
@@ -134,7 +134,7 @@ def test_surface_reload_does_not_reconnect_removed_shader_link():
     mat.node_tree.links.remove(output_input.links[0])
     assert len(output_input.links) == 0
 
-    reloaded = DatasetState(holder=bpy.context.scene.MiN_reload)
+    reloaded = Dataset(holder=bpy.context.scene.MiN_reload)
     reloaded.set_state(
         dataset_model,
         update_data=bpy.context.scene.MiN_update_data,

@@ -55,6 +55,8 @@ Both sources have `data.ix == 0`. Import assigns a distinct source ID to each. A
 
 The reload panel works with one file. Keep the Python model for multi-file imports. To reapply it to an existing holder, use `ds.set_state(model)` with the complete configuration.
 
+Multi-file progress and RAM status display separate lines for each source.
+
 ### Reload settings
 
 **Update data** refreshes source data and sampling. Leave **Update settings** off to keep manual material edits on existing channels. With **Update settings** on, Reload reapplies the panel values to managed controls, even when those values have stayed the same. For example, reapplying Viridis replaces manual changes to the corresponding color ramp. Custom geometry links and shader slot connections stay in place.

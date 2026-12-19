@@ -237,7 +237,7 @@ def test_load_error_can_be_copied_after_report():
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
 def test_translated_ims_fits_axes_and_slice_cube(tmp_path, storage):
     from mathutils import Vector
-    from microscopynodes.blender_state import DatasetState
+    from microscopynodes.blender_state import Dataset
     from microscopynodes.blender_state.streams import stop_streams
     from microscopynodes.ui.preferences import addon_preferences
     from .utils import do_load, prep_load
@@ -266,7 +266,7 @@ def test_translated_ims_fits_axes_and_slice_cube(tmp_path, storage):
         scene.MiN_input_file = str(path)
         scene.MiN_channelList[0].volume = True
         do_load()
-        dataset = DatasetState(holder=scene.MiN_reload)
+        dataset = Dataset(holder=scene.MiN_reload)
         np.testing.assert_allclose(dataset.holder.dataset_intermediate_bbox[0], origin)
         scale = np.asarray(dataset.holder.object.scale)
         np.testing.assert_allclose(dataset.holder.object.location, origin * scale)

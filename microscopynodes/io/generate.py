@@ -2,6 +2,7 @@ from pathlib import Path
 import tempfile
 
 from ..handle_blender_structs.min_keys import min_keys
+from ..handle_blender_structs.progress_handling import source_progress
 from .factories import DataIOFactory
 
 
@@ -52,7 +53,9 @@ def prepare_channel_files(channel, *, cached_only=False):
 
 
 def generate_local_files(dataset_model, *, cached_only=False):
+    messages = dict.fromkeys((ch.data.source for ch in dataset_model.channels), "")
     for channel in dataset_model.channels:
-        if prepare_channel_files(channel, cached_only=cached_only) is None:
-            return None
+        with source_progress(messages, channel.data.source):
+            if prepare_channel_files(channel, cached_only=cached_only) is None:
+                return None
     return dataset_model

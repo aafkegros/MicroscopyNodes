@@ -6,6 +6,7 @@ import traceback
 import bpy
 
 from ..file_to_array.gui_adapter import load_error_message
+from ..handle_blender_structs.progress_handling import source_lines
 from ..io.reader_process import ReaderPool
 from ..ui.preferences import addon_preferences
 
@@ -131,8 +132,15 @@ def _frame_changed(scene, depsgraph=None):
 
 def _loaded_scale(channels):
     """Report the applied levels, even while the next view is pending."""
-    channels = [c for c in channels if c.enabled]
-    if not channels or all(c.scale_label is None for c in channels):
+    sources = {}
+    for c in channels:
+        if c.enabled:
+            sources.setdefault(c.channel.data.source, []).append(c)
+    return source_lines({source: _source_scale(group) for source, group in sources.items()})
+
+
+def _source_scale(channels):
+    if all(c.scale_label is None for c in channels):
         return ""
     levels = [c.scale_label or "…" for c in channels]
     if len(set(levels)) == 1:
@@ -190,7 +198,11 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
             _refresh_failed(stream, error)
 
     channels = [c for s in _streams if s.scene == scene for c in s.channels]
-    error = next((c.error for c in channels if c.error), None)
+    errors = {}
+    for channel in channels:
+        if channel.error:
+            errors.setdefault(channel.channel.data.source, set()).add(channel.error)
+    error = source_lines({path: "\n".join(sorted(lines)) for path, lines in errors.items()})
     loading = any(c.pending is not None for c in channels)
     selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
     if any(s.retrying_read for s in _streams if s.scene == scene):

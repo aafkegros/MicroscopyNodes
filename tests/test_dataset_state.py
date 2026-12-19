@@ -7,7 +7,7 @@ import pytest
 import tifffile
 
 import microscopynodes as min
-from microscopynodes.blender_state import DatasetState, streams
+from microscopynodes.blender_state import Dataset, streams
 from microscopynodes.ui.preferences import addon_preferences
 
 
@@ -39,7 +39,7 @@ def mixed(sources, storage="PATH"):
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
 def test_live_views(sources, storage):
     ds = mixed(sources, storage)
-    assert type(ds) is min.Dataset is DatasetState
+    assert type(ds) is min.Dataset is Dataset
     holder = ds.holder.object
     holder.name = "Renamed"
     assert "_MiN_dataset" not in holder
@@ -154,6 +154,31 @@ def test_reopen_offline(sources, tmp_path, monkeypatch):
     signal = restored.volume.bundle["Signal"]
     assert signal.import_node.inputs["original_path"].default_value == str(sources[1])
     assert signal.shader_slot == 1
+
+
+def test_ram_progress_and_errors_per_source(sources, monkeypatch):
+    ds = mixed(sources, "IN_RAM")
+    scene = bpy.context.scene
+    scene.MiN_reload = ds.holder.object
+    stream = streams.stream_for_holder(ds.holder.object)
+    monkeypatch.setattr(stream, "refresh", lambda **kwargs: None)
+    for channel, path in zip(stream.channels, sources):
+        channel.error = "Missing sample"
+    streams._refresh_scene(scene)
+    assert scene.MiN_progress_str.splitlines() == [
+        "RAM error: DNA.tif · Missing sample", "Signal.tif · Missing sample"]
+    assert len(scene.MiN_ram_status.splitlines()) == 2
+
+
+def test_file_progress_per_source(sources):
+    from microscopynodes.handle_blender_structs.progress_handling import log
+    mixed(sources)
+    lines = bpy.context.scene.MiN_progress_str.splitlines()
+    assert len(lines) == 2
+    for line, path in zip(lines, sources):
+        assert line.startswith(path.name + " · write vdb")
+    log("unrelated")
+    assert bpy.context.scene.MiN_progress_str == "unrelated"
 
 
 def test_legacy_recovery_is_read_only(sources):

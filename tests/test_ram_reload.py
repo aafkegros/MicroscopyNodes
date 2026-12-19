@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 import pytest
 
-from microscopynodes.blender_state import DatasetState
+from microscopynodes.blender_state import Dataset
 from microscopynodes.blender_state.streams import _streams, stop_streams
 from microscopynodes.ui.preferences import addon_preferences
 
@@ -31,7 +31,7 @@ def reload_scene(tmp_path):
 
 
 def nodes_for(holder):
-    dataset = DatasetState(holder=holder)
+    dataset = Dataset(holder=holder)
     return [obj.node_group.nodes["IMPORT_ch_id0"] for obj in (dataset.volume, dataset.surface)]
 
 
@@ -88,7 +88,7 @@ def test_reload_roundtrip(reload_scene, settings):
         if not settings:
             assert holder.rotation_euler.z == pytest.approx(.4)
         deps = bpy.context.evaluated_depsgraph_get()
-        dataset = DatasetState(holder=holder)
+        dataset = Dataset(holder=holder)
         assert len(dataset.surface.object.evaluated_get(deps).data.vertices) > 0
         assert min(dataset.volume.object.evaluated_get(deps).dimensions) > 0
 
@@ -123,7 +123,7 @@ def test_settings_only_keeps_data(reload_scene, monkeypatch, start):
     assert before == [tuple(n.inputs[k].default_value for k in ("Scale Mode", "Source", "scale", "cache_dir"))
                       for n in nodes]
     np.testing.assert_array_equal(positions, [v.co[:] for v in holder.data.vertices])
-    mat = DatasetState(holder=holder).volume.object.data.materials[0]
+    mat = Dataset(holder=holder).volume.object.data.materials[0]
     shader = mat.node_tree.nodes["[microscopy_shading_ch_id0]"]
     assert shader.inputs["Emission / Scattering"].default_value == float(not ch.emission)
 
@@ -194,7 +194,7 @@ def test_reload_new_path_and_new_representation(reload_scene, tmp_path):
     scene.MiN_channelList[0].surface = True
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
     assert scene.MiN_reload == holder
-    assert DatasetState(holder=holder).surface.object.parent == holder
+    assert Dataset(holder=holder).surface.object.parent == holder
     assert len(_streams) == 1 and _streams[0].channels[0].shape == (8, 7, 6)
     for node in nodes_for(holder):
         assert node.inputs["original_path"].default_value == str(path)
@@ -281,7 +281,7 @@ def test_dataset_builds_reader_from_model(reload_scene, monkeypatch, scale, expe
     scene.MiN_input_file = ""
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files",
                         lambda model: pytest.fail("RAM model requested file generation"))
-    dataset = DatasetState(dataset_model=model)
+    dataset = Dataset(dataset_model=model)
     assert not model.local_files_exist
     stream, = _streams
     assert stream.holder == dataset.holder.object
@@ -351,7 +351,7 @@ def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr("microscopynodes.blender_state.streams.pool.read_sync",
                       lambda *args: pytest.fail("Re-read the staged volume"))
-        dataset = DatasetState()
+        dataset = Dataset()
         dataset.set_state(model, pending_stream=stream)
     bpy.context.view_layer.update()
     assert _streams == [stream] and stream.holder == dataset.holder.object
@@ -442,7 +442,7 @@ def test_automatic_culling_still_and_animation(reload_scene, tmp_path, monkeypat
         assert rendered[-1] == (3, 1, None)
 
         # Viewport visibility and render visibility are independent.
-        dataset = DatasetState(holder=stream.holder)
+        dataset = Dataset(holder=stream.holder)
         volume, surface = dataset.volume.object, dataset.surface.object
         volume.hide_set(True)
         surface.hide_viewport = True
@@ -474,7 +474,7 @@ def test_ram_slice_cube_tracks_dataset_and_reload(reload_scene, monkeypatch):
     stream, = _streams
     channel, = stream.channels
     assert len(channel.nodes) == 2  # Volume and surface share this read.
-    cube = DatasetState(holder=stream.holder).slicecube.object
+    cube = Dataset(holder=stream.holder).slicecube.object
     stream.holder.rotation_euler.z = .3
     stream.holder.location.x += 3
     # Place the small slice cube at the center of voxel (1, 1, 1).
@@ -600,7 +600,7 @@ def test_gn_switches_share_reads_and_budget(reload_scene, monkeypatch):
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
     stream, = _streams
     a, b = stream.channels
-    dataset = DatasetState(holder=stream.holder)
+    dataset = Dataset(holder=stream.holder)
     assert stream.last_budget == 32 << 20
 
     def switch(obj, channel, enabled):

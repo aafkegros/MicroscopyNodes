@@ -9,7 +9,8 @@ from .preferences import addon_preferences
 
 def wrapped(text, width, ui_scale):
     """Lines of text that fit labels in a region of this width in pixels. Approximate: characters differ in width."""
-    return textwrap.wrap(text, max(int((width - 30) / (7.5 * (ui_scale or 1.0))), 20))
+    columns = max(int((width - 30) / (7.5 * (ui_scale or 1.0))), 20)
+    return [part for line in text.splitlines() for part in textwrap.wrap(line, columns)]
 
 
 class TIFLoadPanel(bpy.types.Panel):
@@ -134,6 +135,11 @@ class TIFLoadPanel(bpy.types.Panel):
             actions.operator("microscopynodes.copy_load_message", text="Copy Error", icon="COPYDOWN")
             if experimental_error:
                 actions.operator("wm.url_open", text="Open GitHub Issue", icon="URL").url = ISSUE_URL
+        elif "\n" in message:
+            for line in wrapped(message, context.region.width, context.preferences.system.ui_scale):
+                action.label(text=line)
+            if not wm.MiN_load_running:
+                action.operator("microscopynodes.copy_load_message", text="Copy Log", icon="COPYDOWN")
         else:
             status = action.row(align=True)
             status.prop(scn, 'MiN_progress_str', emboss=False)
@@ -207,7 +213,8 @@ class TIFLoadPanel(bpy.types.Panel):
                 elif scn.MiN_ram_status:
                     status = scn.MiN_ram_status
                     icon = 'TIME' if status.startswith("Loading") else 'CHECKMARK'
-                    layout.label(text=status, icon=icon)
+                    for line in status.splitlines():
+                        layout.label(text=line, icon=icon)
             elif storage == "PATH":
                 row.prop(scn, "MiN_cache_path", text="")
             elif storage == "WITH_PROJECT" and not bpy.data.is_saved:
