@@ -1,7 +1,7 @@
-"""Live Blender handles. Only editors publish connections to a bundle."""
+"""Live Blender handles. Graph operations require an active editing context."""
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
-from typing import Literal
+from typing import Literal, Self
 from bpy.types import Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
@@ -74,20 +74,10 @@ class _Representation(ObjectHandle):
     @property
     def bundle_socket(self) -> BundleSocket: ...
 
-class Volume(_Representation):
-    bundle: Mapping[str, VolumeChannel]
-    def __call__(self) -> AbstractContextManager[VolumeEdit]: ...
-    def edit(self) -> AbstractContextManager[VolumeEdit]: ...
-
-class MeshRepresentation(_Representation):
-    bundle: Mapping[str, MeshChannel]
-    def __call__(self) -> AbstractContextManager[MeshEdit]: ...
-    def edit(self) -> AbstractContextManager[MeshEdit]: ...
-
-class _GeometryEdit:
+    def __call__(self) -> AbstractContextManager[Self]: ...
+    def edit(self) -> AbstractContextManager[Self]: ...
     @property
     def dataset(self) -> Dataset: ...
-    node_tree: GeometryNodeTree
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         """Read a published named grid into this tree in holder space."""
         ...
@@ -99,7 +89,7 @@ class _GridImport:
         """Register a new source if necessary and reuse its local pre-slice import."""
         ...
 
-class VolumeEdit(_GeometryEdit, _GridImport):
+class Volume(_Representation, _GridImport):
     bundle: Mapping[str, VolumeChannel]
     def add_channel(
         self, name: str, *, grid: FloatSocketGrid,
@@ -111,7 +101,7 @@ class VolumeEdit(_GeometryEdit, _GridImport):
         """Keep identity, slot and existing shading unless a new style is supplied."""
         ...
 
-class MeshEdit(_GeometryEdit):
+class MeshRepresentation(_Representation):
     bundle: Mapping[str, MeshChannel]
     def add_channel(
         self, name: str, *, mesh: GeometrySocket,
@@ -121,11 +111,9 @@ class MeshEdit(_GeometryEdit):
         self, name: str, *, mesh: GeometrySocket, shader: MeshShader | None = None,
     ) -> MeshChannel: ...
 
-class SurfaceEdit(MeshEdit, _GridImport): ...
+class Surface(MeshRepresentation, _GridImport): ...
 
-class Surface(MeshRepresentation):
-    def __call__(self) -> AbstractContextManager[SurfaceEdit]: ...
-    def edit(self) -> AbstractContextManager[SurfaceEdit]: ...
+class Labelmask(MeshRepresentation): ...
 
 class Dataset:
     """Live view of the sources and representations on a Blender holder."""
@@ -145,7 +133,7 @@ class Dataset:
     @property
     def surface(self) -> Surface: ...
     @property
-    def labelmask(self) -> MeshRepresentation: ...
+    def labelmask(self) -> Labelmask: ...
     def __init__(
         self, name: str = "Microscopy Dataset", *, cache_option: Cache = "IN_RAM",
         cache_path: Path | None = None, dynamic_scale: bool = False,

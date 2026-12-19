@@ -5,22 +5,21 @@ if TYPE_CHECKING:
     import microscopynodes as micn
 
     ds = micn.open("example.zarr")
-    from microscopynodes.scene import MeshEdit, SurfaceEdit, VolumeEdit
 
     assert_type(ds.volume.exists, bool)
     with micn.Dataset().volume() as volume:
-        assert_type(volume, VolumeEdit)
+        assert_type(volume, micn.Volume)
         assert_type(volume.dataset, micn.Dataset)
     with ds.surface() as surface:
-        assert_type(surface, SurfaceEdit)
+        assert_type(surface, micn.Surface)
     with ds.labelmask() as labels:
-        assert_type(labels, MeshEdit)
+        assert_type(labels, micn.Labelmask)
     assert_type(micn.Source("example.zarr", channel=2), micn.SourceModel)
     source = ds.sources["DNA"]
     output = ds.volume.bundle["DNA"]
 
     with ds.volume.edit() as volume:
-        assert_type(volume, VolumeEdit)
+        assert_type(volume, micn.Volume)
         volume.read_grid(source)  # type: ignore[arg-type]
         volume.import_grid(output)  # type: ignore[arg-type]
 

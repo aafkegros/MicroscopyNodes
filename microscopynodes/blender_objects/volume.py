@@ -1,6 +1,12 @@
 import bpy
 import numpy as np
 
+from nodebpy.builder import FloatSocketGrid
+
+from .channels import VolumeChannel
+from .editing import _GridImport
+from .styles import VolumeShader
+from ..data_model import SourceModel
 from .base import ChannelObject
 from ..handle_blender_structs.node_handling import expand_node_ui
 from ..handle_blender_structs.min_keys import min_keys
@@ -9,11 +15,19 @@ from ..min_nodes.shader_nodes.nodeMicroscopyShading import microscopy_shading_no
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch, volume_alpha_node
 
 
-class VolumeObject(ChannelObject):
+class VolumeObject(_GridImport, ChannelObject):
     min_type = min_keys.VOLUME
     shader_y_step = 750
     gn_frame_label = "Volume"
     frame_color = (0.506, 0.537, 0.663)
+
+    def add_channel(self, name: str, *, grid: FloatSocketGrid, source: SourceModel | None = None,
+                    shader: VolumeShader | None = None) -> VolumeChannel:
+        return self._editing.add(name, grid, source, shader)
+
+    def replace_channel(self, name: str, *, grid: FloatSocketGrid,
+                        shader: VolumeShader | None = None) -> VolumeChannel:
+        return self._editing.replace(name, grid, shader)
 
     def init_shader(self, mat):
         super().init_shader(mat)

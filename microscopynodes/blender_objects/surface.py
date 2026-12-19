@@ -1,12 +1,13 @@
 import bpy
 
+from .editing import _GridImport
 from .base import MeshChannelObject
 from ..handle_blender_structs.node_handling import get_socket, group_input_output_for_socket, new_socket, set_modifier_input_socket
 from ..handle_blender_structs.min_keys import min_keys
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch
 
 
-class SurfaceObject(MeshChannelObject):
+class SurfaceObject(_GridImport, MeshChannelObject):
     min_type = min_keys.SURFACE
     gn_frame_label = "Surface"
     frame_color = (0.506, 0.663, 0.506)

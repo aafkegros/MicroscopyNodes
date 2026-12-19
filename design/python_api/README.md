@@ -212,21 +212,23 @@ with micn.Dataset().volume() as volume:
     volume.add_channel("GFP", grid=imported.o.grid, source=ds.sources["GFP"])
 ```
 
-Keep a named dataset when building several representations. Each call opens an editor for that handle. The first edit creates the Blender representation and later edits preserve its existing tree.
+Each dataset has one Python wrapper per representation. Calling it opens a temporary editing session and yields that same wrapper. The first edit creates the Blender object if needed. You can continue to access the object, material and channels after the block ends.
 
 ```python
 ds = micn.Dataset("Overlay", cache_option="TEMPORARY")  # Supports label meshes too.
 assert not ds.volume.exists
 with ds.volume() as volume:
-    assert volume.dataset is ds
+    assert volume is ds.volume
     # Import and publish grids here.
+
+volume.object.hide_render = True
 
 with ds.surface() as surface:
     # Build a surface from a registered source or a published volume grid.
-    assert surface.dataset is ds
+    assert surface is ds.surface
 
 with ds.labelmask() as labels:
-    assert labels.dataset is ds
+    assert labels is ds.labelmask
 ```
 
 For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` directly. Only the managed import, bundle and material workflow needs a dataset. An empty dataset supplies that infrastructure before any pixels exist. Create an empty holder and placeholder axes and slicecube, delaying bounding-box calculations, automatic scale and stream creation until the first source. The current bounds code assumes nonempty channels.
@@ -238,7 +240,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 ## Geometry ownership
 
-[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. The editor keeps its parent dataset alive and exposes it as `volume.dataset`. With `visualize=False`, prepare the holder, axes and slicecube and keep inputs on the calling handle, deferring representation creation and source work until requested.
+[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. Each wrapper exposes its parent dataset through `.dataset`. Use `read_grid`, `add_channel` and `replace_channel` inside the block. Volumes and surfaces also support `import_grid`. Reopen the context for further graph changes. With `visualize=False`, prepare the holder, axes and slicecube and keep inputs on the calling handle, deferring representation creation and source work until requested.
 
 | Handle | Meaning |
 | --- | --- |

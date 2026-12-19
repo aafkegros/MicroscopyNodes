@@ -1,8 +1,13 @@
+from contextlib import AbstractContextManager
 from types import MappingProxyType
+from typing import Self
 
 import bpy
-from nodebpy.builder import BundleSocket
-from .channels import Editable, MeshChannel, VolumeChannel, find_import_node, set_included
+from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
+from .editing import _EditSession, _edit_representation
+from .styles import MeshShader
+from ..data_model import SourceModel
+from .channels import MeshChannel, VolumeChannel, find_import_node, set_included
 from ..handle_blender_structs.node_handling import (
     expand_node_ui,
     insert_slicing,
@@ -16,6 +21,7 @@ from ..min_nodes.geo_nodes.masking.nodeMaskMesh import mask_mesh_node_group
 from ..min_nodes.shader_nodes import add_shaders_node, filter_geometry_by_attribute_node
 from ..ui.preferences import addon_preferences
 from databpy import BlenderObject
+from databpy.addon import get_uuid
 
 
 def apply_volume_metadata(node, metadata):
@@ -68,8 +74,46 @@ class MiNObject(BlenderObject):
         return self.min_gn
 
 
-class ChannelObject(Editable, MiNObject):
-    dataset = None
+class ChannelObject(MiNObject):
+    _session: _EditSession | None = None
+
+    @property
+    def _editing(self) -> _EditSession:
+        if self._session is None:
+            raise RuntimeError(f"Use 'with ds.{self.min_type.name.lower()}()' to edit this graph")
+        return self._session
+
+    def edit(self) -> AbstractContextManager[Self]:
+        return _edit_representation(self)
+
+    __call__ = edit
+
+    def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
+        return self._editing.read_grid(channel)
+
+    def __init__(self, obj=None, *, dataset=None):
+        self.dataset = dataset
+        if dataset is None:
+            super().__init__(obj)
+        else:
+            # Dataset handles can exist before their Blender child is created.
+            BlenderObject.__init__(self, dataset._child_object(self.min_type))
+
+    @property
+    def exists(self) -> bool:
+        return self.dataset is None or self.dataset._child_object(self.min_type) is not None
+
+    @MiNObject.object.getter
+    def object(self) -> bpy.types.Object:
+        if self.dataset is None:
+            return super().object
+        child = self.dataset._child_object(self.min_type)
+        if child is None:
+            raise RuntimeError(f"This dataset has no {self.min_type.name.lower()} representation")
+        if get_uuid(child) != self.uuid:
+            # Adopt the current child's databpy identity, including after replacement.
+            BlenderObject.__init__(self, child)
+        return child
 
     @property
     def material(self) -> bpy.types.Material:
@@ -86,6 +130,8 @@ class ChannelObject(Editable, MiNObject):
     @property
     def bundle(self):
         """Read the actual bundle, including outputs with no source model."""
+        if not self.exists:
+            return MappingProxyType({})
         combine = self.node_tree.nodes.get("Channel Bundle")
         channel = VolumeChannel if self.min_type == min_keys.VOLUME else MeshChannel
         return MappingProxyType({
@@ -245,7 +291,7 @@ class ChannelObject(Editable, MiNObject):
                 for axis, delta in enumerate(shift):
                     node.inputs[12 + axis].default_value += delta
 
-    def add_channel(self, dataset_model, channel, holder, slice_cube, shift):
+    def bind_source(self, dataset_model, channel, holder, slice_cube, shift):
         """Bind one newly prepared channel without rebuilding the other branches."""
         if any(shift):
             self.shift_imports(shift)
@@ -656,8 +702,18 @@ class ChannelObject(Editable, MiNObject):
         for link in list(input_socket.links):
             self.node_group.links.remove(link)
         self.node_group.links.new(output_socket, input_socket)
+
+
 class MeshChannelObject(ChannelObject):
     shader_y_step = 500
+
+    def add_channel(self, name: str, *, mesh: GeometrySocket, source: SourceModel | None = None,
+                    shader: MeshShader | None = None) -> MeshChannel:
+        return self._editing.add(name, mesh, source, shader)
+
+    def replace_channel(self, name: str, *, mesh: GeometrySocket,
+                        shader: MeshShader | None = None) -> MeshChannel:
+        return self._editing.replace(name, mesh, shader)
 
     def init_shader(self, mat):
         super().init_shader(mat)

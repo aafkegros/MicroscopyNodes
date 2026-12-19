@@ -9,6 +9,7 @@ from .models import (
 )
 from .scene import (
     Scene as Scene, Dataset as Dataset, Volume as Volume, VolumeChannel as VolumeChannel,
+    Surface as Surface, Labelmask as Labelmask,
     MeshRepresentation as MeshRepresentation, MeshChannel as MeshChannel,
 )
 from .shader import (

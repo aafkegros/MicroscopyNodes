@@ -37,7 +37,10 @@ from .ui.preferences import addon_preferences
 from .handle_blender_structs import dependent_props, props
 
 from . import geometry
-from .api import Source, Dataset, MeshChannel, MeshRepresentation, MeshShader, Volume, VolumeChannel, VolumeShader, load, open
+from .api import (
+    Dataset, Labelmask, MeshChannel, MeshRepresentation, MeshShader, Source, Surface,
+    Volume, VolumeChannel, VolumeShader, load, open,
+)
 from .blender_state import Scene
 from .data_model import ChannelDataModel, SourceModel, ChannelVizModel, DatasetModel, SceneModel
 

@@ -1,9 +1,12 @@
 from collections.abc import Mapping
+from functools import cached_property
 from types import MappingProxyType
 
 import bpy
 
-from ..blender_objects.channels import MissingRepresentation
+from ..blender_objects.labelmask import LabelmaskObject
+from ..blender_objects.surface import SurfaceObject
+from ..blender_objects.volume import VolumeObject
 from ..blender_objects.factories import MinObjectFactory
 from ..data_model import CacheOption, SourceModel, DatasetModel, FilePath, validate_channel_name
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
@@ -57,14 +60,18 @@ class Dataset:
             raise ValueError("Expected a microscopy holder in the current scene")
         return cls(holder=obj, scene=scene)
 
-    def _child(self, kind):
+    def _child_object(self, kind):
         """Resolve the current child, including changes made by other callers."""
         if self.holder is not None:
             for child in self.holder.object.children:
                 modifier = get_min_gn(child)
                 if modifier and kind.name.lower() in modifier.name.lower():
-                    return MinObjectFactory(kind, obj=child)
+                    return child
         return None
+
+    def _child(self, kind):
+        child = self._child_object(kind)
+        return MinObjectFactory(kind, obj=child) if child is not None else None
 
     @property
     def axes(self):
@@ -80,33 +87,23 @@ class Dataset:
         channels = self.model.channels if self.model is not None else ()
         return MappingProxyType({ch.name: ch for ch in channels})
 
-    @property
-    def volume(self):
-        return self._representation(min_keys.VOLUME)
+    # Cache only the Python handles. Each resolves its current Blender child on access.
+    @cached_property
+    def volume(self) -> VolumeObject:
+        return VolumeObject(dataset=self)
 
-    @property
-    def surface(self):
-        return self._representation(min_keys.SURFACE)
+    @cached_property
+    def surface(self) -> SurfaceObject:
+        return SurfaceObject(dataset=self)
 
-    @property
-    def labelmask(self):
-        return self._representation(min_keys.LABELMASK)
+    @cached_property
+    def labelmask(self) -> LabelmaskObject:
+        return LabelmaskObject(dataset=self)
 
-    def _representation(self, kind):
-        obj = self._child(kind)
-        if obj is None:
-            return MissingRepresentation(self, kind)
-        obj.dataset = self
-        return obj
-
-    def _ensure_representation(self, kind):
-        obj = self._child(kind)
-        if obj is None:
-            obj = MinObjectFactory(kind)
-            obj.object.parent = self.holder.object
-            obj.set_holder(self.holder.object)
-        obj.dataset = self
-        return obj
+    def _create_representation(self, kind):
+        obj = MinObjectFactory(kind)
+        obj.object.parent = self.holder.object
+        obj.set_holder(self.holder.object)
 
     def _source_model(self, source, name):
         """Validate a local input without preparing or publishing it."""
@@ -247,7 +244,7 @@ class Dataset:
             if added is not None and min_key in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
                 # Full set_data also disables omitted imports. Only bind the new
                 # channel here, preserving manual node links and shader settings.
-                min_obj.add_channel(dataset_model, added, self.holder.object, slicecube.object, shift)
+                min_obj.bind_source(dataset_model, added, self.holder.object, slicecube.object, shift)
                 continue
             min_obj.set_data(dataset_model)
             if update_settings or initialize:

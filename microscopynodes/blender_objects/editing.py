@@ -11,7 +11,7 @@ from ..geometry import ImportMicroscopyVolume
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch
-from .channels import MeshChannel, VolumeChannel
+from .channels import VolumeChannel
 from .styles import MeshShader, Output, VolumeShader, apply_style
 
 
@@ -30,24 +30,16 @@ def _depends_on(tree, target, visited):
     return False
 
 
-class GeometryEdit:
-    def __init__(self, dataset, obj):
-        self.dataset = dataset
+class _EditSession:
+    """Temporary work for a single with block. Blender owns the edited graph."""
+
+    def __init__(self, obj):
+        self.dataset = obj.dataset
         self.obj = obj
         self.node_tree = obj.node_tree
         self._pending = set()
-        self._active = True
-
-    @property
-    def bundle(self):
-        return self.obj.bundle
-
-    def _check(self):
-        if not self._active:
-            raise RuntimeError("The geometry edit has ended")
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
-        self._check()
         if not isinstance(channel, VolumeChannel):
             raise TypeError("Expected a published volume channel")
         source = channel._representation
@@ -59,7 +51,6 @@ class GeometryEdit:
         return g.GetNamedGrid.float(volume=volume, name=channel.name, remove=False).o.grid
 
     def _validate(self, value, shader):
-        self._check()
         volume = self.obj.min_type == min_keys.VOLUME
         expected = FloatSocketGrid if volume else GeometrySocket
         if not isinstance(value, expected):
@@ -82,12 +73,12 @@ class GeometryEdit:
             upstream.extend(link.from_node for inp in node.inputs for link in inp.links)
         return socket
 
-    def _add(self, name, value, source, shader):
+    def add(self, name, value, source, shader):
         socket = self._validate(value, shader)
         if not name or not name.strip():
             raise ValueError("A channel needs a name")
         validate_channel_name(name)
-        if name in self.bundle:
+        if name in self.obj.bundle:
             raise ValueError(f"Channel {name!r} already exists")
         if source is not None and not isinstance(source, SourceModel):
             raise TypeError("Expected a SourceModel for source defaults")
@@ -96,7 +87,7 @@ class GeometryEdit:
             source = local
         else:
             local = None
-        slot = len(self.bundle)
+        slot = len(self.obj.bundle)
         viz = source.viz if source else ChannelVizModel(ix=slot, name=name)
         metadata = {"threshold": 0.0, "max": 1}
         if source is not None:
@@ -113,9 +104,9 @@ class GeometryEdit:
         apply_style(entry, shader)
         return entry
 
-    def _replace(self, name, value, shader):
+    def replace(self, name, value, shader):
         socket = self._validate(value, shader)
-        entry = self.bundle[name]
+        entry = self.obj.bundle[name]
         target = entry._input
         self.node_tree.links.new(socket, target)
         apply_style(entry, shader)
@@ -167,10 +158,7 @@ class GeometryEdit:
         finally:
             job.close()
 
-
-class GridImport:
     def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume:
-        self._check()
         if not isinstance(source, SourceModel):
             raise TypeError("import_grid takes a SourceModel")
         if self.dataset.model is None and self.dataset.holder.DATASET_INPUT_SCALE in self.dataset.holder.object:
@@ -194,44 +182,28 @@ class GridImport:
         return ImportMicroscopyVolume(node)
 
 
-class VolumeEdit(GridImport, GeometryEdit):
-    def add_channel(self, name: str, *, grid: FloatSocketGrid, source: SourceModel | None = None,
-                    shader: VolumeShader | None = None) -> VolumeChannel:
-        return self._add(name, grid, source, shader)
-
-    def replace_channel(self, name: str, *, grid: FloatSocketGrid,
-                        shader: VolumeShader | None = None) -> VolumeChannel:
-        return self._replace(name, grid, shader)
-
-
-class MeshEdit(GeometryEdit):
-    def add_channel(self, name: str, *, mesh: GeometrySocket, source: SourceModel | None = None,
-                    shader: MeshShader | None = None) -> MeshChannel:
-        return self._add(name, mesh, source, shader)
-
-    def replace_channel(self, name: str, *, mesh: GeometrySocket,
-                        shader: MeshShader | None = None) -> MeshChannel:
-        return self._replace(name, mesh, shader)
-
-
-class SurfaceEdit(GridImport, MeshEdit):
-    pass
+class _GridImport:
+    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume:
+        return self._editing.import_grid(source, name=name)
 
 
 @contextmanager
-def edit_representation(dataset, kind):
-    """Use the existing tree without clearing, arranging or splitting group inputs."""
+def _edit_representation(obj):
+    """Activate the existing tree without clearing, arranging or splitting inputs."""
     from ..blender_state.import_pipeline import _preserve_selection
 
-    editors = {min_keys.VOLUME: VolumeEdit, min_keys.SURFACE: SurfaceEdit, min_keys.LABELMASK: MeshEdit}
+    if obj._session is not None:
+        raise RuntimeError("This representation is already being edited")
     with _preserve_selection(bpy.context):
-        obj = dataset._ensure_representation(kind)
+        if not obj.exists:
+            obj.dataset._create_representation(obj.min_type)
         if not obj.object.data.materials or not obj.object.data.materials[0]:
             obj.add_material(None)
-        editor = editors[kind](dataset, obj)
+        session = _EditSession(obj)
+        obj._session = session
         try:
-            with TreeBuilder.geometry(obj.node_tree, arrange=None, clear=False, split_inputs=False):
-                yield editor
-            editor._commit_imports()
+            with TreeBuilder.geometry(session.node_tree, arrange=None, clear=False, split_inputs=False):
+                yield obj
+            session._commit_imports()
         finally:
-            editor._active = False
+            obj._session = None

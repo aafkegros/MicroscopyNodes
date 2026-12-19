@@ -1,6 +1,5 @@
 """Live views of Blender bundle inputs. No source model is required."""
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
@@ -50,36 +49,6 @@ def set_included(obj, node, value):
         if animation.drivers.find(path) or (bag and bag.fcurves.find(path)):
             return
     setattr(owner, prop, value)
-
-
-class Editable:
-    def edit(self):
-        from .editing import edit_representation
-
-        return edit_representation(self.dataset, self.min_type)
-
-    __call__ = edit
-
-
-@dataclass(frozen=True)
-class MissingRepresentation(Editable):
-    """Reading an absent representation must never create Blender resources."""
-    dataset: object
-    min_type: object
-    @property
-    def exists(self):
-        return self.dataset._child(self.min_type) is not None
-
-    @property
-    def bundle(self):
-        return self.dataset._representation(self.min_type).bundle if self.exists else MappingProxyType({})
-
-    def __getattr__(self, name):
-        if name not in ("object", "node_tree", "material", "bundle_socket"):
-            raise AttributeError(name)
-        if not self.exists:
-            raise RuntimeError(f"This dataset has no {self.min_type.name.lower()} representation")
-        return getattr(self.dataset._representation(self.min_type), name)
 
 
 @dataclass

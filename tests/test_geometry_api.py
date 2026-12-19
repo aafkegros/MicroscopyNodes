@@ -88,7 +88,7 @@ def test_failed_edit_keeps_blender_changes_and_closes_editor(sources):
             volume.add_channel("Copy", grid=entry.grid)
     assert entry.grid.socket == masked.o.inside_mask.socket and not entry.visible
     assert ds.volume.bundle["Copy"].grid.socket == entry.grid.socket
-    with pytest.raises(RuntimeError, match="edit has ended"):
+    with pytest.raises(RuntimeError, match="with ds.volume"):
         volume.replace_channel(entry.name, grid=entry.grid)
     with pytest.raises(ValueError, match="this tree"):
         with micn.Dataset().volume() as other:
@@ -248,3 +248,51 @@ def test_live_surface_dependency_keeps_hidden_volume(sources):
     channel.import_node.inputs["Include"].default_value = False
     stream.sync_imports()
     assert not stream.channels[0].enabled
+
+@pytest.mark.parametrize("kind, cls", [
+    ("volume", micn.Volume), ("surface", micn.Surface), ("labelmask", micn.Labelmask),
+])
+def test_representation_identity(sources, kind, cls):
+    ds = micn.Dataset()
+    count = len(bpy.data.objects)
+    handle = getattr(ds, kind)
+    assert isinstance(handle, cls) and handle.dataset is ds
+    assert not handle.exists and not handle.bundle
+    assert hasattr(handle, "import_grid") == (kind != "labelmask")
+    with pytest.raises(RuntimeError, match="representation"):
+        _ = handle.object
+    with pytest.raises(RuntimeError, match="with ds"):
+        handle.read_grid(None)
+    assert len(bpy.data.objects) == count
+
+    with handle() as active:
+        assert active is handle is getattr(ds, kind)
+        obj, tree, material = active.object, active.node_tree, active.material
+        assert active.bundle_socket.socket.node == tree.nodes["Channel Bundle"]
+        active.object.hide_render = True
+        with pytest.raises(RuntimeError, match="already being edited"):
+            with handle.edit():
+                pass
+        if kind == "volume":
+            grid = active.import_grid(micn.Source(sources[0]))
+            active.add_channel("Signal", grid=grid.o.grid)
+        else:
+            active.add_channel("Signal", mesh=g.Cube().o.mesh)
+    assert active.object == obj and active.object.hide_render
+    assert active.material == material and active.node_tree == tree
+    assert "Signal" in active.bundle
+    with pytest.raises(RuntimeError, match="with ds"):
+        active.read_grid(None)
+    with active.edit() as again:
+        assert again is handle
+        assert again.object == obj and again.material == material
+    attached = micn.Dataset.from_holder(ds.holder.object)
+    other = getattr(attached, kind)
+    with other() as wrapped:
+        assert wrapped is other and wrapped.object == obj
+    obj.parent = None
+    assert not handle.exists and not other.exists
+    with handle() as replacement:
+        assert replacement is active and replacement.object != obj
+        assert other.object == replacement.object
+        assert not other.bundle
