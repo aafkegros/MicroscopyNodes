@@ -1,4 +1,3 @@
-from .shader_nodes import slice_cube_node_group
 from .geo_nodes import geometry_node_group
 
 from . import shader_nodes

@@ -1,43 +1,65 @@
+from typing import TYPE_CHECKING
+
 import bpy
+from nodebpy import shader as s
+from nodebpy.builder import (
+    CustomShaderGroup, FloatSocket, SocketAccessor, VectorSocket,
+)
+from nodebpy.types import InputFloat, InputVector
 
 
-def element_wise_compare_node_group(operation):
-    node_group = bpy.data.node_groups.get(f"Element-wise {operation}")
-    if node_group:
-        return node_group
-    node_group = bpy.data.node_groups.new(type='ShaderNodeTree', name=f"Element-wise {operation}")
-    links = node_group.links
-    interface = node_group.interface
-    nodes = node_group.nodes
+class ElementWiseCompare(CustomShaderGroup):
+    """Compare each vector component with a scalar using the chosen math operation."""
 
-    interface.new_socket("Vector", in_out="INPUT", socket_type='NodeSocketVector')
-    interface.items_tree[-1].attribute_domain = 'POINT'
+    _name = "Element-wise"
 
-    interface.new_socket("Value", in_out="INPUT", socket_type='NodeSocketFloat')
-    interface.items_tree[-1].attribute_domain = 'POINT'
+    class _Inputs(SocketAccessor):
+        vector: VectorSocket
+        value: FloatSocket
 
-    interface.new_socket("Vector", in_out="OUTPUT", socket_type='NodeSocketVector')
-    interface.items_tree[-1].attribute_domain = 'POINT'
+    class _Outputs(SocketAccessor):
+        vector: VectorSocket
 
-    group_input = node_group.nodes.new("NodeGroupInput")
-    group_input.location = (-200, 0)
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
 
-    sep = nodes.new(type='ShaderNodeSeparateXYZ')
-    sep.location = (0, 0)
-    links.new(group_input.outputs.get('Vector'), sep.inputs.get('Vector'))
+        @property
+        def o(self) -> _Outputs: ...
 
-    comb = nodes.new(type='ShaderNodeCombineXYZ')
-    comb.location = (400, 0)
+    def __init__(
+        self,
+        operation: str = "LESS_THAN",
+        vector: InputVector = (0.0, 0.0, 0.0),
+        value: InputFloat = 0.0,
+    ):
+        self.operation = operation
+        super().__init__(**{
+            "Vector": vector,
+            "Value": value,
+        })
 
-    for ix, dim in enumerate("XYZ"):
-        compare = nodes.new(type='ShaderNodeMath')
-        compare.location = (200, ix * -200)
-        compare.operation = operation
-        links.new(group_input.outputs.get('Value'), compare.inputs[1])
-        links.new(sep.outputs.get(dim), compare.inputs.get('Value'))
-        links.new(compare.outputs[0], comb.inputs.get(dim))
+    def _group_name(self) -> str:
+        if self.operation not in bpy.types.ShaderNodeMath.bl_rna.properties["operation"].enum_items:
+            raise ValueError(f"Unknown shader math operation: {self.operation}")
+        return f"{self._name} {self.operation}"
 
-    group_output = node_group.nodes.new("NodeGroupOutput")
-    group_output.location = (600, 0)
-    links.new(comb.outputs.get('Vector'), group_output.inputs[0])
-    return node_group
+    @classmethod
+    def create_group(cls, operation: str = "LESS_THAN") -> bpy.types.ShaderNodeTree:
+        """Build the same variant without inserting a shader node."""
+        group = cls.__new__(cls)
+        group.operation = operation
+        return group._create_group()
+
+    def _build_group(self, tree):
+        tree._arrange = "simple"
+        vector = tree.inputs.vector("Vector", (0.0, 0.0, 0.0))
+        value = tree.inputs.float("Value", 0.0)
+        result = tree.outputs.vector("Vector")
+
+        components = s.SeparateXYZ(vector)
+        comparisons = [
+            s.Math(component, value, operation=self.operation)
+            for component in (components.o.x, components.o.y, components.o.z)
+        ]
+        s.CombineXYZ(*comparisons) >> result

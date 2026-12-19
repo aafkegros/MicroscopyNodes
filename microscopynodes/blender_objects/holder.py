@@ -7,6 +7,7 @@ from nodebpy.builder import CustomGeometryGroup
 from nodebpy.types import InputFloat, InputGeometry, InputInteger, InputVector
 
 from .base import MiNObject
+from ..min_nodes.geo_nodes.nodeHolderBundleInputs import HOLDER_BUNDLE_ITEMS
 from ..handle_blender_structs.keyframe_handling import REQUESTED_FRAME, ensure_dataset_frame_animation
 from ..handle_blender_structs.node_handling import set_modifier_input
 from ..handle_blender_structs.min_keys import min_keys
@@ -14,18 +15,6 @@ from ..handle_blender_structs.min_keys import min_keys
 HOLDER_NODE_GROUP_NAME = "Microscopy Nodes Holder"
 HOLDER_INTERNAL_NODE_GROUP_NAME = "Microscopy Nodes Holder Internal"
 HOLDER_NODE_GROUP_BUILDER = "single-internal-node"
-
-HOLDER_BUNDLE_ITEMS = (
-    ("INT", "Frame"),
-    ("VECTOR", "Dataset BBox Min"),
-    ("VECTOR", "Dataset BBox Max"),
-    ("VECTOR", "Dataset BBox Extents"),
-    ("FLOAT", "Dataset Input Scale"),
-    ("FLOAT", "Scene World Scale Base"),
-    ("FLOAT", "Scene Output Scale"),
-    ("VECTOR", "Scene Import Offset"),
-    ("VECTOR", "Scene Import Transform"),
-)
 
 
 class Holder(MiNObject):
@@ -210,17 +199,19 @@ class HolderBundle(CustomGeometryGroup):
             },
         )
 
+    _packed = False
+
     def _build_group(self, tree):
-        _build_holder_bundle(tree)
+        tree._arrange = "simple"
+        tree.tree.show_modifier_manage_panel = True
+        inputs = _new_holder_inputs(tree)
+        geometry = tree.outputs.geometry("Geometry")
+        _build_holder_bundle_from_inputs(tree, inputs, geometry, self._packed)
 
 
-def _build_holder_bundle(tree, packed=False):
-    tree.tree.show_modifier_manage_panel = True
-
-    inputs = _new_holder_inputs(tree)
-    geometry = tree.outputs.geometry("Geometry")
-
-    _build_holder_bundle_from_inputs(tree, inputs, geometry, packed)
+class _PackedHolderBundle(HolderBundle):
+    _name = HOLDER_INTERNAL_NODE_GROUP_NAME + " (Packed)"
+    _packed = True
 
 
 def _new_holder_inputs(tree):
@@ -263,18 +254,13 @@ def _build_holder_bundle_from_inputs(tree, inputs, geometry, packed):
         "Scene Import Offset": scene_import_offset,
     }
 
-    combine = g.CombineBundle(define_signature=True)
-    for socket_type, name in HOLDER_BUNDLE_ITEMS:
-        combine.node.bundle_items.new(socket_type, name)
-        tree.tree.links.new(bundle_values[name].socket, combine.node.inputs[name])
-
+    items = {name: bundle_values[name] for _, name in HOLDER_BUNDLE_ITEMS}
     visible = inputs["Geometry"]
     if packed:
         # Keep intensity coordinates out of the evaluated bounds and viewport.
-        combine.node.bundle_items.new("GEOMETRY", "Packed Volume Data")
-        tree.tree.links.new(inputs["Geometry"].socket, combine.node.inputs["Packed Volume Data"])
+        items["Packed Volume Data"] = visible
         visible = g.MeshLine(count=1).o.mesh
-
+    combine = g.CombineBundle(items, define_signature=True)
     g.SetGeometryBundle(
         geometry=visible,
         bundle=combine.o.bundle,
@@ -302,18 +288,6 @@ def holder_node_group(*, packed=False):
     return tree.tree
 
 
-def holder_internal_node_group(*, packed=False):
-    name = HOLDER_INTERNAL_NODE_GROUP_NAME + (" (Packed)" if packed else "")
-    node_group = bpy.data.node_groups.get(name)
-    if node_group is not None:
-        return node_group
-
-    with TreeBuilder.geometry(name, arrange="simple") as tree:
-        _build_holder_bundle(tree, packed)
-
-    return tree.tree
-
-
 def _build_holder_outer_group(tree, packed):
     tree.tree.show_modifier_manage_panel = True
 
@@ -324,14 +298,16 @@ def _build_holder_outer_group(tree, packed):
     group_input.hide = True
     group_output.hide = True
 
-    holder_internal = tree.tree.nodes.new("GeometryNodeGroup")
-    holder_internal.name = "Holder"
-    holder_internal.label = "Holder"
-    holder_internal.node_tree = holder_internal_node_group(packed=packed)
-    holder_internal.location = (0, 0)
-    holder_internal.width = 220
-    holder_internal.hide = True
-
-    for name, input_socket in inputs.items():
-        tree.tree.links.new(input_socket.socket, holder_internal.inputs[name])
-    tree.tree.links.new(holder_internal.outputs["Geometry"], geometry.socket)
+    group = _PackedHolderBundle if packed else HolderBundle
+    holder = group(
+        geometry=inputs["Geometry"],
+        frame=inputs["Frame"],
+        dataset_bbox_min=inputs["Dataset BBox Min"],
+        dataset_bbox_max=inputs["Dataset BBox Max"],
+        dataset_input_scale=inputs["Dataset Input Scale"],
+        scene_world_scale_base=inputs["Scene World Scale Base"],
+        scene_output_scale=inputs["Scene Output Scale"],
+        scene_import_transform=inputs["Scene Import Transform"],
+    ).props(label="Holder", width=220, hide=True)
+    holder.node.name = "Holder"
+    holder.o.geometry >> geometry

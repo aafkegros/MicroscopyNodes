@@ -3,6 +3,7 @@ from types import MappingProxyType
 from typing import Self
 
 import bpy
+from nodebpy import TreeBuilder, geometry as g, shader as s
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
 from .editing import _EditSession, _edit_representation
 from .styles import MeshShader
@@ -16,7 +17,7 @@ from ..handle_blender_structs.node_handling import (
 )
 from ..handle_blender_structs.min_keys import min_keys
 from ..nodes import geometry as mg
-from ..min_nodes.shader_nodes import add_shaders_node, filter_geometry_by_attribute_node
+from ..nodes import shader as ms
 from ..ui.preferences import addon_preferences
 from databpy import BlenderObject
 from databpy.addon import get_uuid
@@ -222,8 +223,8 @@ class ChannelObject(MiNObject):
             if mat is None or not mat.use_nodes or mat.node_tree is None:
                 continue
             add_shaders = mat.node_tree.nodes.get("Add Shaders")
-            if add_shaders is not None:
-                add_shaders.node_tree = add_shaders_node(self.shader_count)
+            if add_shaders is not None and len(add_shaders.inputs) < self.shader_count:
+                add_shaders.node_tree = ms.AddShaders.create_group(self.shader_count)
 
     def init_obj(self):
         if self.min_type == min_keys.VOLUME: # makes the icon show up
@@ -420,19 +421,18 @@ class ChannelObject(MiNObject):
         nodes = mat.node_tree.nodes
         nodes.clear()
 
-        output = nodes.new("ShaderNodeOutputMaterial")
-        output.name = "Material Output"
-        output.location = (1500, 0)
-        output.is_active_output = True
-
-        add_shaders = nodes.new("ShaderNodeGroup")
-        add_shaders.node_tree = add_shaders_node(self.shader_count)
-        add_shaders.name = "Add Shaders"
-        add_shaders.width = 100
-        add_shaders.location = (620, 0)
-        expand_node_ui(add_shaders)
-        self.frame_shader_nodes(mat, [output, add_shaders])
-        return
+        with TreeBuilder.shader(mat.node_tree, arrange=None, split_inputs=False):
+            combined = ms.AddShaders(self.shader_count).props(width=100)
+            combined.node.name = "Add Shaders"
+            combined.node.location = (620, 0)
+            expand_node_ui(combined.node)
+            if self.min_type == min_keys.VOLUME:
+                output = s.MaterialOutput(volume=combined.o.shader, is_active_output=True)
+            else:
+                output = s.MaterialOutput(surface=combined.o.shader, is_active_output=True)
+            output.node.name = "Material Output"
+            output.node.location = (1500, 0)
+        self.frame_shader_nodes(mat, [output.node, combined.node])
 
     def material_name(self):
         dataset_name = getattr(self, "dataset_name", None)
@@ -446,62 +446,45 @@ class ChannelObject(MiNObject):
         raise NotImplementedError(f"{type(self).__name__} must implement init_channel_shader()")
 
     def init_gn(self):
-        node_group = self.node_group
-        nodes = node_group.nodes
-        links = node_group.links
-
-        nodes.clear()
-
-        inputnode = nodes.new('NodeGroupInput')
-        inputnode.location = (-900, 0)
-
-        outputnode = nodes.new('NodeGroupOutput')
-        outputnode.location = (1400, -100)
-        outputnode.is_active_output = True
-
-        channel_bundle = nodes.new("NodeCombineBundle")
-        channel_bundle.name = "Channel Bundle"
-        channel_bundle.location = (650, -100)
-
-        join_node = nodes.new("GeometryNodeGroup")
-        join_node.node_tree = mg.JoinMicroscopyGridsAndMeshes.create_group()
-        join_node.name = "Join"
-        join_node.location = (850, -100)
-        if join_node.inputs.get("Holder") is not None:
-            join_node.inputs["Holder"].hide_value = False
-
-        set_material = nodes.new("GeometryNodeSetMaterial")
-        set_material.name = "Set Material"
-        set_material.location = (1100, -100)
-
-        links.new(channel_bundle.outputs["Bundle"], join_node.inputs["Channel Bundle"])
-        links.new(join_node.outputs["Geometry"], set_material.inputs["Geometry"])
-        links.new(set_material.outputs["Geometry"], outputnode.inputs["Geometry"])
-        self.frame_gn_nodes([inputnode, outputnode, channel_bundle, join_node, set_material])
-        return
+        self.node_group.nodes.clear()
+        with TreeBuilder.geometry(self.node_group, arrange=None, split_inputs=False) as tree:
+            inputs = g.GroupInput()
+            inputs.node.location = (-900, 0)
+            bundle = g.CombineBundle()
+            bundle.node.name = "Channel Bundle"
+            bundle.node.location = (650, -100)
+            join = mg.JoinMicroscopyGridsAndMeshes(channel_bundle=bundle.o.bundle)
+            join.node.name = "Join"
+            join.node.location = (850, -100)
+            material = g.SetMaterial(geometry=join.o.geometry)
+            material.node.name = "Set Material"
+            material.node.location = (1100, -100)
+            output = g.GroupOutput()
+            output.node.location = (1400, -100)
+            tree.link(material.o.geometry, output.node.inputs["Geometry"])
+        self.frame_gn_nodes([inputs.node, output.node, bundle.node, join.node, material.node])
 
     def create_import(self, ch):
         """Create a source and its affine. Publication is a separate operation."""
 
         tree = self.node_group
         x, y = self.next_channel_location(tree.nodes["Group Input"], tree.nodes["Join"])
-        node = tree.nodes.new("GeometryNodeGroup")
         group = mg.ImportMicroscopyMeshes if self.min_type == min_keys.LABELMASK else mg.ImportMicroscopyVolume
-        node.node_tree = group.create_group()
+        with TreeBuilder.geometry(tree, arrange=None, split_inputs=False):
+            matrix = g.CombineMatrix()
+            node = group(include=True, channel_affine_matrix=matrix.o.matrix).node
+        affine = matrix.node
         node.name = f"IMPORT_{ch.identifier}"
         node["_MiN_source_id"] = ch.identifier
         node.label = ch.name
         node.location = (x, y + 100)
-        node.inputs["Include"].default_value = True
         for socket in node.inputs:
             socket.hide = socket.name not in ("Include", "Normalized")
-        affine = tree.nodes.new("FunctionNodeCombineMatrix")
         affine.name = f"channel_affine_{ch.identifier}"
         affine.label = f"{ch.name} affine"
         affine.location = (x - 180, y - 90)
         for socket in affine.inputs:
             socket.hide = True
-        tree.links.new(affine.outputs["Matrix"], node.inputs["Channel Affine Matrix"])
         self.frame_gn_nodes([node, affine])
         return node
 
@@ -572,31 +555,17 @@ class ChannelObject(MiNObject):
             channel_attribute.label = ch.name.replace("-", "_")
 
     def new_slice_cube_mask(self, ch, import_node):
-        nodes = self.node_group.nodes
-        links = self.node_group.links
-
-        slicer = nodes.new("GeometryNodeGroup")
-        slicer.name = f"SLICE_CUBE_{ch.identifier}"
-        slicer.show_options = False
-        if self.min_type == min_keys.LABELMASK:
-            slicer.node_tree = mg.MaskMesh.create_group()
-            slicer.location = (
-                import_node.location[0] + 170,
-                import_node.location[1] - 100,
-            )
-            source_input = "Mesh"
-        else:
-            slicer.node_tree = mg.MaskGrid.create_group()
-            slicer.location = (
-                import_node.location[0] + 360,
-                import_node.location[1] - 20,
-            )
-            slicer.width = 280
-            source_input = "Grid"
-        if slicer.inputs.get("With") is not None:
-            slicer.inputs["With"].default_value = 'Box'
-        links.new(self.slice_cube_source(import_node), slicer.inputs[source_input])
-        return slicer
+        source = self.slice_cube_source(import_node)
+        x, y = import_node.location
+        with TreeBuilder.geometry(self.node_group, arrange=None, split_inputs=False):
+            if self.min_type == min_keys.LABELMASK:
+                slicer = mg.MaskMesh(mesh=GeometrySocket(source), with_="Box")
+                slicer.node.location = (x + 170, y - 100)
+            else:
+                slicer = mg.MaskGrid(grid=FloatSocketGrid(source), with_="Box").props(width=280)
+                slicer.node.location = (x + 360, y - 20)
+        slicer.node.name = f"SLICE_CUBE_{ch.identifier}"
+        return slicer.node
 
     def slice_cube_source(self, import_node):
         output_name = "Geometry" if self.min_type == min_keys.LABELMASK else "Grid"
@@ -713,51 +682,29 @@ class MeshChannelObject(ChannelObject):
     def init_shader(self, mat):
         super().init_shader(mat)
         nodes = mat.node_tree.nodes
-        links = mat.node_tree.links
         nodes["Add Shaders"].location = (980, 0)
         nodes["Material Output"].location = (1400, 0)
-        links.new(nodes["Add Shaders"].outputs[0], nodes["Material Output"].inputs["Surface"])
-        return
 
     def init_channel_shader(self, mat, ch):
-        nodes = mat.node_tree.nodes
-        links = mat.node_tree.links
-        y_offset = -self.shader_y_step * ch.slot
+        y = -self.shader_y_step * ch.slot
+        with TreeBuilder.shader(mat.node_tree, arrange=None, split_inputs=False):
+            attribute = s.Attribute(attribute_name=ch.name).props(label=ch.name)
+            attribute.node.name = f"[channel_load_{ch.identifier}]"
+            attribute.node.location = (-600, y)
+            lut = s.ColorRamp(factor=1.0).props(width=300, hide_outputs=["Alpha"])
+            lut.node.name = f"[color_lut_{ch.identifier}]"
+            lut.node.location = (-200, y)
+            principled = s.PrincipledBSDF(
+                base_color=lut.o.color, emission_color=lut.o.color, alpha=0.8,
+            )
+            principled.node.name = f"[{ch.identifier}] principled"
+            principled.node.location = (240, y)
+            filtered = ms.FilterGeometryByAttribute(
+                shader=principled, attribute=attribute.o.factor,
+            ).props(label="Filter Geometry by Attribute")
+            filtered.node.name = f"[filter_geometry_by_attribute_{ch.identifier}]"
+            filtered.node.location = (680, y - 65)
 
-        node_attr = nodes.new(type='ShaderNodeAttribute')
-        node_attr.location = (-600, y_offset)
-        node_attr.name = f"[channel_load_{ch.identifier}]"
-        node_attr.attribute_name = ch.name
-        node_attr.label = ch.name
-
-        filter_attribute = nodes.new("ShaderNodeGroup")
-        filter_attribute.name = f"[filter_geometry_by_attribute_{ch.identifier}]"
-        filter_attribute.node_tree = filter_geometry_by_attribute_node()
-        filter_attribute.label = "Filter Geometry by Attribute"
-        filter_attribute.location = (680, y_offset - 65)
-
-        color_lut = nodes.new("ShaderNodeValToRGB")
-        color_lut.name = f"[color_lut_{ch.identifier}]"
-        color_lut.location = (-200, y_offset)
-        color_lut.width = 300
-        color_lut.outputs[1].hide = True
-
-        princ = nodes.new("ShaderNodeBsdfPrincipled")
-        princ.name = f"[{ch.identifier}] principled"
-        princ.location = (240, y_offset)
-        princ.inputs.get('Alpha').default_value = 0.8
-
-
-        frame, _ = self.add_ch_to_shader(mat, ch, filter_attribute.outputs["Shader"])
-
-        node_attr.parent = frame
-        color_lut.parent = frame
-        princ.parent = frame
-        filter_attribute.parent = frame
-
-        links.new(node_attr.outputs.get('Fac'), filter_attribute.inputs["Attribute"])
-        links.new(color_lut.outputs[0], princ.inputs.get('Base Color'))
-        links.new(color_lut.outputs[0], princ.inputs[28])
-        links.new(princ.outputs[0], filter_attribute.inputs["Shader"])
-        color_lut.inputs[0].default_value = 1.0
-        return
+        frame, _ = self.add_ch_to_shader(mat, ch, filtered.o.shader.socket)
+        for branch in (attribute, lut, principled, filtered):
+            branch.node.parent = frame

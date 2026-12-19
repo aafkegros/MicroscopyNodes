@@ -1,64 +1,55 @@
-import bpy
+from typing import TYPE_CHECKING
+
+from nodebpy import shader as s
+from nodebpy.builder import (
+    ColorSocket, CustomShaderGroup, FloatSocket, SocketAccessor,
+)
+from nodebpy.types import InputColor, InputFloat
+
+from ._compat import compatible_name
 
 
-def normalize_luminance_node():
-    node_group = bpy.data.node_groups.get("Normalize Luminance")
-    if node_group and node_group.interface.items_tree.get("Alpha-Intensity Coupling"):
-        return node_group
+class NormalizeLuminance(CustomShaderGroup):
+    """Normalize a channel color using the alpha-intensity coupling."""
 
-    node_group = bpy.data.node_groups.new(type='ShaderNodeTree', name="Normalize Luminance")
-    node_group.color_tag = 'VECTOR'
-    node_group.description = ""
-    node_group.default_group_node_width = 140
+    _name = "Normalize Luminance"
+    _color_tag = "VECTOR"
 
-    links = node_group.links
-    interface = node_group.interface
-    nodes = node_group.nodes
+    class _Inputs(SocketAccessor):
+        color: ColorSocket
+        alpha_intensity_coupling: FloatSocket
 
-    interface.new_socket("Color", in_out="OUTPUT", socket_type='NodeSocketColor')
-    interface.items_tree[-1].default_value = (0.0, 0.0, 0.0, 1.0)
-    interface.items_tree[-1].attribute_domain = 'POINT'
+    class _Outputs(SocketAccessor):
+        color: ColorSocket
 
-    interface.new_socket("Color", in_out="INPUT", socket_type='NodeSocketColor')
-    interface.items_tree[-1].default_value = (0.0, 0.0, 0.0, 1.0)
-    interface.items_tree[-1].attribute_domain = 'POINT'
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
 
-    interface.new_socket("Alpha-Intensity Coupling", in_out="INPUT", socket_type='NodeSocketFloat')
-    interface.items_tree[-1].default_value = 1.0
-    interface.items_tree[-1].attribute_domain = 'POINT'
-    interface.items_tree[-1].min_value = 0.0
-    interface.items_tree[-1].max_value = 1.0
-    interface.items_tree[-1].subtype = 'FACTOR'
+        @property
+        def o(self) -> _Outputs: ...
 
-    group_input = nodes.new("NodeGroupInput")
-    group_input.location = (-440, 0)
+    def __init__(
+        self,
+        color: InputColor = (0.0, 0.0, 0.0, 1.0),
+        alpha_intensity_coupling: InputFloat = 1.0,
+    ):
+        super().__init__(**{
+            "Color": color,
+            "Alpha-Intensity Coupling": alpha_intensity_coupling,
+        })
 
-    group_output = nodes.new("NodeGroupOutput")
-    group_output.location = (335, 0)
-    group_output.is_active_output = True
+    def _group_name(self) -> str:
+        return compatible_name(
+            self._name, lambda group: group.interface.items_tree.get("Alpha-Intensity Coupling") is not None,
+        )
 
-    separate_color = nodes.new("ShaderNodeSeparateColor")
-    separate_color.location = (-150, -115)
-    separate_color.mode = 'HSV'
-    links.new(group_input.outputs["Color"], separate_color.inputs["Color"])
+    def _build_group(self, tree):
+        tree._arrange = "simple"
+        result = tree.outputs.color("Color", (0.0, 0.0, 0.0, 1.0))
+        color = tree.inputs.color("Color", (0.0, 0.0, 0.0, 1.0))
+        coupling = tree.inputs.float("Alpha-Intensity Coupling", 1.0, min_value=0.0, max_value=1.0, subtype="FACTOR")
 
-    full_value_color = nodes.new("ShaderNodeCombineColor")
-    full_value_color.location = (15, -60)
-    full_value_color.mode = 'HSV'
-    full_value_color.inputs["Blue"].default_value = 1.0
-    links.new(separate_color.outputs["Red"], full_value_color.inputs["Red"])
-    links.new(separate_color.outputs["Green"], full_value_color.inputs["Green"])
-
-    mix = nodes.new("ShaderNodeMix")
-    mix.location = (160, 130)
-    mix.blend_type = 'MIX'
-    mix.clamp_factor = True
-    mix.clamp_result = False
-    mix.data_type = 'VECTOR'
-    mix.factor_mode = 'UNIFORM'
-    links.new(group_input.outputs["Alpha-Intensity Coupling"], mix.inputs["Factor"])
-    links.new(group_input.outputs["Color"], mix.inputs[4])
-    links.new(full_value_color.outputs["Color"], mix.inputs[5])
-    links.new(mix.outputs[1], group_output.inputs["Color"])
-
-    return node_group
+        hsv = s.SeparateColor.hsv(color)
+        bright = s.CombineColor.hsv(hsv.o.red, hsv.o.green, 1.0)
+        s.Mix.vector(coupling, color, bright) >> result

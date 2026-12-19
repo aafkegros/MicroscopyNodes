@@ -1,57 +1,64 @@
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, overload
+
 import bpy
+from nodebpy import shader as s
+from nodebpy.builder import (
+    CustomShaderGroup, ShaderSocket, SocketAccessor, Socket,
+)
+from nodebpy.types import InputShader
 
 
-def add_shaders_node(count=10):
-    count = max(int(count), 1)
-    group_name = f"Add Shaders {count}"
-    node_group = bpy.data.node_groups.get(group_name)
-    if node_group:
-        return node_group
+class AddShaders(CustomShaderGroup):
+    """Sum shader branches using a balanced tree with numbered inputs."""
 
-    node_group = bpy.data.node_groups.new(type='ShaderNodeTree', name=group_name)
-    links = node_group.links
-    interface = node_group.interface
-    nodes = node_group.nodes
+    _name = "Add Shaders"
 
-    interface.new_socket("Shader", in_out="OUTPUT", socket_type='NodeSocketShader')
-    interface.items_tree[-1].attribute_domain = 'POINT'
+    class _Inputs(SocketAccessor):
+        if TYPE_CHECKING:
+            @overload
+            def __getitem__(self, key: slice) -> list[Socket]: ...
+            @overload
+            def __getitem__(self, key: str | int) -> ShaderSocket: ...
 
-    for ix in range(count):
-        interface.new_socket(str(ix), in_out="INPUT", socket_type='NodeSocketShader')
-        interface.items_tree[-1].attribute_domain = 'POINT'
+            def __getitem__(self, key: str | int | slice) -> Socket | list[Socket]:
+                return super().__getitem__(key)
 
-    group_input = nodes.new("NodeGroupInput")
-    group_input.location = (-300, 0)
+    class _Outputs(SocketAccessor):
+        shader: ShaderSocket
 
-    group_output = nodes.new("NodeGroupOutput")
-    group_output.location = (300 + max(count - 2, 0) * 200, 0)
-    group_output.is_active_output = True
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
 
-    if count == 1:
-        links.new(group_input.outputs[0], group_output.inputs[0])
-        return node_group
+        @property
+        def o(self) -> _Outputs: ...
 
-    current_outputs = list(group_input.outputs[:count])
-    level = 0
+    def __init__(self, count: int = 10, *, shaders: Sequence[InputShader] = ()):
+        self.count = max(1, int(count))
+        if len(shaders) > self.count:
+            raise ValueError("More shaders supplied than input slots")
+        super().__init__(**{str(i): shader for i, shader in enumerate(shaders)})
 
-    while len(current_outputs) > 1:
-        next_outputs = []
-        y_start = (len(current_outputs) - 1) * 70 * 0.5
-        x = level * 220
+    def _group_name(self) -> str:
+        return f"{self._name} {self.count}"
 
-        for pair_ix in range(0, len(current_outputs), 2):
-            if pair_ix + 1 >= len(current_outputs):
-                next_outputs.append(current_outputs[pair_ix])
-                continue
+    @classmethod
+    def create_group(cls, count: int = 10) -> bpy.types.ShaderNodeTree:
+        """Build the same variant without inserting a shader node."""
+        group = cls.__new__(cls)
+        group.count = max(1, int(count))
+        return group._create_group()
 
-            add_shader = nodes.new("ShaderNodeAddShader")
-            add_shader.location = (x, y_start - pair_ix * 70)
-            links.new(current_outputs[pair_ix], add_shader.inputs[0])
-            links.new(current_outputs[pair_ix + 1], add_shader.inputs[1])
-            next_outputs.append(add_shader.outputs[0])
+    def _build_group(self, tree):
+        tree._arrange = "simple"
+        shader = tree.outputs.shader("Shader")
 
-        current_outputs = next_outputs
-        level += 1
-
-    links.new(current_outputs[0], group_output.inputs[0])
-    return node_group
+        branches = [tree.inputs.shader(str(i)) for i in range(self.count)]
+        while len(branches) > 1:
+            pairs = zip(branches[::2], branches[1::2])
+            combined = [s.AddShader(left, right).o.shader for left, right in pairs]
+            if len(branches) % 2:
+                combined.append(branches[-1])
+            branches = combined
+        branches[0] >> shader

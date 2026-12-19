@@ -1,10 +1,11 @@
 import bpy
+from nodebpy import TreeBuilder, geometry as g, shader as s
 import numpy as np
 
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import set_modifier_input
 from ..nodes.geometry import Crosshatch, ScaleGrid
-from ..min_nodes.geo_nodes.annotation.nodeScaleBox import AXIS_ITEM_NAMES, add_axis_items
+from ..min_nodes.geo_nodes.annotation.nodeScaleBox import AXIS_ITEM_NAMES
 from .base import MiNObject
 
 
@@ -46,7 +47,6 @@ class Axes(MiNObject):
 
     def set_holder(self, holder):
         scale_node = self.node_group.nodes["Scale Grid"]
-        scale_node.node_tree = ScaleGrid.create_group()
         scale_node.inputs["Holder"].default_value = holder
         self.object.data.update()
         return
@@ -79,75 +79,29 @@ class Axes(MiNObject):
         return
 
     def init_gn(self):
-        node_group = self.node_group
-        nodes = node_group.nodes
-        links = node_group.links
-        interface = node_group.interface
-
-        nodes.clear()
-
-        inputnode = nodes.new("NodeGroupInput")
-        inputnode.location = (-900, 0)
-
-        outputnode = nodes.new("NodeGroupOutput")
-        outputnode.location = (700, 0)
-
-        interface.new_socket(name=f"{self.TICK_STEP_PREFIX} (unit)", in_out="INPUT", socket_type='NodeSocketFloat')
-        interface.items_tree[-1].default_value = 1.0
-        interface.items_tree[-1].min_value = 0.0
-        interface.items_tree[-1].max_value = 3.4028234663852886e+38
-        interface.items_tree[-1].attribute_domain = 'POINT'
-
-        interface.new_socket(name="Grid", in_out="INPUT", socket_type='NodeSocketBool')
-        interface.items_tree[-1].default_value = True
-        interface.items_tree[-1].attribute_domain = 'POINT'
-
-        interface.new_socket(name="Line thickness", in_out="INPUT", socket_type='NodeSocketFloat')
-        interface.items_tree[-1].default_value = 0.1
-        interface.items_tree[-1].min_value = 0.0
-        interface.items_tree[-1].max_value = 3.4028234663852886e+38
-        interface.items_tree[-1].attribute_domain = 'POINT'
-
-        for name in AXIS_ITEM_NAMES:
-            interface.new_socket(name=name, in_out="INPUT", socket_type='NodeSocketBool')
-            interface.items_tree[-1].default_value = True
-            interface.items_tree[-1].attribute_domain = 'POINT'
-
-        interface.new_socket("Geometry", in_out="OUTPUT", socket_type='NodeSocketGeometry')
-        interface.items_tree[-1].attribute_domain = 'POINT'
-
-        combine_axes = nodes.new("NodeCombineBundle")
-        combine_axes.name = "Axis Bundle"
-        combine_axes.label = "Axis Bundle"
-        combine_axes.location = (-650, -250)
-
-        add_axis_items(combine_axes)
-
-        for name in AXIS_ITEM_NAMES:
-            links.new(inputnode.outputs[name], combine_axes.inputs[name])
-
-        crosshatch = nodes.new("GeometryNodeGroup")
-        crosshatch.node_tree = Crosshatch.create_group()
-        crosshatch.location = (-650, 150)
-
-        scale_node = nodes.new("GeometryNodeGroup")
-        scale_node.node_tree = ScaleGrid.create_group()
-        scale_node.name = "Scale Grid"
-        scale_node.label = "Scale Grid"
-        scale_node.width = 260
-        scale_node.location = (-50, 0)
-
-        links.new(inputnode.outputs["Tick Step (unit)"], scale_node.inputs["Tick Step (unit)"])
-        links.new(inputnode.outputs["Grid"], scale_node.inputs["Grid"])
-        links.new(inputnode.outputs["Line thickness"], scale_node.inputs["Line thickness"])
-        # links.new(crosshatch.outputs[0], scale_node.inputs["Tick Geometry"])
-        links.new(combine_axes.outputs["Bundle"], scale_node.inputs["Axis Bundle"])
-
-        axes_mat = self.init_material_axes()
-        self.ensure_material_slot(axes_mat)
-        scale_node.inputs["Material"].default_value = axes_mat
-
-        links.new(scale_node.outputs["Geometry"], outputnode.inputs["Geometry"])
+        material = self.init_material_axes()
+        self.ensure_material_slot(material)
+        self.node_group.nodes.clear()
+        with TreeBuilder.geometry(self.node_group, arrange=None, split_inputs=False) as tree:
+            step = tree.inputs.float(f"{self.TICK_STEP_PREFIX} (unit)", 1.0, min_value=0.0)
+            grid = tree.inputs.boolean("Grid", True)
+            thickness = tree.inputs.float("Line thickness", 0.1, min_value=0.0)
+            axes = g.CombineBundle({
+                name: tree.inputs.boolean(name, True) for name in AXIS_ITEM_NAMES
+            }).props(label="Axis Bundle")
+            axes.node.name = "Axis Bundle"
+            axes.node.location = (-650, -250)
+            # Offer an optional tick shape, disconnected by default.
+            Crosshatch().node.location = (-650, 150)
+            scale = ScaleGrid(
+                tick_step_unit=step, grid=grid, line_thickness=thickness,
+                axis_bundle=axes.o.bundle, material=material,
+            ).props(label="Scale Grid", width=260)
+            scale.node.name = "Scale Grid"
+            scale.node.location = (-50, 0)
+            scale.o.geometry >> tree.outputs.geometry("Geometry")
+            tree.nodes["Group Input"].location = (-900, 0)
+            tree.nodes["Group Output"].location = (700, 0)
 
     def init_material_axes(self):
         mat = bpy.data.materials.get("axes")
@@ -156,74 +110,16 @@ class Axes(MiNObject):
 
         mat.blend_method = "BLEND"
         mat.use_nodes = True
-        nodes = mat.node_tree.nodes
-        links = mat.node_tree.links
-
-        for node in list(nodes):
-            if node.name != "Material Output":
-                nodes.remove(node)
-
-        gridnormal = nodes.new("ShaderNodeAttribute")
-        gridnormal.attribute_name = "orig_normal"
-        gridnormal.location = (-800, -100)
-
-        viewvec = nodes.new("ShaderNodeCameraData")
-        viewvec.location = (-800, -300)
-
-        vectransform = nodes.new("ShaderNodeVectorTransform")
-        vectransform.location = (-600, -300)
-        vectransform.vector_type = 'VECTOR'
-        vectransform.convert_from = "CAMERA"
-        vectransform.convert_to = "OBJECT"
-        links.new(viewvec.outputs[0], vectransform.inputs[0])
-
-        dot = nodes.new("ShaderNodeVectorMath")
-        dot.operation = "DOT_PRODUCT"
-        dot.location = (-400, -200)
-        links.new(gridnormal.outputs[1], dot.inputs[0])
-        links.new(vectransform.outputs[0], dot.inputs[1])
-
-        lesst = nodes.new("ShaderNodeMath")
-        lesst.operation = "LESS_THAN"
-        lesst.location = (-200, -200)
-        links.new(dot.outputs["Value"], lesst.inputs[0])
-        lesst.inputs[1].default_value = 0.0
-
-        culling_bool = nodes.new("ShaderNodeAttribute")
-        culling_bool.attribute_name = "frontface culling"
-        culling_bool.location = (-200, -400)
-
-        comb = nodes.new("ShaderNodeMath")
-        comb.operation = "ADD"
-        comb.location = (0, -300)
-        links.new(lesst.outputs[0], comb.inputs[0])
-        links.new(culling_bool.outputs[2], comb.inputs[1])
-
-        and_op = nodes.new("ShaderNodeMath")
-        and_op.operation = "COMPARE"
-        and_op.location = (200, -300)
-        links.new(comb.outputs[0], and_op.inputs[0])
-        and_op.inputs[1].default_value = 2.0
-        and_op.inputs[2].default_value = 0.01
-
-        colorattr = nodes.new("ShaderNodeRGB")
-        colorattr.location = (200, 150)
-
-        trbsdf = nodes.new("ShaderNodeBsdfTransparent")
-        trbsdf.location = (200, -100)
-
-        mix = nodes.new("ShaderNodeMixShader")
-        mix.location = (450, 0)
-        links.new(colorattr.outputs[0], mix.inputs[1])
-        mix.inputs[1].show_expanded = True
-        links.new(trbsdf.outputs[0], mix.inputs[2])
-        links.new(and_op.outputs[0], mix.inputs[0])
-
-        out = nodes.get("Material Output")
-        if out is None:
-            out = nodes.new(type='ShaderNodeOutputMaterial')
-            out.name = "Material Output"
-        out.location = (650, 0)
-        links.new(mix.outputs[0], out.inputs[0])
-
+        mat.node_tree.nodes.clear()
+        with TreeBuilder.shader(mat.node_tree, arrange="simple", split_inputs=False):
+            normal = s.Attribute(attribute_name="orig_normal").o.vector
+            view = s.VectorTransform.vector(
+                s.CameraData().o.view_vector, convert_from="CAMERA", convert_to="OBJECT",
+            )
+            front = s.VectorMath.dot_product(normal, view).o.value < 0.0
+            culling = s.Attribute(attribute_name="frontface culling").o.factor
+            hide = s.Math.compare(front + culling, 2.0, 0.01)
+            mix = s.MixShader(hide, s.Color(), s.TransparentBSDF())
+            mix.node.inputs[1].show_expanded = True
+            s.MaterialOutput(surface=mix)
         return mat

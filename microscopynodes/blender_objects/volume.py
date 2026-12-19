@@ -1,4 +1,5 @@
 import bpy
+from nodebpy import TreeBuilder, shader as s
 import numpy as np
 
 from nodebpy.builder import FloatSocketGrid
@@ -11,8 +12,8 @@ from .base import ChannelObject
 from ..handle_blender_structs.node_handling import expand_node_ui
 from ..handle_blender_structs.min_keys import min_keys
 from ..nodes.geometry import ActiveGridPositions
-from ..min_nodes.shader_nodes.nodeMicroscopyShading import microscopy_shading_node
-from ..min_nodes.shader_nodes import set_color_ramp_from_ch, volume_alpha_node
+from ..nodes import shader as ms
+from ..min_nodes.shader_nodes import set_color_ramp_from_ch
 
 
 class VolumeObject(_GridImport, ChannelObject):
@@ -29,13 +30,6 @@ class VolumeObject(_GridImport, ChannelObject):
                         shader: VolumeShader | None = None) -> VolumeChannel:
         return self._editing.replace(name, grid, shader)
 
-    def init_shader(self, mat):
-        super().init_shader(mat)
-        nodes = mat.node_tree.nodes
-        links = mat.node_tree.links
-        links.new(nodes["Add Shaders"].outputs[0], nodes["Material Output"].inputs["Volume"])
-        return
-
     def infer_visibility(self):
         nodes = self.node_group.nodes
         links = self.node_group.links
@@ -43,16 +37,11 @@ class VolumeObject(_GridImport, ChannelObject):
         output_socket = output.inputs["Geometry"]
 
         original_socket = output_socket.links[0].from_socket
-        active_points = nodes.new("GeometryNodeGroup")
-        active_points.name = "[visibility] Active Grid Positions"
-        active_points.node_tree = ActiveGridPositions.create_group()
-        active_points.location = (1300, -100)
-
-        links.new(
-            nodes["Channel Bundle"].outputs["Bundle"],
-            active_points.inputs["Grid Bundle"],
-        )
-        links.new(active_points.outputs["Points"], output_socket)
+        with TreeBuilder.geometry(self.node_group, arrange=None, split_inputs=False) as tree:
+            active_points = ActiveGridPositions(grid_bundle=self.bundle_socket)
+            active_points.node.name = "[visibility] Active Grid Positions"
+            active_points.node.location = (1300, -100)
+            tree.link(active_points.o.points, output_socket)
 
         try:
             bpy.context.view_layer.update()
@@ -70,7 +59,7 @@ class VolumeObject(_GridImport, ChannelObject):
             return mask
         finally:
             links.new(original_socket, output_socket)
-            nodes.remove(active_points)
+            nodes.remove(active_points.node)
 
     def _read_vector_attribute(self, point_cloud, name):
         point_count = len(point_cloud.attributes["position"].data)
@@ -86,9 +75,10 @@ class VolumeObject(_GridImport, ChannelObject):
         point_cloud.attributes[name].data.foreach_get("value", values)
         return values
 
-    def draw_histogram(self, nodes, loc, width, hist):
+    def draw_histogram(self, tree, loc, width, hist):
         hist = np.asarray(hist)
-        histnode =nodes.new(type="ShaderNodeFloatCurve")
+        with TreeBuilder.shader(tree, arrange=None, split_inputs=False):
+            histnode = s.FloatCurve().node
         histnode.location = loc
         histmap = histnode.mapping
         histnode.width = width
@@ -115,10 +105,11 @@ class VolumeObject(_GridImport, ChannelObject):
         return histnode
 
     def update_histogram(self, ch, histogram):
-        nodes = self.object.data.materials[0].node_tree.nodes
+        tree = self.object.data.materials[0].node_tree
+        nodes = tree.nodes
         old = nodes.get(f'[Histogram_{ch.identifier}]')
         if old is not None:
-            new = self.draw_histogram(nodes, old.location, old.width, histogram)
+            new = self.draw_histogram(tree, old.location, old.width, histogram)
             name = old.name
             new.label, new.parent = old.label, old.parent
             nodes.remove(old)
@@ -143,86 +134,52 @@ class VolumeObject(_GridImport, ChannelObject):
     def init_channel_shader(self, mat, ch):
         mat.use_nodes = True
         metadata = ch.import_for(self.min_type).metadata
-        nodes = mat.node_tree.nodes
-        links = mat.node_tree.links
-        y_offset = -self.shader_y_step * ch.slot
+        y = -self.shader_y_step * ch.slot
+        low = metadata["threshold"]
+        high = metadata.get("threshold_upper", 1.0)
 
-        node_attr = nodes.new(type='ShaderNodeAttribute')
-        node_attr.location = (-1600, y_offset)
-        node_attr.name = f"[channel_load_{ch.identifier}]"
-        node_attr.attribute_name = ch.name
-        node_attr.label = ch.name
+        with TreeBuilder.shader(mat.node_tree, arrange=None, split_inputs=False):
+            attribute = s.Attribute(attribute_name=ch.name).props(label=ch.name)
+            attribute.node.name = f"[channel_load_{ch.identifier}]"
+            attribute.node.location = (-1600, y)
+            contrast = s.ColorRamp(
+                attribute.o.factor, items=[(low, (1, 1, 1, 0)), (high, (1, 1, 1, 1))],
+            ).props(label="Color contrast Limits", width=1000, hide_outputs=["Color"])
+            contrast.node.name = f"[contrast_limits_{ch.identifier}]"
+            contrast.node.location = (-1200, y + 40)
+            expand_node_ui(contrast.node)
+            limits = s.ColorRamp(
+                attribute.o.factor, items=[(low, (0, 0, 0, 0)), (1, (0, 0, 0, 1))],
+            ).props(label="Alpha Limits", width=1000, hide_outputs=["Color"])
+            limits.node.name = f"[alpha_limits_{ch.identifier}]"
+            limits.node.location = (-1200, y - 150)
+            alpha = ms.VolumeAlpha(value=limits.o.alpha, alpha_multiplier=10).props(width=300)
+            alpha.node.name = f"[volume_alpha_{ch.identifier}]"
+            alpha.node.location = (-300, y - 120)
+            expand_node_ui(alpha.node)
+            lut = s.ColorRamp(contrast.o.alpha).props(width=300, hide_outputs=["Alpha"])
+            lut.node.name = f"[color_lut_{ch.identifier}]"
+            lut.node.location = (-300, y + 120)
+            shading = ms.MicroscopyShading(
+                color=lut.o.color,
+                alpha=alpha.o.alpha,
+                alpha_intensity_coupling=alpha.o.alpha_intensity_coupling,
+                emission_scattering=float(not ch.viz.emission),
+            ).props(width=300)
+            shading.node.name = f"[microscopy_shading_{ch.identifier}]"
+            shading.node.location = (150, y)
+            for socket in (shading.i.color, shading.i.alpha, shading.i.alpha_intensity_coupling):
+                socket.socket.hide_value = True
+            expand_node_ui(shading.node)
 
-        contrast_limits = nodes.new(type="ShaderNodeValToRGB")
-        contrast_limits.location = (-1200, y_offset + 40)
-        contrast_limits.width = 1000
-        contrast_limits.color_ramp.elements[0].position = metadata['threshold']
-        contrast_limits.color_ramp.elements[0].color = (1,1,1,0)
-        contrast_limits.color_ramp.elements[1].color = (1,1,1,1)
-        contrast_limits.color_ramp.elements[1].position = 1
-        contrast_limits.name = f'[contrast_limits_{ch.identifier}]'
-        contrast_limits.label = "Color contrast Limits"
-        contrast_limits.show_options = True
-        if 'threshold_upper' in metadata:
-            contrast_limits.color_ramp.elements[1].position = metadata['threshold_upper']
-        contrast_limits.outputs[0].hide = True
-        expand_node_ui(contrast_limits)
-        links.new(node_attr.outputs.get('Fac'), contrast_limits.inputs.get("Fac"))
-
-        alpha_limits = nodes.new(type="ShaderNodeValToRGB")
-        alpha_limits.location = (-1200, y_offset - 150)
-        alpha_limits.width = 1000
-        alpha_limits.color_ramp.elements[0].position = metadata['threshold']
-        alpha_limits.color_ramp.elements[0].color = (0,0,0,0)
-        alpha_limits.color_ramp.elements[1].color = (0,0,0,1)
-        alpha_limits.color_ramp.elements[1].position = 1
-        alpha_limits.name = f'[alpha_limits_{ch.identifier}]'
-        alpha_limits.label = "Alpha Limits"
-        alpha_limits.show_options = True
-        alpha_limits.outputs[0].hide = True
-        links.new(node_attr.outputs.get('Fac'), alpha_limits.inputs.get("Fac"))
-
-        histnode = None
+        frame, _ = self.add_ch_to_shader(mat, ch, shading.o.shader.socket)
+        for branch in (attribute, contrast, limits, alpha, lut, shading):
+            branch.node.parent = frame
         if "histogram" in metadata:
-            histnode = self.draw_histogram(nodes, (-1200, y_offset + 300), 1000, metadata["histogram"])
-            histnode.name = f'[Histogram_{ch.identifier}]'
+            histogram = self.draw_histogram(mat.node_tree, (-1200, y + 300), 1000, metadata["histogram"])
+            histogram.name = f"[Histogram_{ch.identifier}]"
+            histogram.parent = frame
 
-        alphanode =  nodes.new('ShaderNodeGroup')
-        alphanode.node_tree = volume_alpha_node()
-        alphanode.name = f'[volume_alpha_{ch.identifier}]'
-        alphanode.location = (-300, y_offset - 120)
-        alphanode.inputs.get("Alpha Multiplier").default_value = 10
-        links.new(alpha_limits.outputs.get('Alpha'), alphanode.inputs.get("Value"))
-        alphanode.width = 300
-        expand_node_ui(alphanode)
-
-        color_lut = nodes.new(type="ShaderNodeValToRGB")
-        color_lut.location = (-300, y_offset + 120)
-        color_lut.width = 300
-        color_lut.name = f"[color_lut_{ch.identifier}]"
-        color_lut.show_options = True
-        color_lut.outputs[1].hide = True
-        links.new(contrast_limits.outputs[1], color_lut.inputs[0])
-
-        microscopy_shading = nodes.new("ShaderNodeGroup")
-        microscopy_shading.node_tree = microscopy_shading_node()
-        microscopy_shading.name = f"[microscopy_shading_{ch.identifier}]"
-        microscopy_shading.location = (150, y_offset)
-        microscopy_shading.width = 300
-        microscopy_shading.inputs["Emission / Scattering"].default_value = float(not ch.viz.emission)
-        for socket_name in ("Color", "Alpha", "Alpha-Intensity Coupling"):
-            microscopy_shading.inputs[socket_name].hide_value = True
-        expand_node_ui(microscopy_shading)
-
-        frame, _ = self.add_ch_to_shader(mat, ch, microscopy_shading.outputs["Shader"])
-        for node in (node_attr, contrast_limits, alpha_limits, histnode, alphanode, color_lut, microscopy_shading):
-            if node is not None:
-                node.parent = frame
-
-        links.new(color_lut.outputs[0], microscopy_shading.inputs["Color"])
-        links.new(alphanode.outputs.get("Alpha"), microscopy_shading.inputs["Alpha"])
-        links.new(alphanode.outputs.get("Alpha-Intensity Coupling"), microscopy_shading.inputs["Alpha-Intensity Coupling"])
-        return
 
 # simplified version of https://github.com/scipy/scipy/blob/v1.16.2/scipy/stats/_binned_statistic.py
 def binned_statistic_sum(x, values, bins):

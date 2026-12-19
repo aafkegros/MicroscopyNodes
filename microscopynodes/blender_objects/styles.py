@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from cmap import Colormap
+from nodebpy import TreeBuilder, shader as s
 
 from ..data_model import ChannelVizModel
 from ..io.artifacts import ChannelImportModel
@@ -66,11 +67,11 @@ def apply_style(entry, style):
     if isinstance(style, MeshShader):
         if style.attribute is not None:
             target = lut.inputs["Fac"]
-            reader = tree.nodes.new("ShaderNodeAttribute")
-            reader.attribute_name = style.attribute
-            reader.parent = frame
-            reader.location = (lut.location.x - 230, lut.location.y)
-            tree.links.new(reader.outputs["Fac"], target)
+            with TreeBuilder.shader(tree, arrange=None, split_inputs=False) as builder:
+                reader = s.Attribute(attribute_name=style.attribute)
+                reader.node.parent = frame
+                reader.node.location = (lut.location.x - 230, lut.location.y)
+                builder.link(reader.o.factor, target)
         return
     for name, limits in (("contrast_limits", style.contrast_limits), ("alpha_limits", style.alpha_limits)):
         if limits is None:

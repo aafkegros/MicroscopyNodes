@@ -1,16 +1,13 @@
+import bpy
+
 from . import cmap_menus
-from .nodeElementWiseCompare import element_wise_compare_node_group
-from .nodeVolumeAlpha import volume_alpha_node
-from .nodeNormalizeLuminance import normalize_luminance_node
-from .nodeMicroscopyShading import microscopy_shading_node
-from .nodeFilterGeometryByAttribute import filter_geometry_by_attribute_node
-from .nodeSliceCube import slice_cube_node_group
-from .nodeAddShaders import add_shaders_node
+from .nodeFilterGeometryByAttribute import FilterGeometryByAttribute
+from .nodeMicroscopyShading import MicroscopyShading
+from .nodeNormalizeLuminance import NormalizeLuminance
+from .nodeSliceCube import SliceCube
 from .handle_cmap import set_color_ramp_from_ch, get_colormap, colormap_to_lut
-from .nodeRemapObjectID import remap_oid_node
 from . import channel_handling
 from . import ops
-import bpy
 
 
 class MIN_MT_CMAP_ADD(bpy.types.Menu):
@@ -65,15 +62,11 @@ CLASSES = [
 ] + channel_handling.CLASSES + cmap_menus.CLASSES + ops.CLASSES
 
 NODE_GROUPS = {
-    "Normalize Luminance": normalize_luminance_node,
-    "Microscopy Shading": microscopy_shading_node,
-    "Filter Geometry by Attribute": filter_geometry_by_attribute_node,
-    "Slice Cube": slice_cube_node_group,
+    group._name: group
+    for group in (NormalizeLuminance, MicroscopyShading, FilterGeometryByAttribute, SliceCube)
 }
 
 
 def shader_node_group(name):
-    builder = NODE_GROUPS.get(name)
-    if builder is None:
-        return None
-    return builder()
+    group = NODE_GROUPS.get(name)
+    return group.create_group() if group is not None else None

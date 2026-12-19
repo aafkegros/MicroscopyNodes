@@ -5,7 +5,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent
 EXT = ROOT.parents[1] / "microscopynodes"
-GROUPS = EXT / "min_nodes/geo_nodes"
+GROUPS = EXT / "min_nodes"
 STUBS = ROOT / "stubs/microscopynodes"
 
 
@@ -36,22 +36,22 @@ def check_adapters():
         assert call.returns.id == "Dataset" and constructor.returns.id == "DatasetModel"
 
 
-def check_groups():
+def check_groups(kind, required):
     """Check the public exports and the type-only views of the native accessors."""
-    namespace = parse(EXT / "nodes/geometry/__init__.py")
+    namespace = parse(EXT / f"nodes/{kind}/__init__.py")
     exports = {item.name: statement.module for statement in namespace.body
                if isinstance(statement, ast.ImportFrom) for item in statement.names}
     public = next(ast.literal_eval(stmt.value) for stmt in namespace.body
                   if isinstance(stmt, ast.Assign) and stmt.targets[0].id == "__all__")
     assert set(public) == set(exports)
-    assert {"MaskGrid", "ProjectGridToMesh", "ImportMicroscopyVolume"} <= set(public)
+    assert required <= set(public)
     for name, module in exports.items():
         path = EXT.joinpath(*module.split(".")).with_suffix(".py")
         group = member(parse(path), name)
-        assert any(ast.unparse(base) == "CustomGeometryGroup" for base in group.bases), name
+        assert any(ast.unparse(base) == f"Custom{kind.title()}Group" for base in group.bases), name
         assert ast.get_docstring(group), name
         constructor = member(group, "__init__")
-        assert all(arg.annotation for arg in constructor.args.args[1:]), name
+        assert all(arg.annotation for arg in (*constructor.args.args[1:], *constructor.args.kwonlyargs)), name
         hints = next(node for node in group.body if isinstance(node, ast.If)
                      and ast.unparse(node.test) == "TYPE_CHECKING")
         for key, accessor in (("i", "_Inputs"), ("o", "_Outputs")):
@@ -86,6 +86,14 @@ if __name__ == "__main__":
         for path in ROOT.glob(pattern):
             parse(path)
     check_adapters()
-    check_groups()
+    check_groups("geometry", {
+        "MaskGrid", "ProjectGridToMesh", "ImportMicroscopyVolume",
+        "ScaleGrid", "GridVerts", "ScaleBox", "Crosshatch",
+    })
+    check_groups("shader", {
+        "AddShaders", "ElementWiseCompare", "MicroscopyShading", "VolumeAlpha",
+        "NormalizeLuminance", "FilterGeometryByAttribute", "IgnoreExtremes",
+        "RemapObjectID", "SliceCube",
+    })
     check_nodebpy()
     print("Syntax, adapter parity and group interfaces passed")

@@ -1,6 +1,9 @@
+from nodebpy import TreeBuilder, shader as s
+
 from .base import MeshChannelObject
 from ..handle_blender_structs.min_keys import min_keys
-from ..min_nodes.shader_nodes import remap_oid_node, set_color_ramp_from_ch
+from ..min_nodes.shader_nodes import set_color_ramp_from_ch
+from ..nodes.shader import RemapObjectID
 
 class LabelmaskObject(MeshChannelObject):
     min_type = min_keys.LABELMASK
@@ -16,30 +19,20 @@ class LabelmaskObject(MeshChannelObject):
         super().init_channel_shader(mat, ch)
         metadata = ch.import_for(self.min_type).metadata
         nodes = mat.node_tree.nodes
-        links = mat.node_tree.links
         y_offset = -self.shader_y_step * ch.slot
         frame = nodes[f"[frame_{ch.identifier}]"]
         color_lut = nodes[f"[color_lut_{ch.identifier}]"]
 
-        idnode = nodes.new("ShaderNodeAttribute")
-        idnode.name = f"[oid_{ch.identifier}]"
-        idnode.attribute_name = 'oid'
-        idnode.attribute_type = 'INSTANCER'
-        idnode.location = (-760, y_offset - 35)
-        idnode.parent = frame
-
-        remap = nodes.new('ShaderNodeGroup')
-        remap.node_tree = remap_oid_node()
-        remap.name = f"[remap_oid_{ch.identifier}]"
-        remap.location = (-420, y_offset - 35)
-        remap.show_options = False
-        remap.inputs.get('# Objects').default_value = metadata['max']
-        remap.parent = frame
-
-        links.new(idnode.outputs.get('Fac'), remap.inputs.get('Value'))
-        links.new(remap.outputs[0], color_lut.inputs[0])
-        return
-
+        with TreeBuilder.shader(mat.node_tree, arrange=None, split_inputs=False) as tree:
+            oid = s.Attribute(attribute_name="oid", attribute_type="INSTANCER")
+            oid.node.name = f"[oid_{ch.identifier}]"
+            oid.node.location = (-760, y_offset - 35)
+            oid.node.parent = frame
+            remap = RemapObjectID(value=oid.o.factor, objects=metadata["max"])
+            remap.node.name = f"[remap_oid_{ch.identifier}]"
+            remap.node.location = (-420, y_offset - 35)
+            remap.node.parent = frame
+            tree.link(remap.o.fac, color_lut.inputs[0])
 
     def update_material(self, mat, ch):
         try:

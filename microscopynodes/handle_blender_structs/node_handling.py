@@ -1,5 +1,10 @@
-import bpy 
 import re
+
+import bpy
+
+from nodebpy import TreeBuilder, shader as s
+from nodebpy.builder import ShaderSocket
+
 
 def expand_node_ui(node):
     if hasattr(node, "show_options"):
@@ -217,7 +222,7 @@ def layout_slicing_nodes(slicecube, texcoord, source_node, output_node):
 
 
 def insert_slicing(group, slice_obj):
-    from ..min_nodes.shader_nodes import slice_cube_node_group
+    from ..nodes.shader import SliceCube
 
     nodes = group.nodes
     links = group.links
@@ -240,27 +245,22 @@ def insert_slicing(group, slice_obj):
     lastnode, outnode, output_input = get_nodes_last_output(group)
     source_socket = output_input.links[0].from_socket
 
-    texcoord = nodes.new('ShaderNodeTexCoord')
-    texcoord.name = SLICE_CUBE_TEXCOORD_NODE
-    texcoord.label = "Slice Cube Coordinates"
-    texcoord.object = slice_obj
-    texcoord.width = 200
-    for output in texcoord.outputs:
-        output.hide = output.name != 'Object'
+    with TreeBuilder.shader(group, arrange=None, split_inputs=False):
+        coords = s.TextureCoordinate(object=slice_obj).props(label="Slice Cube Coordinates", width=200)
+        texcoord = coords.node
+        texcoord.name = SLICE_CUBE_TEXCOORD_NODE
+        for output in texcoord.outputs:
+            output.hide = output.name != "Object"
+        slicecube = SliceCube(
+            shader=ShaderSocket(source_socket), slicing_object=coords.o.object,
+        ).props(label="Slice Cube", width=250).node
+        slicecube.name = SLICE_CUBE_SHADER_NODE
 
-    slicecube = nodes.new('ShaderNodeGroup')
-    slicecube.node_tree = slice_cube_node_group()
-    slicecube.name = SLICE_CUBE_SHADER_NODE
-    slicecube.label = "Slice Cube"
-    slicecube.width = 250
-    links.new(texcoord.outputs.get('Object'),slicecube.inputs.get('Slicing Object'))
-    
     slicecube.inputs[0].show_expanded = True
     if len(lastnode.inputs) > 0: 
         lastnode.inputs[0].show_expanded = True
 
     links.remove(output_input.links[0])
-    links.new(source_socket, slicecube.inputs.get("Shader"))
     links.new(slicecube.outputs.get("Shader"), output_input)
     layout_slicing_nodes(slicecube, texcoord, lastnode, outnode)
     return slicecube

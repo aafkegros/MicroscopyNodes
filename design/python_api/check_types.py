@@ -4,7 +4,18 @@ from typing import TYPE_CHECKING, assert_type
 if TYPE_CHECKING:
     import microscopynodes as micn
     from microscopynodes.nodes import geometry as mg
-    from nodebpy.builder import BooleanSocket, FloatSocketGrid, GeometrySocket
+    from microscopynodes.nodes import shader as ms
+    from nodebpy.builder import BooleanSocket, FloatSocket, FloatSocketGrid, GeometrySocket, ShaderSocket
+
+    assert_type(mg.ScaleGrid().o.geometry, GeometrySocket)
+    assert_type(mg.Crosshatch().i.size, FloatSocket)
+    alpha = ms.VolumeAlpha()
+    assert_type(alpha.o.alpha, FloatSocket)
+    shading = ms.MicroscopyShading(alpha=alpha.o.alpha)
+    assert_type(shading.o.shader, ShaderSocket)
+    combined = ms.AddShaders(count=2, shaders=[shading.o.shader])
+    assert_type(combined.i[0], ShaderSocket)
+    assert_type(combined.o.shader, ShaderSocket)
 
     ds = micn.open("example.zarr")
 

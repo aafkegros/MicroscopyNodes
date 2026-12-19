@@ -1,67 +1,76 @@
-import bpy
+from typing import TYPE_CHECKING
 
-def remap_oid_node():
-    node_group = bpy.data.node_groups.get("Labelmask Remap Switch")
-    if node_group:
-        return node_group
-    node_group= bpy.data.node_groups.new(type = 'ShaderNodeTree', name = "Labelmask Remap Switch")
-    links = node_group.links
-    interface = node_group.interface
+from nodebpy import shader as s
+from nodebpy.builder import (
+    BooleanSocket, CustomShaderGroup, FloatSocket, IntegerSocket, SocketAccessor,
+)
+from nodebpy.types import InputBoolean, InputFloat, InputInteger
 
-    interface.new_socket("Value", in_out="INPUT",socket_type='NodeSocketFloat')
-    interface.items_tree[-1].attribute_domain = 'POINT'
-    interface.items_tree[-1].description = "Object identifier attribute to remap into a LUT factor."
-    interface.new_socket("Revolving Colormap", in_out="INPUT",socket_type='NodeSocketBool')
-    interface.items_tree[-1].default_value = True
-    interface.items_tree[-1].attribute_domain = 'POINT'
-    interface.items_tree[-1].description = "Repeat colors cyclically instead of spreading them over all objects."
-    interface.new_socket("# Colors", in_out="INPUT",socket_type='NodeSocketInt')
-    interface.items_tree[-1].default_value = 10
-    interface.items_tree[-1].attribute_domain = 'POINT'
-    interface.items_tree[-1].min_value = 0
-    interface.items_tree[-1].max_value = 32
-    interface.items_tree[-1].description = "Number of LUT colors available for mapping object IDs."
-    interface.new_socket("# Objects", in_out="INPUT",socket_type='NodeSocketInt')
-    interface.items_tree[-1].default_value = 100
-    interface.items_tree[-1].attribute_domain = 'POINT'
-    interface.items_tree[-1].min_value = 0
-    interface.items_tree[-1].description = "Highest object ID expected in the labelmask."
 
-    interface.new_socket("Fac", in_out="OUTPUT",socket_type='NodeSocketFloat')
-    interface.items_tree[-1].attribute_domain = 'POINT'
-    
-    group_input = node_group.nodes.new("NodeGroupInput")
-    group_input.location = (0,0)
+class RemapObjectID(CustomShaderGroup):
+    """Map label IDs to positions in a continuous or revolving colormap."""
 
-    mod = node_group.nodes.new("ShaderNodeMath")
-    mod.location = (200, 0)
-    mod.operation = "MODULO"
-    links.new(group_input.outputs.get("Value"), mod.inputs[0])
-    links.new(group_input.outputs.get("# Colors"), mod.inputs[1])
-    
-    add = node_group.nodes.new("ShaderNodeMath")
-    add.location = (200, -200)
-    add.operation = "ADD"
-    links.new(group_input.outputs.get("# Colors"), add.inputs[0])
-    add.inputs[1].default_value = 1
+    _name = "Labelmask Remap Switch"
 
-    map_range = node_group.nodes.new("ShaderNodeMapRange")
-    map_range.location = (400, 0)
-    links.new(mod.outputs[0], map_range.inputs[0])
-    links.new(add.outputs[0], map_range.inputs[2])
+    class _Inputs(SocketAccessor):
+        value: FloatSocket
+        revolving_colormap: BooleanSocket
+        colors: IntegerSocket
+        objects: IntegerSocket
 
-    map_range2 = node_group.nodes.new("ShaderNodeMapRange")
-    map_range2.location = (400, -300)
-    links.new(group_input.outputs.get('Value'), map_range2.inputs[0])
-    links.new(group_input.outputs.get('# Objects'), map_range2.inputs[2])
-    
-    mix = node_group.nodes.new("ShaderNodeMix")
-    mix.location = (600, -100)
-    links.new(group_input.outputs.get('Revolving Colormap'), mix.inputs[0])
-    links.new(map_range.outputs[0], mix.inputs[3])
-    links.new(map_range2.outputs[0], mix.inputs[2])
+    class _Outputs(SocketAccessor):
+        fac: FloatSocket
 
-    group_output = node_group.nodes.new("NodeGroupOutput")
-    group_output.location = (800, -100)
-    links.new(mix.outputs[0], group_output.inputs[0])
-    return node_group
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
+
+    def __init__(
+        self,
+        value: InputFloat = 0.0,
+        revolving_colormap: InputBoolean = True,
+        colors: InputInteger = 10,
+        objects: InputInteger = 100,
+    ):
+        super().__init__(**{
+            "Value": value,
+            "Revolving Colormap": revolving_colormap,
+            "# Colors": colors,
+            "# Objects": objects,
+        })
+
+    def _build_group(self, tree):
+        tree._arrange = "simple"
+        value = tree.inputs.float(
+            "Value", 0.0,
+            description=(
+                "Object identifier attribute to remap into a LUT factor."
+            ),
+        )
+        revolving_colormap = tree.inputs.boolean(
+            "Revolving Colormap", True,
+            description=(
+                "Repeat colors cyclically instead of spreading them over all objects."
+            ),
+        )
+        colors = tree.inputs.integer(
+            "# Colors", 10, min_value=0, max_value=32,
+            description=(
+                "Number of LUT colors available for mapping object IDs."
+            ),
+        )
+        objects = tree.inputs.integer(
+            "# Objects", 100, min_value=0,
+            description=(
+                "Highest object ID expected in the labelmask."
+            ),
+        )
+        fac = tree.outputs.float("Fac")
+
+        index = s.Math.truncated_modulo(value, colors).o.value
+        cyclic = index.map_range(from_max=colors + 1)
+        spread = value.map_range(from_max=objects)
+        s.Mix.float(revolving_colormap, spread, cyclic) >> fac
