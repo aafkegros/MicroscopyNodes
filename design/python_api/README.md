@@ -19,12 +19,12 @@ first.viz.volume = True
 first.viz.surface = True
 ds = micn.load(model)
 
-print(ds.channels["DNA"].data.affine)
+print(ds.sources["DNA"].data.affine)
 print(ds.volume.bundle["DNA"].grid, ds.surface.bundle["DNA"].mesh)
 print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
 ```
 
-`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` snapshots edits and returns a live dataset. Use `micn.ChannelModel.from_file(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `ChannelModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
+`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` snapshots edits and returns a live dataset. Use `micn.SourceModel.from_file(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `SourceModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
 
 Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
 
@@ -42,13 +42,13 @@ for name, output in ds.volume.bundle.items():
 
 Each attachment reads Blender’s current children, bundle inputs and shader links. It works without the source file and leaves streaming alone. Reattach after opening another Blender file.
 
-On an attached handle, `ds.model` is `None` and `ds.channels` is empty. Inspect `output.import_node` for the actual Blender inputs. A derived output can have no managed import node. Handles returned by `micn.load` and `micn.open` also retain the input snapshot for `ds.add_channel(channel)`. That snapshot stays local to the handle and does not track GUI edits.
+On an attached handle, `ds.model` is `None` and `ds.sources` is empty. Inspect `output.import_node` for the actual Blender inputs. A derived output can have no managed import node. Handles returned by `micn.load` and `micn.open` also retain the input snapshot for `ds.add_channel(channel)`. That snapshot stays local to the handle and does not track GUI edits.
 
 ### Combine files
 
 ```python
-dna = micn.ChannelModel.from_file("dna.tif", channel=0, name="DNA")
-signal = micn.ChannelModel.from_file("signal.tif", channel=0, name="Signal")
+dna = micn.SourceModel.from_file("dna.tif", channel=0, name="DNA")
+signal = micn.SourceModel.from_file("signal.tif", channel=0, name="Signal")
 signal.data.affine[0][3] = 2.25
 ds = micn.load(micn.DatasetModel(channels=[dna, signal]))
 ```
@@ -70,7 +70,7 @@ import microscopynodes as micn
 from microscopynodes import geometry as mg
 
 ds = micn.open("image.tif", visualize=False)
-source = next(iter(ds.channels.values()))
+source = next(iter(ds.sources.values()))
 with ds.volume() as volume:
     raw = volume.import_grid(source)
     split = mg.MaskGrid(grid=raw.o.grid, with_="Box",
@@ -147,7 +147,7 @@ The [public calls](stubs/microscopynodes/__init__.pyi) pass all arguments except
 | `add_image` | `DatasetModel.from_image` | Convert array arguments and call `from_array`, then apply visualization overrides. |
 | `add_labels` | `DatasetModel.from_labels` | Same spatial conversion for integer data, with labelmask enabled and volume and surface disabled. |
 
-Native `DatasetModel.from_array` and `ChannelModel.from_array` share one calibration helper. Supply the full lowercase axis order and **either** `pixel_size` **or** a 4×4 affine acting on voxel centers. Reject both together. Native spacing is always XYZ, even for ZYX data. A positive scalar is isotropic over the present spatial dimensions. Use an XY pair for 2D (Z spacing 1) or an XYZ triple for 3D. For example, `pixel_size=(0.1, 0.1, 0.4)` expands to `diag(0.1, 0.1, 0.4, 1)`. The adapter's equivalent is `scale=(0.4, 0.1, 0.1)` for a ZYX array. Default to identity and micrometers for uncalibrated arrays. Store the unit as meters per unit. Preserve the existing reader metadata for files. The proposed public factory wraps the current internal constructor, supplying a source identity for anonymous arrays and normalizing inputs before constructing channel models.
+Native `DatasetModel.from_array` and `SourceModel.from_array` share one calibration helper. Supply the full lowercase axis order and **either** `pixel_size` **or** a 4×4 affine acting on voxel centers. Reject both together. Native spacing is always XYZ, even for ZYX data. A positive scalar is isotropic over the present spatial dimensions. Use an XY pair for 2D (Z spacing 1) or an XYZ triple for 3D. For example, `pixel_size=(0.1, 0.1, 0.4)` expands to `diag(0.1, 0.1, 0.4, 1)`. The adapter's equivalent is `scale=(0.4, 0.1, 0.1)` for a ZYX array. Default to identity and micrometers for uncalibrated arrays. Store the unit as meters per unit. Preserve the existing reader metadata for files. The proposed public factory wraps the current internal constructor, supplying a source identity for anonymous arrays and normalizing inputs before constructing channel models.
 
 ### Adapter rules
 
@@ -192,9 +192,9 @@ File caches default to the last GUI option and require static resolution. Reject
 ```python
 with micn.Dataset().volume() as volume:
     ds = volume.dataset
-    ch = micn.ChannelModel.from_file("second.ome.zarr", channel=1, name="GFP")
+    ch = micn.SourceModel.from_file("second.ome.zarr", channel=1, name="GFP")
     imported = volume.import_grid(ch)
-    volume.add_channel("GFP", grid=imported.o.grid, source=ds.channels["GFP"])
+    volume.add_channel("GFP", grid=imported.o.grid, source=ds.sources["GFP"])
 ```
 
 Keep a named dataset when building several representations. Each call opens an editor for that handle. The first edit creates the Blender representation and later edits preserve its existing tree.
@@ -219,7 +219,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 - `ds.add_source(ch)` registers a source without publishing it. `volume.import_grid(ch)` does this on demand. A channel from another model is copied into local ownership, retaining its lazy data and calibration but clearing generated imports and cache paths. Use `name=` to disambiguate a conflicting source label. Reusing the same source reuses its local binding.
 - A source's file index `data.ix` is local to its array. Use the source ID on managed import nodes for stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source.
 - Supply sources in the same unit. Automatic conversion of later affines is future work. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
-- Validate and stage newly imported sources before changing existing bindings. A failed managed edit releases staged resources. Source names belong to the import inputs. Output names come from the live bundle.
+- Edits take effect immediately. If an edit raises, Blender keeps the objects, nodes, links and shader changes made so far. The editor restores selection and releases temporary import resources. Retry an unfinished import by calling `volume.import_grid(ds.sources[name])` in a new edit.
 
 ## Geometry ownership
 
@@ -227,7 +227,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 | Handle | Meaning |
 | --- | --- |
-| `ds.channels["Signal"]` | The import ChannelModel on a handle with inputs. An attached handle has an empty source mapping |
+| `ds.sources["Signal"]` | The `SourceModel` selected by name from the ordered `DatasetModel.channels` list. An attached handle has an empty source mapping |
 | `volume.import_grid(source).o.grid` | Transformed grid from Import Multiscale Grid, before slice masking |
 | `volume.bundle["Signal"].grid` | Socket currently feeding the named volume entry, after any processing |
 | `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |

@@ -29,7 +29,7 @@ def sources(tmp_path):
 
 
 def mixed(sources, storage="PATH"):
-    channels = [min.ChannelModel.from_file(path, name=path.stem) for path in sources]
+    channels = [min.SourceModel.from_file(path, name=path.stem) for path in sources]
     channels[1].data.affine[0][3] = 2.25
     channels[0].viz.surface = True
     return min.load(min.DatasetModel(channels=channels, cache_option=storage,
@@ -44,13 +44,13 @@ def test_live_views(sources, storage):
     holder.name = "Renamed"
     assert "_MiN_dataset" not in holder
     attached = min.Dataset.from_holder(holder)
-    assert attached.model is None and not attached.channels
+    assert attached.model is None and not attached.sources
     assert attached.volume.node_tree == ds.volume.node_tree
     assert attached.volume.material == ds.volume.material
     assert attached.volume.bundle["Signal"].source is None
     for i, path in enumerate(sources):
         entry = ds.volume.bundle[path.stem]
-        assert entry.source is ds.channels[path.stem]
+        assert entry.source is ds.sources[path.stem]
         assert entry.source_id == f"ch_id{i}"
         assert entry.import_node.inputs["channel_ix"].default_value == 0
         assert entry.import_node.inputs["original_path"].default_value == str(path)
@@ -68,7 +68,7 @@ def test_live_views(sources, storage):
     bundle = tree.nodes["Channel Bundle"]
     bundle.bundle_items[0].name = "Renamed in Blender"
     assert ds.volume.bundle["Renamed in Blender"].identifier == output_id
-    assert entry.source is ds.channels["DNA"]
+    assert entry.source is ds.sources["DNA"]
     shader = ds.volume.material.node_tree
     inputs = shader.nodes["Add Shaders"].inputs
     branch = inputs[0].links[0].from_socket

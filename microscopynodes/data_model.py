@@ -287,12 +287,12 @@ class ChannelVizModel(BaseModel):
             data["cmap"] = Colormap([INIT_COLORS[ix % len(INIT_COLORS)]])
         return data
 
-class ChannelModel(BaseModel):
+class SourceModel(BaseModel):
     """A source channel, its visualization defaults and prepared imports."""
 
     @classmethod
     def from_file(cls, path: FilePath, *, channel: int = 0, name: str | None = None,
-                  resolution: int | None = None, axes_order: str | None = None) -> "ChannelModel":
+                  resolution: int | None = None, axes_order: str | None = None) -> "SourceModel":
         """Select a zero-based source channel for use in a dataset."""
         model = DatasetModel.from_file(path, resolution=resolution, axes_order=axes_order)
         if not 0 <= channel < len(model.channels):
@@ -369,11 +369,11 @@ class DatasetModel(BaseModel):
         return from_file(path, addon_preferences(), resolution=resolution, cache_option=cache_option,
                          cache_path=cache_path, axes_order=axes_order)
 
-    channels: Annotated[List[ChannelModel], Field(min_length=1)]
+    channels: Annotated[List[SourceModel], Field(min_length=1)]
 
     name: str | None = None
     cache_option: CacheOption = "IN_RAM"
-    # User-selected root. ChannelModel.cache_path includes the dataset hash.
+    # User-selected root. SourceModel.cache_path includes the dataset hash.
     cache_path: str = ""
     dynamic_scale: bool = False
     slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER"
@@ -398,7 +398,7 @@ class DatasetModel(BaseModel):
                 "internal_path": internal_path,
             }, context={"source_array": array})
             source_name = channel_names[ix] if ix < len(channel_names) else None
-            channels.append(ChannelModel(
+            channels.append(SourceModel(
                 data=data,
                 viz=ChannelVizModel(ix=ix),
                 source_name=source_name or None,

@@ -6,7 +6,7 @@ import pytest
 
 from microscopynodes.data_model import (
     ChannelDataModel,
-    ChannelModel,
+    SourceModel,
     ChannelVizModel,
     DatasetModel,
     FORBIDDEN_CHANNEL_NAME_CHARACTERS,
@@ -68,7 +68,7 @@ def test_channel_name_sanitizer_replaces_invalid_blender_bundle_keys():
 
 
 def test_dataset_model_round_trips_generated_files_and_file_backed_mask(tmp_path):
-    channel = ChannelModel(
+    channel = SourceModel(
         cache_path=str(tmp_path),
         data=ChannelDataModel(
             dataset_resolution=0,
@@ -106,7 +106,7 @@ def test_dataset_model_round_trips_generated_files_and_file_backed_mask(tmp_path
 
 
 def test_local_file_worker_round_trips_a_json_job(tmp_path, monkeypatch):
-    channel = ChannelModel(
+    channel = SourceModel(
         cache_path=str(tmp_path / "cache"),
         data=ChannelDataModel(
             dataset_resolution=0,
@@ -151,7 +151,7 @@ def test_local_file_worker_round_trips_a_json_job(tmp_path, monkeypatch):
 
 
 def test_local_file_process_owns_command_protocol_and_cleanup(tmp_path, monkeypatch):
-    channel = ChannelModel(
+    channel = SourceModel(
         cache_path=str(tmp_path / "cache"),
         data=ChannelDataModel(
             dataset_resolution=0,

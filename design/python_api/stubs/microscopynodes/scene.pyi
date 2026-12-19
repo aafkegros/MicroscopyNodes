@@ -6,7 +6,7 @@ from bpy.types import Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
 from .geometry import ImportMicroscopyVolume
-from .models import Cache, ChannelModel, DatasetModel, Path
+from .models import Cache, SourceModel, DatasetModel, Path
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 class Scene:
@@ -42,7 +42,7 @@ class _Channel:
     @property
     def name(self) -> str: ...
     @property
-    def source(self) -> ChannelModel | None:
+    def source(self) -> SourceModel | None:
         """Optional source for defaults. Derived outputs may have no single source."""
         ...
     @property
@@ -94,7 +94,7 @@ class _GeometryEdit:
 
 class _GridImport:
     def import_grid(
-        self, source: ChannelModel, *, name: str | None = None,
+        self, source: SourceModel, *, name: str | None = None,
     ) -> ImportMicroscopyVolume:
         """Register a new source if necessary and reuse its local pre-slice import."""
         ...
@@ -103,7 +103,7 @@ class VolumeEdit(_GeometryEdit, _GridImport):
     bundle: Mapping[str, VolumeChannel]
     def add_channel(
         self, name: str, *, grid: FloatSocketGrid,
-        source: ChannelModel | None = None, shader: VolumeShader | None = None,
+        source: SourceModel | None = None, shader: VolumeShader | None = None,
     ) -> VolumeChannel: ...
     def replace_channel(
         self, name: str, *, grid: FloatSocketGrid, shader: VolumeShader | None = None,
@@ -115,7 +115,7 @@ class MeshEdit(_GeometryEdit):
     bundle: Mapping[str, MeshChannel]
     def add_channel(
         self, name: str, *, mesh: GeometrySocket,
-        source: ChannelModel | None = None, shader: MeshShader | None = None,
+        source: SourceModel | None = None, shader: MeshShader | None = None,
     ) -> MeshChannel: ...
     def replace_channel(
         self, name: str, *, mesh: GeometrySocket, shader: MeshShader | None = None,
@@ -136,7 +136,7 @@ class Dataset:
 
     scene: Scene
     model: DatasetModel | None
-    channels: Mapping[str, ChannelModel]
+    sources: Mapping[str, SourceModel]
     holder: ObjectHandle
     axes: ObjectHandle
     slicecube: ObjectHandle
@@ -152,8 +152,8 @@ class Dataset:
     ) -> None:
         """Create an editable holder without computing bounds or reading data."""
         ...
-    def add_channel(self, channel: ChannelModel) -> ChannelModel: ...
+    def add_channel(self, channel: SourceModel) -> SourceModel: ...
     def set_state(self, dataset_model: DatasetModel, update_data: bool = True, update_settings: bool = True) -> None: ...
-    def add_source(self, source: ChannelModel, *, name: str | None = None) -> ChannelModel:
+    def add_source(self, source: SourceModel, *, name: str | None = None) -> SourceModel:
         """Return the dataset-local source without publishing a visualization."""
         ...

@@ -32,7 +32,7 @@ The GUI and Python API use the same [Dataset](../../microscopynodes/blender_stat
 | Which parts can Microscopy Nodes manage? | Existing holder properties and minimal identifiers on the managed nodes and sockets | Saved with those Blender data blocks |
 | Which data can be read now? | File readers, cache artifacts and the active RAM stream | File or active session |
 | What should a GUI action do? | Panel inputs and explicit update flags | One request |
-| What must a failed managed edit undo? | Newly created resources and prior values of just the touched links and inputs | One edit context |
+| What gets cleaned up after an edit? | Temporary resources and import jobs. Blender keeps graph and material changes. | One edit context |
 
 Do not serialize the model on the holder, maintain a Python registry of datasets, infer the original palette from a ramp or mirror the graph in Python. A copied style is an explicit user snapshot. User changes in Blender, bpy and nodebpy are equally authoritative. Leave unknown nodes and links alone. If a custom link controls a value that Python cannot evaluate, expose that link and report the limitation.
 
@@ -63,7 +63,7 @@ Implemented internally in [import_pipeline.py](../../microscopynodes/blender_sta
 
 For a validated dataset model, `run_import(build_request(model))` prepares and applies the import synchronously. A GUI reload passes an explicit holder and update flags. The modal operator calls `prepare_data(request, modal=True)`, polls the returned job until ready and calls `apply_import(job)` once. Always close an abandoned job to release its worker or staged RAM read. Direct callers receive the dataset and retain their Blender selection and panel reload target.
 
-The internal runtime dataset can also accept a single `ChannelModel` with its desired representations enabled.
+The internal runtime dataset can also accept a single `SourceModel` with its desired representations enabled.
 
 ```python
 from microscopynodes.blender_state.import_pipeline import build_request, run_import
@@ -94,7 +94,7 @@ Implemented in [file options](../../microscopynodes/file_to_array/options.py) an
 See the [channel wrappers](../../microscopynodes/blender_objects/channels.py) and [targeted tests](../../tests/test_dataset_state.py).
 
 - `micn.Dataset.from_holder(obj)` validates the holder and wraps its objects without opening files, rebuilding a model or starting streams. Attach again after reopening a scene.
-- `load` and `open` keep an input snapshot for incremental imports. An attached wrapper has no snapshot, so `model` is `None` and `channels` is empty. Both kinds of wrapper expose the live bundles.
+- `load` and `open` keep an input snapshot for incremental imports. An attached wrapper has no snapshot, so `model` is `None` and `ds.sources` is empty. Both kinds of wrapper expose the live bundles.
 - `data.ix` indexes the original array. A dataset-local source ID distinguishes two files that both supply channel zero. Managed import nodes store that ID and a bundle socket identifier. Shader frames carry the source ID. Older graphs can use their existing node names and bundle mappings.
 - Resolve output names and upstream sockets through the bundle. Read visibility from the Include input or its modifier switch and shader slots from links into Add Shaders. Custom entries can have no source association.
 - Keep the existing holder properties for file reload, cache, scale, placement and streaming. The single-file GUI rejects mixed-file reloads. Data-only updates preserve styling. Update Settings reapplies panel values to managed controls.
@@ -104,7 +104,7 @@ See the [channel wrappers](../../microscopynodes/blender_objects/channels.py) an
 Implemented for files in [Dataset](../../microscopynodes/blender_state/dataset.py), [scoped editing](../../microscopynodes/blender_objects/editing.py) and the [shared builders](../../microscopynodes/blender_objects/base.py). See the [integration tests](../../tests/test_geometry_api.py) and [file example](examples/file_graph.py).
 
 - Empty datasets create a holder and placeholder helpers. Registration resolves placement. Import data is prepared on successful edit exit. Default recipes and scripts use the same import creation, binding, publication and material builders.
-- The editor activates the live nodebpy tree without layout or clearing. Its temporary rollback callbacks cover managed graph additions, replaced links and style controls. They do not provide general undo for arbitrary bpy changes or external cache writes.
+- The editor activates the live nodebpy tree without layout or clearing. Edits take effect immediately. Exceptions leave graph and material edits in Blender. The editor restores selection and closes import jobs. Calling `import_grid` again can finish an unloaded node.
 - A managed reroute separates the default slicing connection from downstream custom processing. A derived output is identified by its representation and bundle socket. Shader slots follow the actual material links. `visible` controls one shader link and `included` reports a source control when available.
 - New imports use Include directly. RAM discovers current instances on refresh and consults a legacy modifier control only if the instance is actually linked to it. Keep custom computed links resident. Preserve keyed and driven values on settings reload.
 - Named grid retrieval uses Object Info in relative space and Get Named Grid. Reject foreign sockets and cycles between managed trees. Verify graph identity through a second attachment and save/reopen. Keep interactive undo/redo in the release checks.

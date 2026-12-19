@@ -99,8 +99,8 @@ def test_gui_background_and_direct_parity(scene):
     assert signature(ds, ds.model) == expected
     assert scene.MiN_reload is None and not scene.MiN_channelList
     assert ds.model is not model
-    first, second = ds.channels
-    assert ds.volume.bundle[first].source is ds.channels[first]
+    first, second = ds.sources
+    assert ds.volume.bundle[first].source is ds.sources[first]
     assert ds.volume.bundle[first].visible
     assert ds.volume.material == ds.volume.object.data.materials[0]
     assert ds.volume.bundle_socket.node.id_data == ds.volume.node_tree

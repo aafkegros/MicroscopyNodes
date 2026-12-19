@@ -5,7 +5,7 @@ import bpy
 
 from ..blender_objects.channels import MissingRepresentation
 from ..blender_objects.factories import MinObjectFactory
-from ..data_model import CacheOption, ChannelModel, DatasetModel, FilePath, validate_channel_name
+from ..data_model import CacheOption, SourceModel, DatasetModel, FilePath, validate_channel_name
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
@@ -75,7 +75,7 @@ class Dataset:
         return self._child(min_keys.SLICECUBE)
 
     @property
-    def channels(self) -> Mapping[str, ChannelModel]:
+    def sources(self) -> Mapping[str, SourceModel]:
         """Source configuration supplied at import, empty on attached handles."""
         channels = self.model.channels if self.model is not None else ()
         return MappingProxyType({ch.name: ch for ch in channels})
@@ -118,7 +118,7 @@ class Dataset:
         if self.model is None and self.holder.DATASET_INPUT_SCALE in holder:
             raise ValueError("Adding a source requires the original import configuration")
         name = validate_channel_name(source.name if name is None else name)
-        existing = self.channels.get(name)
+        existing = self.sources.get(name)
         if existing is not None:
             if (existing.data.source, existing.data.ix, existing.data.dataset_resolution,
                     existing.data.affine) == (source.data.source, source.data.ix,
@@ -130,7 +130,7 @@ class Dataset:
             "cache_path": "", "generated": GeneratedImportsModel(),
         })
         model = DatasetModel(
-            channels=[*self.channels.values(), local], name=holder.name,
+            channels=[*self.sources.values(), local], name=holder.name,
             cache_option=holder["_MiN_cache_option"], cache_path=holder["_MiN_cache_path"],
             dynamic_scale=holder["_MiN_scale"] == "DYNAMIC",
             slice_cube_mode=self.model.slice_cube_mode if self.model else "SHADER",
@@ -169,7 +169,7 @@ class Dataset:
             scene.frame_start = min(scene.frame_start, start)
         scene.frame_end = max(scene.frame_end, end)
 
-    def add_source(self, source: ChannelModel, *, name: str | None = None) -> ChannelModel:
+    def add_source(self, source: SourceModel, *, name: str | None = None) -> SourceModel:
         """Register a file source on this handle, without creating a representation."""
         model, local = self._source_model(source, name)
         if model is not self.model:
@@ -184,7 +184,7 @@ class Dataset:
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self, pending_stream=pending_stream)
 
-    def add_channel(self, channel: ChannelModel) -> ChannelModel:
+    def add_channel(self, channel: SourceModel) -> SourceModel:
         """Prepare and bind one source channel to this live dataset."""
         from .import_pipeline import build_channel_request, run_import
 

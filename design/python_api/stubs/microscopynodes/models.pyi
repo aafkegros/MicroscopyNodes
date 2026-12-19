@@ -80,7 +80,7 @@ class ChannelVizModel(BaseModel):
         opacity: float | None = None,
     ) -> None: ...
 
-class ChannelModel(BaseModel):
+class SourceModel(BaseModel):
     """Source configuration shared by the representations of one acquired channel."""
     data: ChannelDataModel
     viz: ChannelVizModel
@@ -97,7 +97,7 @@ class ChannelModel(BaseModel):
     def from_file(
         cls, path: Path, *, channel: int = 0, name: str | None = None,
         resolution: int | None = None, axes_order: str | None = None,
-    ) -> ChannelModel:
+    ) -> SourceModel:
         """Select one physical source channel without realizing a dataset."""
         ...
     @classmethod
@@ -105,7 +105,7 @@ class ChannelModel(BaseModel):
         cls, data: Image, *, name: str, axes_order: str, channel: int = 0,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         unit: str | float = "µm",
-    ) -> ChannelModel:
+    ) -> SourceModel:
         """Select one channel using the same calibration as DatasetModel.from_array."""
         ...
     @property
@@ -116,13 +116,13 @@ class ChannelModel(BaseModel):
 class DatasetModel(BaseModel):
     """Editable import request. Construction creates no scene objects."""
     name: str
-    channels: list[ChannelModel]
+    channels: list[SourceModel]
     cache_option: Cache
     cache_path: str
     dynamic_scale: bool
     slice_cube_mode: Literal["GEOMETRY", "SHADER"]
     def __init__(
-        self, *, channels: list[ChannelModel], name: str | None = None,
+        self, *, channels: list[SourceModel], name: str | None = None,
         cache_option: Cache = "IN_RAM", cache_path: str = "",
         dynamic_scale: bool = False, slice_cube_mode: Literal["GEOMETRY", "SHADER"] = ...,
     ) -> None: ...

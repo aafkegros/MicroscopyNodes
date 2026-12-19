@@ -47,13 +47,8 @@ def _set_stops(ramp, points, interpolation):
     ramp.interpolation = interpolation
 
 
-def _remember(ramp, undo):
-    points = [(e.position, tuple(e.color)) for e in ramp.elements]
-    undo.callback(_set_stops, ramp, points, ramp.interpolation)
-
-
-def apply_style(entry, style, undo):
-    """Update only requested controls, retaining their previous values until commit."""
+def apply_style(entry, style):
+    """Apply the requested settings directly to the live shader branch."""
     if style is None:
         return
     branch = entry._branch
@@ -67,13 +62,10 @@ def apply_style(entry, style, undo):
         palette = style.colormap
         if isinstance(palette, str):
             palette = get_colormap(palette)
-        _remember(lut.color_ramp, undo)
         set_color_ramp(lut, *colormap_to_lut(palette), "Colormap")
     if isinstance(style, MeshShader):
         if style.attribute is not None:
             target = lut.inputs["Fac"]
-            if target.is_linked:
-                undo.callback(tree.links.new, target.links[0].from_socket, target)
             reader = tree.nodes.new("ShaderNodeAttribute")
             reader.attribute_name = style.attribute
             reader.parent = frame
@@ -88,15 +80,12 @@ def apply_style(entry, style, undo):
                 or any(a[0] >= b[0] for a, b in zip(stops, stops[1:]))):
             raise ValueError("Use 2–32 increasing stops and values in [0, 1]")
         ramp = tree.nodes[f"[{name}_{key}]"].color_ramp
-        _remember(ramp, undo)
         _set_stops(ramp, [(x, (1., 1., 1., y)) for x, y in stops], "LINEAR")
     if style.opacity is not None:
         if style.opacity < 0:
             raise ValueError("Opacity must be nonnegative")
         socket = tree.nodes[f"[volume_alpha_{key}]"].inputs["Alpha Multiplier"]
-        undo.callback(setattr, socket, "default_value", socket.default_value)
         socket.default_value = 10 * style.opacity
     if style.emission is not None:
         socket = tree.nodes[f"[microscopy_shading_{key}]"].inputs["Emission / Scattering"]
-        undo.callback(setattr, socket, "default_value", socket.default_value)
         socket.default_value = float(not style.emission)

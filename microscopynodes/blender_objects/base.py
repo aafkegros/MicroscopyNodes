@@ -259,7 +259,7 @@ class ChannelObject(Editable, MiNObject):
         self.set_holder(holder)
         self.set_parent_and_slicer(holder, slice_cube, channel)
 
-    def update_ch_data(self, ch, origin):
+    def update_ch_data(self, ch, origin, *, preserve_include=False):
         artifact = ch.import_for(self.min_type)
         if not artifact.constructors:
             return
@@ -267,9 +267,6 @@ class ChannelObject(Editable, MiNObject):
         if new:
             self.add_ch_to_gn(ch)
         importnode = self.import_node(ch)
-        if new or importnode.get("_MiN_unloaded"):
-            importnode.pop("_MiN_unloaded", None)
-            set_included(self, importnode, True)
         inputs = artifact.constructors[0]
         if self.min_type in (min_keys.VOLUME, min_keys.SURFACE):
             if "Vertex Offset" not in importnode.inputs:
@@ -288,6 +285,10 @@ class ChannelObject(Editable, MiNObject):
             apply_volume_metadata(importnode, artifact.metadata)
         self.update_import_node(importnode, inputs, ch)
         self.update_import_affine(ch, origin)
+        if new or importnode.get("_MiN_unloaded"):
+            if not preserve_include:
+                set_included(self, importnode, True)
+            importnode.pop("_MiN_unloaded", None)
 
     def set_settings(self, dataset_model):
         self.dataset_name = dataset_model.name

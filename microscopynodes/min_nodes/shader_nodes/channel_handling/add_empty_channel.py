@@ -2,7 +2,7 @@ import bpy
 import numpy as np
 from bpy.types import Operator
 
-from ....data_model import ChannelDataModel, ChannelModel, ChannelVizModel
+from ....data_model import ChannelDataModel, SourceModel, ChannelVizModel
 from ....handle_blender_structs.min_keys import min_keys
 
 
@@ -32,7 +32,7 @@ def _next_channel_index(material):
 
 def _channel_model(channel_index, object_type):
     name = f"Channel {channel_index}"
-    channel = ChannelModel(
+    channel = SourceModel(
         cache_path="",
         data=ChannelDataModel(
             dataset_resolution=0,

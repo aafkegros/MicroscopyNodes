@@ -16,9 +16,9 @@ def test_empty_and_mask(sources, storage):
         assert ds.volume.exists and not ds.surface.exists and not ds.labelmask.exists
         assert "_MiN_dataset_intermediate_bbox" not in ds.holder.object
         assert volume.node_tree == ds.volume.node_tree
-        dna = volume.import_grid(micn.ChannelModel.from_file(sources[0], name="DNA"))
-        assert volume.import_grid(ds.channels["DNA"]).node == dna.node
-        signal = volume.import_grid(micn.ChannelModel.from_file(sources[1], name="Signal"))
+        dna = volume.import_grid(micn.SourceModel.from_file(sources[0], name="DNA"))
+        assert volume.import_grid(ds.sources["DNA"]).node == dna.node
+        signal = volume.import_grid(micn.SourceModel.from_file(sources[1], name="Signal"))
         mask = mg.MaskGrid(grid=signal.o.grid, with_="Grid", mask=dna.o.grid, holder=ds.holder.object)
         a = volume.add_channel("Inside", grid=mask.o.inside_mask,
                                shader=micn.VolumeShader(colormap="inferno", contrast_limits=(0.1, 0.9)))
@@ -28,7 +28,7 @@ def test_empty_and_mask(sources, storage):
     a.visible = False
     assert not a.visible and b.visible and signal.node.inputs["Include"].default_value
     assert dna.node.inputs["original_path"].default_value == str(sources[0])
-    assert len(ds.channels) == 2 and len(list(ds.volume.import_nodes)) == 2
+    assert len(ds.sources) == 2 and len(list(ds.volume.import_nodes)) == 2
     assert ds.holder.object.name == "Overlay"
     assert ds.slicecube.object.scale.x > 0
     if storage == "IN_RAM":
@@ -49,7 +49,7 @@ def test_lazy_projection(sources):
     ds = micn.open(sources[0], visualize=False)
     handle = ds.volume
     assert not handle.exists and not streams.stream_for_holder(ds.holder.object)
-    source = next(iter(ds.channels.values()))
+    source = next(iter(ds.sources.values()))
     with ds.volume() as volume:
         imported = volume.import_grid(source)
         result = volume.add_channel("Source", grid=imported.o.grid, source=source)
@@ -74,13 +74,10 @@ def test_lazy_projection(sources):
     assert ds.labelmask.bundle["Other"].shader_slot == 0
 
 
-def test_attached_rollback(sources):
+def test_failed_edit_keeps_blender_changes_and_closes_editor(sources):
     ds = micn.open(sources[0])
     attached = micn.Dataset.from_holder(ds.holder.object)
     entry = next(iter(ds.volume.bundle.values()))
-    tree = ds.volume.node_tree
-    before = len(tree.nodes), len(ds.volume.material.node_tree.nodes)
-    original = entry.grid.socket
     with pytest.raises(ValueError, match="already exists"):
         with attached.volume() as volume:
             masked = mg.MaskGrid(grid=entry.grid, with_="Box", object=ds.slicecube.object,
@@ -89,13 +86,14 @@ def test_attached_rollback(sources):
             volume.replace_channel(entry.name, grid=masked.o.inside_mask)
             volume.add_channel("Copy", grid=entry.grid)
             volume.add_channel("Copy", grid=entry.grid)
-    assert entry.grid.socket == original and entry.visible
-    assert "Copy" not in ds.volume.bundle
-    assert before == (len(tree.nodes), len(ds.volume.material.node_tree.nodes))
+    assert entry.grid.socket == masked.o.inside_mask.socket and not entry.visible
+    assert ds.volume.bundle["Copy"].grid.socket == entry.grid.socket
+    with pytest.raises(RuntimeError, match="edit has ended"):
+        volume.replace_channel(entry.name, grid=entry.grid)
     with pytest.raises(ValueError, match="this tree"):
         with micn.Dataset().volume() as other:
             other.add_channel("Invalid", grid=entry.grid)
-    assert not other.dataset.volume.exists
+    assert other.dataset.volume.exists and not other.dataset.volume.bundle
 
 
 def test_live_ram_imports(sources):
@@ -181,7 +179,7 @@ def test_reopen_and_cycle(sources, tmp_path):
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
 def test_scoped_source_reuse(sources, storage):
     ds = micn.Dataset("Separate", cache_option=storage, cache_path=sources[0].parent)
-    first = ds.add_source(micn.ChannelModel.from_file(sources[0], name="DNA"))
+    first = ds.add_source(micn.SourceModel.from_file(sources[0], name="DNA"))
     assert not ds.volume.exists and not streams.stream_for_holder(ds.holder.object)
     with ds.volume() as volume:
         dna = volume.import_grid(first)
@@ -191,21 +189,20 @@ def test_scoped_source_reuse(sources, storage):
         more = surface.import_grid(first)
         surface.add_channel("Shape", mesh=g.GridToMesh(grid=more.o.grid).o.mesh)
     with ds.volume() as volume:
-        extra = volume.import_grid(micn.ChannelModel.from_file(sources[1], name="Signal"))
+        extra = volume.import_grid(micn.SourceModel.from_file(sources[1], name="Signal"))
         volume.add_channel("Signal", grid=extra.o.grid)
-    assert ds.channels["Signal"].identifier != first.identifier
+    assert ds.sources["Signal"].identifier != first.identifier
     if storage == "IN_RAM":
         stream = streams.stream_for_holder(ds.holder.object)
         assert [len(c.nodes) for c in stream.channels] == [2, 1]
         assert extra.node.inputs["Vertex Offset"].default_value > 0
 
 
-def test_failed_preparation_restores_live_tree(sources, monkeypatch):
+def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
     from microscopynodes.blender_state import import_pipeline
 
     ds = micn.open(sources[0])
     original = next(iter(ds.volume.bundle.values()))
-    before = ds.model
     stream = streams.stream_for_holder(ds.holder.object)
     tree = ds.volume.node_tree
     note = tree.nodes.new("NodeFrame")
@@ -215,18 +212,27 @@ def test_failed_preparation_restores_live_tree(sources, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("Unavailable source")
 
+    prepare = import_pipeline.prepare_data
     monkeypatch.setattr(import_pipeline, "prepare_data", fail)
     with pytest.raises(RuntimeError, match="Unavailable source"):
         with ds.volume() as volume:
-            new = volume.import_grid(micn.ChannelModel.from_file(sources[1], name="New"))
+            new = volume.import_grid(micn.SourceModel.from_file(sources[1], name="New"))
             volume.add_channel("Extra", grid=new.o.grid)
             volume.replace_channel(original.name, grid=new.o.grid)
-    assert ds.model is before and "New" not in ds.channels
-    assert len(list(ds.volume.import_nodes)) == 1
-    assert list(ds.volume.bundle) == [original.name]
-    assert original.grid.node.name == "SLICE_OUTPUT_ch_id0"
+    assert original.grid.node == new.node
+    assert ds.volume.bundle["Extra"].grid.node == new.node
+    assert new.node.get("_MiN_unloaded")
     assert streams.stream_for_holder(ds.holder.object) is stream
     assert note.label == "My notes" and tuple(note.location) == (500, 300)
+
+    monkeypatch.setattr(import_pipeline, "prepare_data", prepare)
+    with ds.volume() as volume:
+        assert volume.import_grid(ds.sources["New"]).node == new.node
+        new.node.inputs["Include"].default_value = False
+    assert not new.node.get("_MiN_unloaded")
+    assert not new.node.inputs["Include"].default_value
+    assert len(list(ds.volume.import_nodes)) == 2
+    assert new.node.inputs["original_path"].default_value == str(sources[1])
 
 
 def test_live_surface_dependency_keeps_hidden_volume(sources):

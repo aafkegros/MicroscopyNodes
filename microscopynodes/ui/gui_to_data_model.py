@@ -1,6 +1,6 @@
 import bpy
 
-from ..data_model import ChannelModel
+from ..data_model import SourceModel
 from ..file_to_array import dataset_options, selected_dataset_model
 from ..file_to_array.arrayoptions import DYNAMIC, selected_index
 from ..file_to_array.options import file_model, resolve_cache, select_channel
@@ -58,7 +58,7 @@ def infer_visibility_to_channel_data(dataset, dataset_model):
 # --- Channel Model Construction --------------------------------
 # ----------------------------------------------------------------
 
-def parse_channellist() -> list[ChannelModel]:
+def parse_channellist() -> list[SourceModel]:
     channel_models = []
     scn = bpy.context.scene
     if not scn.MiN_update_data and scn.MiN_reload is not None:

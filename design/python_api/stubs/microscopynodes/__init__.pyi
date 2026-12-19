@@ -2,7 +2,7 @@
 from collections.abc import Sequence
 from . import geometry as geometry
 from .models import (
-    ChannelDataModel as ChannelDataModel, ChannelModel as ChannelModel,
+    ChannelDataModel as ChannelDataModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,
     Contrast as Contrast, PerChannel as PerChannel, Cache, Image, Palette, Path, Resolution,
 )

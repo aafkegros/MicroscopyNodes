@@ -9,8 +9,8 @@ ds = micn.add_image(
 )
 assert not ds.volume.exists
 with ds.volume() as volume:
-    nucleus = volume.import_grid(ds.channels["Nucleus"])
-    signal = volume.import_grid(ds.channels["Signal"])
+    nucleus = volume.import_grid(ds.sources["Nucleus"])
+    signal = volume.import_grid(ds.sources["Signal"])
     split = mg.MaskGrid(
         grid=signal.o.grid, with_="Grid", mask=nucleus.o.grid, holder=ds.holder.object,
     )

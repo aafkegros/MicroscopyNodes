@@ -39,7 +39,7 @@ from .handle_blender_structs import dependent_props, props
 from . import geometry
 from .api import Dataset, MeshChannel, MeshRepresentation, MeshShader, Volume, VolumeChannel, VolumeShader, load, open
 from .blender_state import Scene
-from .data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel, SceneModel
+from .data_model import ChannelDataModel, SourceModel, ChannelVizModel, DatasetModel, SceneModel
 
 # print('getting classes')
 all_classes = (

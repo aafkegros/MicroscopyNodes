@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ..data_model import ChannelModel, ChannelVizModel, DatasetModel
+from ..data_model import SourceModel, ChannelVizModel, DatasetModel
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..io.artifacts import GeneratedImportsModel
 from ..io.generate import channel_cache_path, generate_local_files
@@ -75,7 +75,7 @@ def build_request(
     return request
 
 
-def build_channel_request(dataset: Dataset, channel: ChannelModel) -> ImportRequest:
+def build_channel_request(dataset: Dataset, channel: SourceModel) -> ImportRequest:
     """Request one new or previously disabled source, retaining all other bindings."""
     model = dataset.model
     if model is None or dataset.holder is None:

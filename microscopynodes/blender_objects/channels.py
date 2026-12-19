@@ -9,7 +9,7 @@ from nodebpy.builder import FloatSocketGrid, GeometrySocket
 from ..handle_blender_structs.node_handling import modifier_input
 
 if TYPE_CHECKING:
-    from ..data_model import ChannelModel
+    from ..data_model import SourceModel
     from .base import ChannelObject
 
 
@@ -128,13 +128,13 @@ class _Channel:
         return node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
 
     @property
-    def source(self) -> "ChannelModel | None":
+    def source(self) -> "SourceModel | None":
         """Optional import configuration supplied when loading this dataset."""
         key = self.source_id
         dataset = self._representation.dataset
         if dataset is None or key is None:
             return None
-        return next((ch for ch in dataset.channels.values()
+        return next((ch for ch in dataset.sources.values()
                      if ch.identifier == key), None)
 
     @property
@@ -180,9 +180,6 @@ class _Channel:
         branch = self._branch
         if not branch:
             raise ValueError("This output has no managed shader connection")
-        undo = getattr(self._representation, "_edit_undo", None)
-        if undo is not None:
-            undo.callback(setattr, branch[1], "is_muted", branch[1].is_muted)
         branch[1].is_muted = not value
 
     @property

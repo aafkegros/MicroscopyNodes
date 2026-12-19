@@ -36,4 +36,4 @@ for left, right in zip(native.channels, adapted.channels):
 
 ds = micn.load(adapted)
 assert ds.volume.exists
-print(ds.channels["Signal"].data.data.shape, ds.volume.bundle.keys())
+print(ds.sources["Signal"].data.data.shape, ds.volume.bundle.keys())

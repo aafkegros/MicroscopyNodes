@@ -1,6 +1,6 @@
 import numpy as np
 
-from ..data_model import ChannelModel
+from ..data_model import SourceModel
 
 DEFAULT_RESCALE_VECTORS = (
     (2, 2, 1),
@@ -63,7 +63,7 @@ def _rescale_channel(channel_model, rescale_xyz, dataset_resolution):
     if dataset_resolution is not None:
         data.dataset_resolution = dataset_resolution
 
-    return ChannelModel(
+    return SourceModel(
         data=data,
         viz=channel_model.viz.model_copy(),
         source_name=channel_model.source_name,

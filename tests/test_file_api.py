@@ -75,7 +75,7 @@ def test_reader_precision_and_gui_override(source):
     expected = model.channels[0].data.affine_matrix.copy()
     expected[0, 0] = 3.5
     np.testing.assert_array_equal(parse_blender_ui().channels[0].data.affine_matrix, expected)
-    assert min.ChannelModel.from_file(source, name="DNA").name == "DNA"
+    assert min.SourceModel.from_file(source, name="DNA").name == "DNA"
 
 
 @pytest.mark.parametrize("storage", ["TEMPORARY", "PATH", "WITH_PROJECT"])
@@ -121,8 +121,8 @@ def test_script_edits_are_validated_on_load(source):
     channel.viz.surface = True
     channel.data.affine[0][3] = 15.0
     ds = min.load(model)
-    assert ds.channels["DNA"].data.affine[0][3] == 15.0
-    assert ds.channels["DNA"].viz.cmap.name.endswith("viridis")
+    assert ds.sources["DNA"].data.affine[0][3] == 15.0
+    assert ds.sources["DNA"].viz.cmap.name.endswith("viridis")
     assert ds.surface.bundle["DNA"].source is ds.volume.bundle["DNA"].source
     assert channel.viz.cmap == "viridis"
 

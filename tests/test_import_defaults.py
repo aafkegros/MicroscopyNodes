@@ -4,7 +4,7 @@ os.environ["MIN_TEST"] = "1"
 
 from microscopynodes.data_model import (
     ChannelDataModel,
-    ChannelModel,
+    SourceModel,
     ChannelVizModel,
     DatasetModel,
 )
@@ -12,7 +12,7 @@ from microscopynodes.ui import preferences
 
 
 def _channel(ix, source_name=None):
-    return ChannelModel(
+    return SourceModel(
         cache_path="",
         source_name=source_name,
         data=ChannelDataModel(

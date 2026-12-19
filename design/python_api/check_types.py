@@ -15,7 +15,7 @@ if TYPE_CHECKING:
         assert_type(surface, SurfaceEdit)
     with ds.labelmask() as labels:
         assert_type(labels, MeshEdit)
-    source = ds.channels["DNA"]
+    source = ds.sources["DNA"]
     output = ds.volume.bundle["DNA"]
 
     with ds.volume.edit() as volume:

@@ -1,12 +1,12 @@
 """Scoped edits to a live representation. No persistent Python graph or registry."""
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from uuid import uuid4
 
 import bpy
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
-from ..data_model import ChannelModel, ChannelVizModel, validate_channel_name
+from ..data_model import SourceModel, ChannelVizModel, validate_channel_name
 from ..geometry import ImportMicroscopyVolume
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
@@ -30,27 +30,12 @@ def _depends_on(tree, target, visited):
     return False
 
 
-def _restore_link(tree, target, original, muted):
-    for link in list(target.links):
-        tree.links.remove(link)
-    if original is not None:
-        tree.links.new(original, target).is_muted = muted
-
-
-def _remove_new_nodes(tree, previous):
-    for node in list(tree.nodes):
-        if node.as_pointer() not in previous:
-            tree.nodes.remove(node)
-
-
 class GeometryEdit:
-    def __init__(self, dataset, obj, undo):
+    def __init__(self, dataset, obj):
         self.dataset = dataset
         self.obj = obj
         self.node_tree = obj.node_tree
-        self._undo = undo
-        self._pending = {}
-        self._original_model = dataset.model
+        self._pending = set()
         self._active = True
 
     @property
@@ -104,9 +89,9 @@ class GeometryEdit:
         validate_channel_name(name)
         if name in self.bundle:
             raise ValueError(f"Channel {name!r} already exists")
-        if source is not None and not isinstance(source, ChannelModel):
-            raise TypeError("Expected a ChannelModel for source defaults")
-        local = self.dataset.channels.get(source.name) if source is not None else None
+        if source is not None and not isinstance(source, SourceModel):
+            raise TypeError("Expected a SourceModel for source defaults")
+        local = self.dataset.sources.get(source.name) if source is not None else None
         if local is not None and (local.data.source, local.data.ix) == (source.data.source, source.data.ix):
             source = local
         else:
@@ -125,18 +110,15 @@ class GeometryEdit:
         set_color_ramp_from_ch(output, mat.node_tree.nodes[f"[color_lut_{output.identifier}]"])
         if local is not None:
             entry._branch[2]["_MiN_import_id"] = local.identifier
-        apply_style(entry, shader, self._undo)
+        apply_style(entry, shader)
         return entry
 
     def _replace(self, name, value, shader):
         socket = self._validate(value, shader)
         entry = self.bundle[name]
         target = entry._input
-        link = target.links[0] if target.is_linked else None
-        self._undo.callback(_restore_link, self.node_tree, target,
-                            link.from_socket if link else None, bool(link and link.is_muted))
         self.node_tree.links.new(socket, target)
-        apply_style(entry, shader, self._undo)
+        apply_style(entry, shader)
         return entry
 
     def _commit_imports(self):
@@ -173,12 +155,10 @@ class GeometryEdit:
         request = build_request(model.model_copy(update={"channels": channels}), holder=holder)
         job = prepare_data(request, reuse_stream=previous is not None)
         try:
-            if model is not self._original_model:
-                ds._place_sources(model)
             for ch in job.model.channels:
                 if ch.identifier in self._pending:
-                    self.obj.update_ch_data(ch, model.dataset_origin_world)
-                    ds.channels[ch.name].generated = ch.generated
+                    self.obj.update_ch_data(ch, model.dataset_origin_world, preserve_include=True)
+                    ds.sources[ch.name].generated = ch.generated
             if job.stream:
                 ds.holder.enable_packed_volume_data(True)
                 job.stream.store_volume_data()
@@ -189,10 +169,10 @@ class GeometryEdit:
 
 
 class GridImport:
-    def import_grid(self, source: ChannelModel, *, name: str | None = None) -> ImportMicroscopyVolume:
+    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume:
         self._check()
-        if not isinstance(source, ChannelModel):
-            raise TypeError("import_grid takes a ChannelModel")
+        if not isinstance(source, SourceModel):
+            raise TypeError("import_grid takes a SourceModel")
         if self.dataset.model is None and self.dataset.holder.DATASET_INPUT_SCALE in self.dataset.holder.object:
             # An attached handle can reuse a live binding without any reader.
             matches = [node for node in self.obj.import_nodes
@@ -202,18 +182,20 @@ class GridImport:
             if len(matches) == 1:
                 return ImportMicroscopyVolume(matches[0])
             raise ValueError("A new or ambiguous source needs the original import configuration")
-        model, local = self.dataset._source_model(source, name)
-        self.dataset.model = model
+        local = self.dataset.add_source(source, name=name)
         node = self.obj.import_node(local)
         if node is None:
             node = self.obj.create_import(local)
             node.inputs["Holder"].default_value = self.dataset.holder.object
-            self._pending[local.identifier] = node
+            # Until preparation succeeds, a later edit can retry this same node.
+            node["_MiN_unloaded"] = True
+        if node.get("_MiN_unloaded"):
+            self._pending.add(local.identifier)
         return ImportMicroscopyVolume(node)
 
 
 class VolumeEdit(GridImport, GeometryEdit):
-    def add_channel(self, name: str, *, grid: FloatSocketGrid, source: ChannelModel | None = None,
+    def add_channel(self, name: str, *, grid: FloatSocketGrid, source: SourceModel | None = None,
                     shader: VolumeShader | None = None) -> VolumeChannel:
         return self._add(name, grid, source, shader)
 
@@ -223,7 +205,7 @@ class VolumeEdit(GridImport, GeometryEdit):
 
 
 class MeshEdit(GeometryEdit):
-    def add_channel(self, name: str, *, mesh: GeometrySocket, source: ChannelModel | None = None,
+    def add_channel(self, name: str, *, mesh: GeometrySocket, source: SourceModel | None = None,
                     shader: MeshShader | None = None) -> MeshChannel:
         return self._add(name, mesh, source, shader)
 
@@ -242,42 +224,14 @@ def edit_representation(dataset, kind):
     from ..blender_state.import_pipeline import _preserve_selection
 
     editors = {min_keys.VOLUME: VolumeEdit, min_keys.SURFACE: SurfaceEdit, min_keys.LABELMASK: MeshEdit}
-    with _preserve_selection(bpy.context), ExitStack() as undo:
-        new = dataset._child(kind) is None
+    with _preserve_selection(bpy.context):
         obj = dataset._ensure_representation(kind)
-        tree = obj.node_tree
-        if new:
-            data = obj.object.data
-            collection = bpy.data.volumes if obj.object.type == "VOLUME" else bpy.data.meshes
-            undo.callback(collection.remove, data)
-            undo.callback(bpy.data.node_groups.remove, tree)
-            undo.callback(bpy.data.objects.remove, obj.object, do_unlink=True)
-        undo.callback(setattr, dataset, "model", dataset.model)
-        bundle = tree.nodes["Channel Bundle"]
-        count = len(bundle.bundle_items)
-
-        def rollback_bundle():
-            while len(bundle.bundle_items) > count:
-                bundle.bundle_items.remove(bundle.bundle_items[-1])
-
-        undo.callback(rollback_bundle)
-        undo.callback(_remove_new_nodes, tree, {node.as_pointer() for node in tree.nodes})
-        if obj.object.data.materials and obj.object.data.materials[0]:
-            shader = obj.material.node_tree
-            add = shader.nodes.get("Add Shaders")
-            if add:
-                undo.callback(setattr, add, "node_tree", add.node_tree)
-            undo.callback(_remove_new_nodes, shader, {node.as_pointer() for node in shader.nodes})
-        else:
-            material = obj.add_material(None)
-            undo.callback(bpy.data.materials.remove, material, do_unlink=True)
-        editor = editors[kind](dataset, obj, undo)
-        obj._edit_undo = undo
+        if not obj.object.data.materials or not obj.object.data.materials[0]:
+            obj.add_material(None)
+        editor = editors[kind](dataset, obj)
         try:
-            with TreeBuilder.geometry(tree, arrange=None, clear=False, split_inputs=False):
+            with TreeBuilder.geometry(obj.node_tree, arrange=None, clear=False, split_inputs=False):
                 yield editor
             editor._commit_imports()
-            undo.pop_all()
         finally:
             editor._active = False
-            obj._edit_undo = None
