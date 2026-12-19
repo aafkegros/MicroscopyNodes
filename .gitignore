@@ -160,7 +160,5 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 *.abc
-tests/.DS_Store
 tests/test_data/**
-.DS_Store
 .DS_Store

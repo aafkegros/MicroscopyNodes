@@ -18,6 +18,8 @@ python = "==3.13.13"
 # bpy = { version = "==5.2.0b0", source = "dailybpy" , allow-prereleases = true }
 bpy = "==5.2.0"
 dask = "==2026.11.0"
+h5py = "==3.16.0"
+nd2 = "==0.12.1"
 tifffile = "==2026.11.26"
 imagecodecs = "==2026.11.11"
 zarr = "==3.4.2"

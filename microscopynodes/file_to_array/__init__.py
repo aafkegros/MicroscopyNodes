@@ -7,7 +7,6 @@ from .gui_adapter import (
     channel_data,
     channel_data_model,
     dataset_options,
-    get_loader,
     load_array,
     selected_dataset_model,
 )
@@ -16,7 +15,6 @@ from .rescaling import (
     rescale_dataset_to_target_shape,
     with_default_rescalings,
 )
-from .tif import TifLoader
-from .zarr import ZarrLoader
+from .sources import Hdf5Loader, MrcLoader, Nd2Loader, TifLoader, ZarrLoader, get_loader
 
 CLASSES = [ArrayOption]

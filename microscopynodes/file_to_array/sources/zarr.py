@@ -1,17 +1,24 @@
-import asyncio
-from pathlib import Path
-from urllib.parse import urljoin
+from __future__ import annotations
 
-import clearscale as cs
-import numpy as np
+import asyncio
+import importlib.util
+import os
+import ssl
+import sys
+from functools import cache
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import unquote_to_bytes, urljoin
+
 import dask.array as da
+import numpy as np
 import zarr
 from zarr.core.sync import sync
 
-from .source_array import open_zarr_group
-from ..data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel
-from ..handle_blender_structs.progress_handling import log
-from ..handle_blender_structs.units import unit_value
+from .chunks import read_chunks
+
+if TYPE_CHECKING:
+    import clearscale as cs
 
 OME_ZARR_V_0_4_KWARGS = dict(dimension_separator="/", normalize_keys=False)
 OME_ZARR_V_0_1_KWARGS = dict(dimension_separator=".")
@@ -36,59 +43,48 @@ async def _open_levels(group, paths):
     return {path: zarr.Array(array) for path, array in zip(paths, arrays)}
 
 
+def _dask_array(array, axes):
+    # Zarr exposes inner chunks separately from the optional v3 shard.
+    # Bound fan-out for unsharded stores where each chunk is a separate key.
+    shards = array.shards
+    chunks = read_chunks(array.shape, array.chunks, array.dtype.itemsize, axes,
+                         shards=shards, max_chunks=None if shards else 64)
+    return da.from_zarr(array, chunks=chunks)
+
+
 class ZarrLoader:
-    """Create DatasetModels for OME-Zarr inputs.
+    suffixes = (".zarr",)
 
-    native_options() returns one DatasetModel for each native multiscale level.
-    Each dataset contains one ChannelModel per channel. The ChannelDataModels
-    store the dask array for that scale, channel index, source axes, affine pixel
-    scale, unit, source path, and native resolution id used by the importer.
-    """
+    def open_array(self, source, internal_path=None, *, axes_order=None):
+        group = self.open_zarr(source)
+        array = group[internal_path] if internal_path else group
+        return _dask_array(array, axes_order or getattr(array.metadata, "dimension_names", None) or ())
 
-    suffixes = ['.zarr']
+    def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
+        from ...data_model import DatasetModel
 
-    def native_options(self, input_file, axes_order=None, unit=None, metadata=None, **data_kwargs):
         metadata = metadata or self.metadata(input_file)
-        axes_order = axes_order or metadata["axes_order"]
-        unit = unit_value(unit if unit is not None else metadata["unit"])
-
-        datasets = []
-        for option in metadata["options"]:
-            array = self.load_array(option)
-            channel_count = array.shape[axes_order.find('c')] if 'c' in axes_order else 1
-            data_axes_order = axes_order.replace('c', '')
-
-            lazy = da.from_zarr(array)
-            channels = []
-            for ch_ix in range(channel_count):
-                channels.append(ChannelModel(
-                    cache_path="",
-                    source_name=self._channel_name(metadata["ch_names"], ch_ix),
-                    data=ChannelDataModel.model_validate(dict(
-                        dataset_resolution=option["identifier"],
-                        ix=ch_ix,
-                        axes_order=data_axes_order,
-                        source_axes_order=axes_order,
-                        internal_path=option["path"],
-                        affine=option["affine"],
-                        unit=unit,
-                        source=str(input_file),
-                        **data_kwargs,
-                    ), context={"source_array": lazy}),
-                    viz=ChannelVizModel(ix=ch_ix),
-                ))
-
-            datasets.append(DatasetModel(
+        return [
+            DatasetModel.from_array(
+                _dask_array(option["array"], axes_order or metadata["axes_order"]),
                 name=f"{Path(str(input_file)).name}:{option['path']}",
-                channels=channels,
-            ))
-
-        return datasets
+                source=input_file,
+                axes_order=axes_order or metadata["axes_order"],
+                affine=option["affine"],
+                unit=unit if unit is not None else metadata["unit"],
+                channel_names=metadata["ch_names"],
+                dataset_resolution=option["identifier"],
+                internal_path=option["path"],
+            )
+            for option in metadata["options"]
+        ]
 
     def metadata(self, input_file):
         try:
             file_globals, options = self.parse_zattrs(input_file)
         except OmeZarrLoadError as e:
+            from ...handle_blender_structs.progress_handling import log
+
             print(f"Could not load OME-Zarr: {e}")
             log(_shortened(str(e)))
             return {
@@ -102,14 +98,21 @@ class ZarrLoader:
             "options": options,
         }
 
-    def load_array(self, option):
-        if "array" in option:
-            return option["array"]
-        return self.open_zarr(option["store"])[option["path"]]
-
-    open_zarr = staticmethod(open_zarr_group)
+    def open_zarr(self, uri):
+        uri = str(uri)
+        if uri.startswith("file:"):
+            uri = os.fsdecode(unquote_to_bytes(uri))
+        store = _s3_store(uri) if uri.startswith("s3://") else uri
+        try:
+            return zarr.open_group(store, mode="r", **zarr_options(uri))
+        except ModuleNotFoundError as e:
+            if "fsspec" not in str(e):
+                raise
+            raise ModuleNotFoundError(f"Could not import fsspec dependency ({_fsspec_info()})") from e
 
     def parse_zattrs(self, uri):
+        import clearscale as cs
+
         group = self.open_zarr(uri)
 
         zarrays = {}
@@ -145,27 +148,20 @@ class ZarrLoader:
             sizes = [pixel_size.get(axis, default_size) for axis in "xyz"]
             affine = np.diag([*sizes, 1.0])
             affine[:3, 3] = [scale.translation.get(axis, 0.0) for axis in "xyz"]
-            zarray = zarrays[path]
-            option = {
+            options.append({
                 "identifier": len(options),
-                "store": uri,
                 "path": path,
                 "affine": affine.tolist(),
-                "array": zarray,
-                "shape": zarray.shape,
-            }
-            options.append(option)
+                "array": zarrays[path],
+            })
 
         return file_globals, options
-
-    def _channel_name(self, ch_names, ch_ix):
-        if ch_ix < len(ch_names) and ch_names[ch_ix]:
-            return ch_names[ch_ix]
-        return None
 
 
 def _loadable_multiscale(ome_group) -> cs.Multiscale:
     """The first valid multiscale of the group, or an OmeZarrLoadError that says why there is none."""
+    import clearscale as cs
+
     if ome_group.multiscales:
         return ome_group.multiscales[0]
     if ome_group.kind is None:
@@ -211,3 +207,38 @@ def append_uri(uri, append):
     if uri[-1] != '/':
         uri += "/"
     return urljoin(uri, append)
+
+
+def _s3_store(uri):
+    try:
+        import s3fs
+    except ModuleNotFoundError as e:
+        raise ModuleNotFoundError(f"s3 zarr requires s3fs ({_fsspec_info()})") from e
+    return s3fs.S3Map(root=uri, s3=s3fs.S3FileSystem(anon=True), check=False)
+
+
+def _fsspec_info():
+    try:
+        import fsspec
+    except ModuleNotFoundError:
+        return "missing"
+
+    chained = importlib.util.find_spec("fsspec.implementations.chained") is not None
+    return (
+        f"{getattr(fsspec, '__version__', 'unknown')} "
+        f"at {getattr(fsspec, '__file__', 'unknown')}, chained={chained}"
+    )
+
+
+@cache
+def _macos_ssl_context():
+    # A stable context lets fsspec reuse its HTTPS connection pool.
+    return ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+
+
+def zarr_options(uri):
+    """Use the macOS trust store when Blender ships without root certificates."""
+    if (sys.platform == "darwin" and str(uri).startswith("https://")
+            and Path("/etc/ssl/cert.pem").is_file()):
+        return {"storage_options": {"ssl": _macos_ssl_context()}}
+    return {}

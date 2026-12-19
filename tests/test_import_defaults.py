@@ -56,6 +56,17 @@ def test_source_metadata_name_takes_precedence_over_preference_name():
     assert dataset.channels[0].viz.volume is False
 
 
+def test_imported_names_are_safe_without_ui_callbacks():
+    labels = ["CollagenIV (TxRed)", "Ch2-T1", "Ch2/T1", "Ch2_T1_2"]
+    dataset = DatasetModel(channels=[_channel(i, name) for i, name in enumerate(labels)])
+    for _ in range(2):
+        dataset.apply_viz_defaults([ChannelVizModel(ix=0)])
+        assert [ch.name for ch in dataset.channels] == [
+            "CollagenIV _TxRed_", "Ch2_T1", "Ch2_T1_2", "Ch2_T1_2_2",
+        ]
+        assert [ch.source_name for ch in dataset.channels] == labels
+
+
 def test_preferences_fall_back_for_restricted_context(monkeypatch):
     class RestrictedContext:
         @property
@@ -81,8 +92,8 @@ def test_categorical_colormap_survives_resolution_switch(monkeypatch):
     scaled = DatasetModel(channels=[_rescale_channel(dataset.channels[0], (2, 2, 2), 1)])
     gui_adapter._fill_channel_list(dataset, scene)
     scene.MiN_enable_ui = True
-    monkeypatch.setattr(gui_adapter, "selected_array_option", lambda: None)
 
+    monkeypatch.setattr(gui_adapter, "selected_array_option", lambda: None)
     for option, spacing in ((scaled, 2), (dataset, 1)):
         monkeypatch.setattr(gui_adapter, "selected_dataset_model", lambda: option)
         gui_adapter.change_array_option(scene, bpy.context)

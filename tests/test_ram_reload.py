@@ -475,7 +475,8 @@ def test_ram_slice_cube_tracks_dataset_and_reload(reload_scene, monkeypatch):
     cube = Dataset(holder=stream.holder).slicecube.object
     stream.holder.rotation_euler.z = .3
     stream.holder.location.x += 3
-    cube.location = (1, 1, 1)
+    # Place the small slice cube at the center of voxel (1, 1, 1).
+    cube.location = (1.5, 1.5, 1.5)
     cube.scale = (.2, .2, .2)
     stream.refresh(interactive=False)
     assert channel.shape == (5, 5, 5)
@@ -483,7 +484,7 @@ def test_ram_slice_cube_tracks_dataset_and_reload(reload_scene, monkeypatch):
     prefs.ram_slice_cube = True
     stream.refresh(interactive=False)
     assert channel.key[2] == ((1, 0, 1),)
-    cube.location.x = 3
+    cube.location.x = 3.5
     stream.refresh(interactive=False)
     assert channel.key[2] == ((3, 0, 1),)
     cube.scale.x = 1.1

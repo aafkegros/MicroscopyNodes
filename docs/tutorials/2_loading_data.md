@@ -9,14 +9,16 @@ Microscopy Nodes uses the same loading workflow for fluorescence, dense EM, segm
 1.	[Delete](./1_start.md#deleting-objects) everything in the scene with `A` and `X`
 
 2.	In the {{ svg("scene_data") }}  Scene Properties panel, find the **{{ svg("microscopy_nodes") }} Microscopy Nodes** panel. 
-3. Provide the path to your data set:
-   >  local TIFF file (preferably imagej-tif, but others work)
+3. Enter a local file or folder path, or paste an OME-Zarr URL. Use the file explorer {{ svg("file_folder") }} to select local files.
 
-    > OME-Zarr URL
+    - **TIFF** supports `.tif` and `.tiff`, including ImageJ files.
+    - **OME-Zarr** supports local folders and remote URLs.
+    - **MRC** supports real-valued maps and stacks (`.mrc`, `.map`, `.ccp4`, `.rec`, `.st`, `.mrcs`). Voxel sizes are in ångströms. Microscopy Nodes treats sections in `.mrcs` as frames and sections in ordinary `.mrc` maps as depth. You can edit the axis order.
+    - **BigDataViewer** accepts a local `.xml` descriptor or its `.h5` or `.hdf5` file. Keep the matching XML alongside the HDF5 file for setup names and physical voxel sizes. Without XML, check the voxel sizes manually. Each setup becomes a channel on the same grid. The importer does not apply view registrations or stitch tiles.
+    - **Nikon ND2** supports local, single-position `.nd2` images, including Z stacks, time series and multiple channels. RGB images appear as red, green and blue channels. Check the voxel sizes in µm if the file lacks calibration. For multi-position acquisitions, export a single position first.
+    - **Imaris** reads the image pyramid in `.ims`, including channel names, timepoints and physical extents.
 
-    > local OME-Zarr folder 
-
-For **local files**, you can use the file explorer {{ svg("file_folder") }}. 
+For BigDataViewer and Imaris, use the resolution menu to choose a native level.
 
 {{ svg("error") }} With OME-Zarr URLs/folders, **copy the address directly** into the field. OME-Zarr links are not clickable. If the metadata does not populate, check out our tips for [troubleshooting OME-Zarr](./ome_zarr_troubleshooting.md).
 

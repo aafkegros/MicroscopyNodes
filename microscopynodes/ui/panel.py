@@ -3,6 +3,7 @@ import textwrap
 import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
+from ..file_to_array.gui_adapter import EXPERIMENTAL_NOTICE, ISSUE_URL
 from .gui_to_data_model import get_cache_dir
 from .preferences import addon_preferences
 
@@ -31,7 +32,7 @@ class TIFLoadPanel(bpy.types.Panel):
         settings_inputs_enabled = not reload_object_is_valid or scn.MiN_update_settings
 
         source_col = layout.column(align=True)
-        source_col.label(text=".tif or .zarr:")
+        source_col.label(text="TIFF, OME-Zarr (experimental: MRC, BDV-H5, IMS, ND2)")
         row = source_col.row(align=True)
         row.prop(bpy.context.scene, 'MiN_input_file', text= '')
         row.operator("microscopynodes.select_path", text="", icon='FILEBROWSER')
@@ -118,15 +119,26 @@ class TIFLoadPanel(bpy.types.Panel):
         from ..blender_state import streams
         show_restart = storage == "IN_RAM" and streams.can_restart_reader(context)
         stopped = not wm.MiN_load_running and streams.reader_stopped()
-        if scn.MiN_progress_str and not wm.MiN_load_running and (
-                not scn.MiN_enable_ui or scn.MiN_progress_str.startswith(("RAM error:", "Error loading:"))):
-            # Errors can outlive a load while the previous dataset stays active.
+        message = scn.MiN_progress_str
+        experimental_error = message.endswith(EXPERIMENTAL_NOTICE)
+        failed = experimental_error or message.startswith(("Load failed:", "RAM error:")) or not scn.MiN_enable_ui
+        if message and failed and not wm.MiN_load_running:
+            # Loading failed. Show the message in full, a disabled field would truncate it.
             error = layout.column(align=True)
             error.alert = True
-            for ix, line in enumerate(wrapped(scn.MiN_progress_str, context.region.width, context.preferences.system.ui_scale)):
+            if experimental_error:
+                message = message.removesuffix(ISSUE_URL).rstrip()
+            for ix, line in enumerate(wrapped(message, context.region.width, context.preferences.system.ui_scale)):
                 error.label(text=line, icon="ERROR" if ix == 0 else "BLANK1")
+            actions = layout.row(align=True)
+            actions.operator("microscopynodes.copy_load_message", text="Copy Error", icon="COPYDOWN")
+            if experimental_error:
+                actions.operator("wm.url_open", text="Open GitHub Issue", icon="URL").url = ISSUE_URL
         else:
-            action.prop(scn, 'MiN_progress_str', emboss=False)
+            status = action.row(align=True)
+            status.prop(scn, 'MiN_progress_str', emboss=False)
+            if message and not wm.MiN_load_running:
+                status.operator("microscopynodes.copy_load_message", text="", icon="COPYDOWN")
 
         box = layout.box()
         on_load_split = box.split(factor=0.17, align=True)

@@ -167,6 +167,7 @@ class StreamingDataset:
         self.scene, self.window = context.scene, context.window
         self.holder_uid = None
         self.slice_cube = None
+        self.dataset_origin = model.dataset_origin_world
         self.registration = next(streams.registrations)
         self.reader = streams.pool.reader
         self.retrying_read = False
@@ -193,7 +194,7 @@ class StreamingDataset:
             scene = Scene(self.scene)
             scene.resolve_auto_import_scale(model)
             scale, offset = scene.scene_model.import_placement(
-                model.channels[0].data.unit, model.intermediate_bbox[2])
+                model.channels[0].data.unit, model.intermediate_bbox)
             self.placement = Matrix.Scale(scale, 4)
             self.placement.translation = offset
         self.refresh()
@@ -487,7 +488,7 @@ class StreamingDataset:
             channel.view = None
             channel.visible = channel.enabled
             if holder_clips and channel.enabled:
-                affine = Matrix(channel.channel.data.affine)
+                affine = Matrix(channel.channel.data.holder_affine(self.dataset_origin))
                 channel.view = Frustum([clip @ affine for clip in holder_clips])
                 levels = channel.levels if channel.mode == "Multiscale" else [channel.static_level]
                 channel.visible = any(channel.view.classify(*level.bounds) >= 0 for level in levels)

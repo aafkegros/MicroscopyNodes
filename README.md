@@ -8,12 +8,12 @@ Usage questions are mainly answered on the [image.sc forum](https://forum.image.
 
 ## <img src="./docs/grey_icons/blender_icon_settings.svg" width="20" style="vertical-align:-0.2em;"/>  What It Does
 
-Microscopy Nodes supports importing **up to 5D** microscopy datasets (XYZ + time + channels) from `.tif` and **OME-Zarr** files, setting easy and adaptable settings to start with visualizing your data.
+Microscopy Nodes supports importing **up to 5D** microscopy datasets (XYZ + time + channels) from TIFF, OME-Zarr, MRC, BigDataViewer HDF5, Imaris IMS and Nikon ND2 files.
 
 
 | Feature | Description |
 |--------|-------------|
-| **5D Support** | Load `.tif` files with any axis order 'tzcyx' or any subset, and OME-Zarr |
+| **5D Support** | Load spatial volumes, time series and multiple channels with editable axis order |
 | **Channel Interface** | Define how to load each channel: <img src="./docs/grey_icons/blender_icon_outliner_data_volume.svg" width="15" style="vertical-align:-0.2em;"/> volume, <img src="./docs/grey_icons/blender_icon_outliner_data_surface.svg" width="15" style="vertical-align:-0.2em;"/> surface, <img src="./docs/grey_icons/blender_icon_outliner_data_pointcloud.svg" width="15" style="vertical-align:-0.2em;"/> label mask |
 | **Colors and LUTs** | Easy picking of colors per channel or non-linear LUT selection from [many colormaps](https://cmap-docs.readthedocs.io/en/stable/).  |
 | **Intuitive Slicing** | Slice any object by moving the Slicing Cube, as you would move any other Blender object |

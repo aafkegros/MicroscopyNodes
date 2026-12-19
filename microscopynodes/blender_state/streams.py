@@ -5,6 +5,7 @@ import traceback
 
 import bpy
 
+from ..file_to_array.gui_adapter import load_error_message
 from ..io.reader_process import ReaderPool
 from ..ui.preferences import addon_preferences
 
@@ -129,7 +130,7 @@ def _refresh_failed(stream, error):
     pending = [c for c in stream.channels if c.pending is not None]
     for channel in pending or stream.channels:
         channel.pending = None
-        channel.error = str(error) or type(error).__name__
+        channel.error = load_error_message(channel.channel.data.source, str(error) or type(error).__name__)
 
 
 def _refresh_scene(scene, *, budget_only=False, render_graph=None):

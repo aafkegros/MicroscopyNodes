@@ -285,6 +285,12 @@ def test_zarr_with_duplicate_axes_is_rejected(tmp_path):
     assert scene.MiN_progress_str.startswith("Found invalid or unsupported OME-Zarr")
 
 
+def test_windows_zarr_child_path():
+    from microscopynodes.file_to_array.sources import ZarrLoader, get_loader
+
+    assert isinstance(get_loader(r"C:\images\scene.zarr\tiles\t1"), ZarrLoader)
+
+
 def test_zarr_scene_group_points_to_its_images(tmp_path):
     import clearscale as cs
 
@@ -319,7 +325,7 @@ def test_zarr_scene_group_points_to_its_images(tmp_path):
 
 @pytest.mark.parametrize("version", ["0.4", "0.5"])
 def test_remote_metadata_refetched_on_path_change(tmp_path, monkeypatch, version):
-    from microscopynodes.file_to_array import gui_adapter as gui, source_array
+    from microscopynodes.file_to_array import ZarrLoader, gui_adapter as gui
 
     uri = f"https://example.invalid/{version}.zarr"
     axes = [axis("t", "time", "second"), *CZYX_AXES]
@@ -336,8 +342,8 @@ def test_remote_metadata_refetched_on_path_change(tmp_path, monkeypatch, version
         pytest.fail("Reopened a level instead of using the prefetched arrays")
 
     monkeypatch.setattr(gui, "_ACTIVE_OPTIONS", {})
-    monkeypatch.setattr(gui.ZarrLoader, "open_zarr", open_group)
-    monkeypatch.setattr(source_array, "open_source_array", unexpected)
+    monkeypatch.setattr(ZarrLoader, "open_zarr", open_group)
+    monkeypatch.setattr(ZarrLoader, "open_array", unexpected)
     monkeypatch.setattr(zarr, "open_array", unexpected)
     scene = load(uri)
     assert scene.MiN_enable_ui and len(scene.MiN_array_options) == 2

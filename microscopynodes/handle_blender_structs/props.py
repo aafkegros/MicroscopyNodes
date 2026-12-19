@@ -36,12 +36,12 @@ def register_scene_props():
     bpy.types.Scene.MiN_import_loc = EnumProperty(
         name="Import location",
         items=[
-            ("XY_CENTER", "XY Center", "Center volume in XY", "", 0),
+            ("XY_CENTER", "XY Center", "Center the transformed bounds in XY and place the bottom at Z = 0", "", 0),
             ("XYZ_CENTER", "XYZ Center", "Center volume in XYZ", "", 1),
-            ("ZERO", "Origin", "Volume origin at world origin", "", 2),
+            ("ZERO", "Origin", "Preserve source coordinates relative to the world origin", "", 2),
         ],
         description="Defines the coordinate translation after import",
-        default="XY_CENTER",
+        default="ZERO",
         update=update_import_scale,
     )
 

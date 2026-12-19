@@ -3,12 +3,31 @@ import time
 import bpy
 from bpy.types import Operator
 from ..data_model import DatasetModel
+from ..file_to_array.gui_adapter import load_error_message
 from ..io.local_file_process import LocalFileProcess
 from ..io.generate import generate_local_files
 from ..blender_state import Scene, Dataset
 from .gui_to_data_model import parse_blender_ui
 from ..handle_blender_structs.progress_handling import clear_progress
 from ..data_model import channel_name_error
+
+
+def report_load_error(operator, context, error):
+    model = getattr(operator, "dataset_model", None)
+    path = model.channels[0].data.source if model and model.channels else getattr(context.scene, "MiN_input_file", "")
+    message = load_error_message(path, error)
+    context.scene.MiN_progress_str = f"Load failed: {message}"
+    operator.report({'ERROR'}, message)
+
+
+class CopyLoadMessageOperator(Operator):
+    """Copy the full load message to the clipboard"""
+    bl_idname = "microscopynodes.copy_load_message"
+    bl_label = "Copy Load Message"
+
+    def execute(self, context):
+        context.window_manager.clipboard = context.scene.MiN_progress_str
+        return {'FINISHED'}
 
 
 def channel_list_error(context):
@@ -105,10 +124,7 @@ class TifLoadOperator(bpy.types.Operator):
 
     def _failed(self, context, error):
         self._cleanup(context)
-        if context.scene.MiN_cache_option == "IN_RAM":
-            # Keep a failed replacement visible while the previous stream continues.
-            context.scene.MiN_progress_str = f"Error loading: {error}"
-        self.report({'ERROR'}, str(error))
+        report_load_error(self, context, error)
         return {'CANCELLED'}
 
     def _read_progress(self, context):
@@ -163,6 +179,7 @@ class TifLoadOperator(bpy.types.Operator):
 
     def execute(self, context):
         wm = context.window_manager
+        clear_progress()
         try:
             self.dataset_model = parse_blender_ui()
             # A modal export can finish after the panel selection changed.
@@ -230,7 +247,7 @@ class TifLoadBackgroundOperator(bpy.types.Operator):
             return apply_import(context, dataset_model, context.active_object,
                                 **import_options(context.scene))
         except (ValueError, RuntimeError) as error:
-            self.report({'ERROR'}, str(error))
+            report_load_error(self, context, error)
             return {'CANCELLED'}
 
 
@@ -248,26 +265,26 @@ class RestartReaderOperator(Operator):
         from ..blender_state import streams
         try:
             streams.restart_reader()
-            if context.scene.MiN_progress_str.startswith("Error loading:"):
+            if context.scene.MiN_progress_str.startswith("Load failed:"):
                 clear_progress()
         except OSError as error:
-            self.report({"ERROR"}, str(error))
+            report_load_error(self, context, error)
             return {"CANCELLED"}
         return {"FINISHED"}
 
 
 class ArrayOptionSelectOperator(bpy.types.Operator):
-    """Select Zarr dataset"""
+    """Select dataset resolution"""
     bl_idname = "microscopynodes.arrayselection"
     bl_label = "Load array option"
     ix: bpy.props.IntProperty()
 
     def execute(self, context):
-        bpy.context.scene.MiN_selected_zarr_level = self.ix
+        context.scene.MiN_selected_array_option = str(self.ix)
         return {'FINISHED'}
 
 class ArrayOptionMenu(bpy.types.Menu):
-    bl_label = "Zarr datasets"
+    bl_label = "Dataset resolutions"
     bl_idname = "SCENE_MT_ArrayOptionMenu"
 
     def draw(self, context):
@@ -285,7 +302,7 @@ class SelectPathOperator(Operator):
     # These are magic keywords for Blender 
     filepath: bpy.props.StringProperty(
         name="filepath",
-        description=".tif path",
+        description="Microscopy image or BigDataViewer XML path",
         default = ""
         )
     directory: bpy.props.StringProperty(
@@ -308,4 +325,4 @@ class SelectPathOperator(Operator):
         return {'RUNNING_MODAL'}
 
 
-CLASSES = [RestartReaderOperator, TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]
+CLASSES = [CopyLoadMessageOperator, RestartReaderOperator, TifLoadOperator, TifLoadCancelOperator, TifLoadBackgroundOperator, ArrayOptionSelectOperator, ArrayOptionMenu, SelectPathOperator]

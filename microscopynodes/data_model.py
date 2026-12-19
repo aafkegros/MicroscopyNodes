@@ -136,9 +136,9 @@ class ChannelDataModel(BaseModel):
     @property
     def _source_array(self):
         if self._source_array_cache is None:
-            from .file_to_array.source_array import open_source_array
+            from .file_to_array.sources import open_source_array
 
-            data = open_source_array(self.source, self.internal_path)
+            data = open_source_array(self.source, self.internal_path, axes_order=self.source_axes_order)
             self._source_chunk_bytes = int(np.prod(data.chunksize)) * data.dtype.itemsize
             data = self._stride_rescale(data)
             self._source_array_cache = data
@@ -217,11 +217,20 @@ class ChannelDataModel(BaseModel):
     @property
     def intrinsic_bbox(self) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
         upper_bound = [self.data_shape[self.axes_order.find(dim)] if dim in self.axes_order else 1 for dim in 'xyz']
-        return tuple((0.0, float(u)) for u in upper_bound)
+        # Index coordinates denote voxel centers. Transform the outer faces
+        # so the first and last half voxels are included in the box.
+        return tuple((-0.5, float(u) - 0.5) for u in upper_bound)
 
     @property
     def affine_matrix(self):
         return np.asarray(self.affine)
+
+    def holder_affine(self, dataset_origin):
+        # Apply the same offset to every channel before Blender converts
+        # coordinates to single precision. Keep the source affine unchanged.
+        affine = np.array(self.affine, dtype=float)
+        affine[:3, 3] += dataset_origin
+        return affine
 
     @property
     def transformed_bbox(self):
@@ -299,8 +308,8 @@ class ChannelModel(BaseModel):
 
         ix = self.data.ix
         template = defaults[ix % len(defaults)]
-        if self.source_name:
-            name = self.source_name
+        if self.source_name and self.source_name.strip():
+            name = sanitize_channel_name(self.source_name.strip())
         elif ix < len(defaults):
             name = template.name
         else:
@@ -320,9 +329,46 @@ class DatasetModel(BaseModel):
     dynamic_scale: bool = False
     slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER"
 
+    @classmethod
+    def from_array(
+        cls, array, *, name, source, axes_order, affine, unit,
+        channel_names=(), dataset_resolution=0, internal_path=None,
+    ):
+        """Create one resolution with all channels sharing the same lazy Dask array."""
+        count = array.shape[axes_order.index("c")] if "c" in axes_order else 1
+        channels = []
+        for ix in range(count):
+            data = ChannelDataModel.model_validate({
+                "ix": ix,
+                "source": str(source),
+                "source_axes_order": axes_order,
+                "axes_order": axes_order.replace("c", ""),
+                "affine": affine,
+                "unit": unit,
+                "dataset_resolution": dataset_resolution,
+                "internal_path": internal_path,
+            }, context={"source_array": array})
+            source_name = channel_names[ix] if ix < len(channel_names) else None
+            channels.append(ChannelModel(
+                data=data,
+                viz=ChannelVizModel(ix=ix),
+                source_name=source_name or None,
+                cache_path="",
+            ))
+        return cls(name=name, channels=channels)
+
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
+        # Blender's name callback only runs in the UI. Keep source_name
+        # intact and disambiguate labels that sanitize to the same bundle key.
+        used = set()
         for channel in self.channels:
             channel.apply_viz_defaults(defaults)
+            name = channel.name
+            suffix = 2
+            while channel.name in used:
+                channel.viz.name = f"{name}_{suffix}"
+                suffix += 1
+            used.add(channel.name)
 
     @property
     def local_files_exist(self):
@@ -380,12 +426,15 @@ class DatasetModel(BaseModel):
 
 class SceneModel(BaseModel):
     output_scale: float # conversion factor for blender scales
-    import_transform: Tuple[float, float, float] = (0.5, 0.5, 0.0) # offset from world origin in inferred bbox
+    import_transform: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
-    def import_placement(self, input_scale, extents):
+    def import_placement(self, input_scale, bbox):
         """Scale and origin offset before any user edits to the holder."""
         scale = float(input_scale) / self.output_scale
-        return scale, -np.asarray(self.import_transform) * (np.asarray(extents) * scale)
+        # Origin preserves source coordinates. Center modes anchor the bounds.
+        mins, _, extent = bbox
+        offset = -np.asarray(self.import_transform) * extent if any(self.import_transform) else mins
+        return scale, offset * scale
 
     @field_validator("output_scale", mode="before")
     def parse_output_scale(cls, v):
