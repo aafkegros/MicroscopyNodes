@@ -51,7 +51,7 @@ def main():
             levels[key] = Level(name, array, (1.,)*3, (0.,)*3, 0)
         plan = Plan(levels[key], job["lo"], job["hi"],
                     tuple(map(tuple, job["blocks"])), job["batch_size"])
-        cache = caches.setdefault(channel, BlockCache())
+        cache = caches.setdefault(job.get("slot", channel), BlockCache())
         return plan, job["frame"], cache, job["limit"]
 
     def transfer(batch, buffer):

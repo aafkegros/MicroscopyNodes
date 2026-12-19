@@ -286,9 +286,16 @@ class ChannelModel(BaseModel):
     force_remaking_files: bool = False
     generated: GeneratedImportsModel = Field(default_factory=GeneratedImportsModel)
 
+    # A second source can also have a channel zero. Keep its file index intact.
+    dataset_ix: int | None = Field(default=None, ge=0)
+
+    @property
+    def slot(self):
+        return self.data.ix if self.dataset_ix is None else self.dataset_ix
+
     @property
     def identifier(self):
-        return f"ch_id{self.data.ix}"
+        return f"ch_id{self.slot}"
 
     @property
     def name(self):

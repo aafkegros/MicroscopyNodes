@@ -15,10 +15,29 @@ registrations = count(1)
 pool = ReaderPool()
 
 
+def stream_for_holder(holder):
+    return next((s for s in _streams if s.holder == holder), None)
+
+
 def register(stream):
+    # Rebalance with the replacement counted once. Keep the old reader alive
+    # until registration succeeds so a failed refresh can resume the old view.
+    previous = stream_for_holder(stream.holder)
+    if previous is not None:
+        _streams.remove(previous)
     _streams.append(stream)
-    _refresh_scene(stream.scene, budget_only=True)
-    _ensure_timer()
+    try:
+        _refresh_scene(stream.scene, budget_only=True)
+        _ensure_timer()
+    except Exception:
+        if stream in _streams:
+            _streams.remove(stream)
+        if previous is not None:
+            _streams.append(previous)
+        _rebalance()
+        raise
+    if previous is not None:
+        pool.release(previous)
     if _frame_changed not in bpy.app.handlers.frame_change_post:
         bpy.app.handlers.frame_change_post.append(_frame_changed)
     for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
@@ -77,7 +96,7 @@ def _budgets(streams):
 def _rebalance():
     budgets = _budgets(_streams)
     pool.configure({
-        s.registration: {c.channel.data.ix: budget // 4 for c in s.channels if c.visible}
+        s.registration: {c.channel.slot: budget // 4 for c in s.channels if c.visible}
         for s, budget in budgets.items()
     })
     return budgets
@@ -195,14 +214,12 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         stop_streams()
 
 
-def detach_stream(holder, *, replacing=False):
+def detach_stream(holder):
     """Stop only this holder's reader, including any unfinished batch."""
     for stream in list(_streams):
         if stream.holder == holder:
             _streams.remove(stream)
             pool.release(stream)
-    if replacing:
-        return  # Registration rebalances the shared reader, including its caches.
     if not _streams:
         bpy.context.scene.MiN_ram_status = ""
         stop_streams()

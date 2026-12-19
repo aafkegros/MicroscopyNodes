@@ -1,4 +1,5 @@
 """Live, session-only streams for MicroscopyNodes volume and surface objects."""
+from copy import copy
 import time
 
 import bpy
@@ -88,6 +89,28 @@ class ChannelStream:
         self.refine = None
         self.error = None
 
+    @classmethod
+    def from_source(cls, channel, dynamic, options_by_source):
+        """Resolve this channel's levels, sharing discovery only within one source."""
+        data = channel.data
+        key = (data.source, data.source_axes_order or data.axes_order)
+        if key not in options_by_source:
+            options_by_source[key] = dataset_options(*key)
+        choices = [option.channels[data.ix].data for option in options_by_source[key]]
+        stream = cls(channel, choices, dynamic)
+        for level in [stream.static_level, *stream.levels]:
+            level.source["slot"] = channel.slot
+        return stream
+
+    def for_replacement(self, channel):
+        """Reuse packed samples by offset without modifying the running stream."""
+        staged = copy(self)
+        staged.channel = channel
+        staged.nodes = []
+        staged.switches = []
+        staged.pending = staged.last_view = staged.values = None
+        return staged
+
     def _sync_mode(self):
         # A channel has one packed buffer shared between volume and surface.
         # Editing either import node changes the reader for both.
@@ -163,7 +186,7 @@ class ChannelStream:
 
 
 class StreamingDataset:
-    def __init__(self, context, model):
+    def __init__(self, context, model, *, previous=None):
         self.scene, self.window = context.scene, context.window
         self.holder_uid = None
         self.slice_cube = None
@@ -176,16 +199,19 @@ class StreamingDataset:
         self.channels = []
         if any(ch.viz.labelmask for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
-        source = model.channels[0].data
-        options = dataset_options(source.source, source.source_axes_order or source.axes_order)
+        reusable = {c.channel.identifier: c for c in previous.channels} if previous else {}
+        options_by_source = {}
         for ch in model.channels:
             if ch.viz.volume or ch.viz.surface:
-                choices = [option.channels[ch.data.ix].data for option in options]
-                self.channels.append(ChannelStream(ch, choices, model.dynamic_scale))
+                old = reusable.get(ch.identifier)
+                if old is not None:
+                    self.channels.append(old.for_replacement(ch))
+                else:
+                    self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source))
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
-    def begin_load(self, holder, model):
+    def begin_load(self, holder, model, *, interactive=True):
         """Plan without changing an existing holder or creating a placeholder."""
         self.holder = holder
         self.frame_start, self.frame_end = dataset_frame_bounds(model)
@@ -197,7 +223,7 @@ class StreamingDataset:
                 model.channels[0].data.unit, model.intermediate_bbox)
             self.placement = Matrix.Scale(scale, 4)
             self.placement.translation = offset
-        self.refresh()
+        return self.refresh(interactive=interactive)
 
     def cancel_load(self):
         streams.pool.release(self)
@@ -210,12 +236,12 @@ class StreamingDataset:
     def attach(self, dataset):
         self.scene_uid = self.scene.session_uid
         self.holder_uid = self.holder.session_uid
-        self.holder["_MiN_stream_id"] = self.registration
         self.needs_rebind = False
         self._bind_nodes(dataset)
         for channel in self.channels:
             channel.apply_inputs()
         streams.register(self)
+        self.holder["_MiN_stream_id"] = self.registration
 
     def _bind_nodes(self, dataset):
         self.volume = dataset.volume

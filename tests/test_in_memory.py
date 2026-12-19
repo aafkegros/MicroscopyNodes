@@ -79,7 +79,7 @@ def test_ram_import(monkeypatch, volume, surface):
     def no_export(*args, **kwargs):
         pytest.fail("In RAM should bypass local file generation")
 
-    monkeypatch.setattr("microscopynodes.ui.ops.LocalFileProcess", no_export)
+    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", no_export)
     monkeypatch.setattr("microscopynodes.io.volume.VolumeIO.export_ch", no_export)
     scene.MiN_cache_option = "IN_RAM"
     prefs.ram_view = "NONE"

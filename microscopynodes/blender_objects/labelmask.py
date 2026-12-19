@@ -52,7 +52,7 @@ class LabelmaskObject(MeshChannelObject):
         metadata = ch.import_for(self.min_type).metadata
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
-        y_offset = -self.shader_y_step * ch.data.ix
+        y_offset = -self.shader_y_step * ch.slot
         frame = nodes[f"[frame_{ch.identifier}]"]
         color_lut = nodes[f"[color_lut_{ch.identifier}]"]
 

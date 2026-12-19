@@ -133,7 +133,7 @@ class ChannelObject(MiNObject):
 
     def set_channel_capacity(self, dataset_model):
         pref_buffer = int(getattr(addon_preferences(bpy.context), "extra_channel_slots", 2))
-        self.shader_count = max(len(dataset_model.channels) + pref_buffer, 1)
+        self.shader_count = max(ch.slot for ch in dataset_model.channels) + 1 + pref_buffer
         self.ensure_channel_capacity()
 
     def ensure_channel_capacity(self):
@@ -207,6 +207,25 @@ class ChannelObject(MiNObject):
         for ch in dataset_model.channels:
             if ch.identifier in enabled:
                 self.update_ch_data(ch, origin)
+
+    def add_channel(self, dataset_model, channel, holder, slice_cube, shift):
+        """Bind one newly prepared channel without rebuilding the other branches."""
+        if any(shift):
+            # Translate the existing matrices without resetting any user edits.
+            for existing in dataset_model.channels:
+                node = self.node_group.nodes.get(f"channel_affine_{existing.identifier}")
+                if node is not None and existing is not channel:
+                    for axis, delta in enumerate(shift):
+                        node.inputs[12 + axis].default_value += delta
+        if not getattr(channel.viz, self.min_type.name.lower()):
+            return
+        self.dataset_name = dataset_model.name
+        self.slice_cube_mode = dataset_model.slice_cube_mode
+        self.set_channel_capacity(dataset_model)
+        self.update_ch_data(channel, dataset_model.dataset_origin_world)
+        self.update_ch_settings(channel)
+        self.set_holder(holder)
+        self.set_parent_and_slicer(holder, slice_cube, channel)
 
     def update_ch_data(self, ch, origin):
         artifact = ch.import_for(self.min_type)
@@ -469,7 +488,7 @@ class ChannelObject(MiNObject):
     def add_ch_to_shader(self, mat, ch, shader_socket):
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
-        y_offset = -self.shader_y_step * ch.data.ix
+        y_offset = -self.shader_y_step * ch.slot
         add_shaders = nodes["Add Shaders"]
 
         frame = nodes.new("NodeFrame")
@@ -483,7 +502,7 @@ class ChannelObject(MiNObject):
         if master_frame is not None:
             frame.parent = master_frame
 
-        links.new(shader_socket, add_shaders.inputs[min(ch.data.ix, self.shader_count - 1)])
+        links.new(shader_socket, add_shaders.inputs[min(ch.slot, self.shader_count - 1)])
         return frame, add_shaders
 
     def set_parent_and_slicer(self, parent, slice_cube, ch):
@@ -544,7 +563,7 @@ class MeshChannelObject(ChannelObject):
     def init_channel_shader(self, mat, ch):
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
-        y_offset = -self.shader_y_step * ch.data.ix
+        y_offset = -self.shader_y_step * ch.slot
 
         node_attr = nodes.new(type='ShaderNodeAttribute')
         node_attr.location = (-600, y_offset)

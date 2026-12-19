@@ -24,7 +24,8 @@ Use the existing Pydantic models as the input contract. Keep the existing intern
 | Internal hook | Responsibility | Callers |
 | --- | --- | --- |
 | `build_request` | Snapshot model, target scene and holder, update flags and explicit scene options. Validate without mutating the scene. | Python load, GUI load and reload |
-| `prepare_import` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
+| `build_channel_request` | Validate a single new or disabled source against the live model and identify which channel needs preparation. | Internal `Dataset.add_channel` |
+| `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
 | `ensure_representation`, `bind_source` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | Default recipes and edit contexts |
 | `publish_channel`, `replace_channel`, `bind_shader` | Manage bundle links, stable output IDs, visibility and shader slots. | Default recipes and edit contexts |
@@ -34,6 +35,23 @@ The GUI owns panel state, progress, redraw, error display, cancellation, selecti
 ## Delivery sequence
 
 ### 1. Capture current behavior and extract the import pipeline
+
+Implemented internally in [import_pipeline.py](../../microscopynodes/blender_state/import_pipeline.py). The [integration tests](../../tests/test_import_pipeline.py) exercise the boundary. The public factories remain part of phase 2.
+
+For a validated dataset model, `run_import(build_request(model))` prepares and applies the import synchronously. A GUI reload passes an explicit holder and update flags. The modal operator calls `prepare_data(request, modal=True)`, polls the returned job until ready and calls `apply_import(job)` once. Always close an abandoned job to release its worker or staged RAM read. Direct callers receive the dataset and retain their Blender selection and panel reload target.
+
+The internal runtime dataset can also accept a single `ChannelModel` with its desired representations enabled.
+
+```python
+from microscopynodes.blender_state.import_pipeline import build_request, run_import
+
+dataset = run_import(build_request(model))
+added = dataset.add_channel(channel)
+```
+
+Both operations go through `prepare_data` and `apply_import`. File workers receive only the requested channel on addition. RAM uses one budget across the complete dataset and reuses packed samples when the frame, visible blocks and level still match. A new source can share a file-local channel index with an existing source. Its dataset slot identifies its import nodes, shader input and RAM cache. The existing model requires unique names and matching physical units.
+
+Keep the live dataset returned by the import. Reconstructing the model from a holder and round-tripping multiple sources through the single-file GUI reload panel belong to phase 3. This internal method imports source data. The proposed geometry editor's `volume.add_channel` will publish an output socket, which can be derived entirely from sources already loaded.
 
 - Add parity fixtures for a small multichannel time series, a surface and a label mesh. Compare evaluated bounds, frame range, grid names, transforms, switches, shader links and import settings. Exclude incidental Blender names and node positions.
 - Extract the preparation and application decisions from [UI operators](../../microscopynodes/ui/ops.py) and [dataset state](../../microscopynodes/blender_state/dataset.py). Start with the existing graph builders. Make preparation the single owner of cache checks, stream initialization and export. Applying a completed job must never export or read the first frame twice.

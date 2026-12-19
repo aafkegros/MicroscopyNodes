@@ -109,8 +109,8 @@ def test_settings_only_keeps_data(reload_scene, monkeypatch, start):
     def unexpected(*args, **kwargs):
         pytest.fail("A settings reload must not request or generate new data")
 
-    monkeypatch.setattr("microscopynodes.ui.ops.LocalFileProcess", unexpected)
-    monkeypatch.setattr("microscopynodes.blender_state.dataset.generate_local_files", unexpected)
+    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", unexpected)
+    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files", unexpected)
     monkeypatch.setattr("microscopynodes.blender_state.in_memory.StreamingDataset.__init__", unexpected)
     monkeypatch.setattr("microscopynodes.ui.gui_to_data_model.get_cache_dir", unexpected)
     scene.MiN_update_data = False
@@ -279,7 +279,7 @@ def test_dataset_builds_reader_from_model(reload_scene, monkeypatch, scale, expe
     # A caller can apply a saved model after the panel has moved on.
     scene.MiN_cache_option = "TEMPORARY"
     scene.MiN_input_file = ""
-    monkeypatch.setattr("microscopynodes.blender_state.dataset.generate_local_files",
+    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files",
                         lambda model: pytest.fail("RAM model requested file generation"))
     dataset = Dataset(dataset_model=model)
     assert not model.local_files_exist
@@ -320,7 +320,7 @@ def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("A complete cache should not launch an export or scan intensities")
 
-    monkeypatch.setattr("microscopynodes.ui.ops.LocalFileProcess", unexpected)
+    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", unexpected)
     monkeypatch.setattr("microscopynodes.io.volume.VolumeIO.get_data_range", unexpected)
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
     model = parse_blender_ui()
@@ -351,9 +351,11 @@ def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr("microscopynodes.blender_state.streams.pool.read_sync",
                       lambda *args: pytest.fail("Re-read the staged volume"))
-        Dataset().set_state(model, pending_stream=stream)
+        dataset = Dataset()
+        dataset.set_state(model, pending_stream=stream)
     bpy.context.view_layer.update()
-    assert _streams == [stream] and stream.holder == scene.MiN_reload
+    assert _streams == [stream] and stream.holder == dataset.holder.object
+    assert scene.MiN_reload is None
     np.testing.assert_allclose(stream.holder.matrix_world, stream.placement, atol=1e-6)
     assert stream.channels[0].values is None
     scene.frame_set(2)

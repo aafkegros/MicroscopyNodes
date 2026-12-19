@@ -2,14 +2,11 @@ import time
 
 import bpy
 from bpy.types import Operator
-from ..data_model import DatasetModel
+from ..data_model import DatasetModel, channel_name_error
 from ..file_to_array.gui_adapter import load_error_message
-from ..io.local_file_process import LocalFileProcess
-from ..io.generate import generate_local_files
-from ..blender_state import Scene, Dataset
+from ..blender_state.import_pipeline import apply_import, build_request, prepare_data, run_import
 from .gui_to_data_model import parse_blender_ui
 from ..handle_blender_structs.progress_handling import clear_progress
-from ..data_model import channel_name_error
 
 
 def report_load_error(operator, context, error):
@@ -61,24 +58,26 @@ def select_post_load_object(context, dataset, previous_active_obj):
             continue
 
 
-def apply_import(context, model, previous, *, holder, update_data, update_settings, pending_stream=None):
-    if not update_data and not update_settings:
-        return {'FINISHED'}
-    scene = Scene.from_blender_ui(context) if update_settings else Scene(context.scene)
-    dataset = Dataset(holder=holder, scene=scene)
-    if holder is not None and dataset.holder is None:
-        raise ValueError("The reload holder is no longer available")
-    clear_progress()
-    dataset.set_state(model, update_data, update_settings, pending_stream=pending_stream)
+def gui_request(context):
+    scene = context.scene
+    if scene.MiN_reload is not None and not (scene.MiN_update_data or scene.MiN_update_settings):
+        return None
+    model = parse_blender_ui()
+    return build_request(
+        model, context=context, holder=scene.MiN_reload,
+        update_data=scene.MiN_update_data, update_settings=scene.MiN_update_settings,
+        overwrite_background_color=scene.MiN_overwrite_background_color,
+        overwrite_render_settings=scene.MiN_overwrite_render_settings,
+    )
+
+
+def finish_gui_import(context, request, dataset, previous):
+    if request.update_data:
+        request.scene.MiN_reload = dataset.holder.object
     select_post_load_object(context, dataset, previous)
-    if update_settings:
-        context.scene.MiN_overwrite_render_settings = False
+    if request.update_settings and request.overwrite_render_settings:
+        request.scene.MiN_overwrite_render_settings = False
     return {'FINISHED'}
-
-
-def import_options(scene):
-    return dict(holder=scene.MiN_reload, update_data=scene.MiN_update_data,
-                update_settings=scene.MiN_update_settings)
 
 
 class TifLoadOperator(bpy.types.Operator):
@@ -87,8 +86,7 @@ class TifLoadOperator(bpy.types.Operator):
     bl_label = "Load"
 
     _timer = None
-    pending_stream = None
-    local_file_process = None
+    job = None
     dataset_model: DatasetModel = None
 
     @classmethod
@@ -112,12 +110,9 @@ class TifLoadOperator(bpy.types.Operator):
 
     def _cleanup(self, context):
         self._remove_timer(context)
-        if self.pending_stream is not None:
-            self.pending_stream.cancel_load()
-            self.pending_stream = None
-        if self.local_file_process is not None:
-            self.local_file_process.close()
-            self.local_file_process = None
+        if self.job is not None:
+            self.job.close()
+            self.job = None
         context.window_manager.MiN_load_running = False
         context.window_manager.MiN_cancel_load_requested = False
         clear_progress()
@@ -127,87 +122,58 @@ class TifLoadOperator(bpy.types.Operator):
         report_load_error(self, context, error)
         return {'CANCELLED'}
 
-    def _read_progress(self, context):
-        progress = self.local_file_process.progress()
-        if progress is not None:
-            context.scene.MiN_progress_str = progress
-
     def _finish(self, context):
-        self.dataset_model = self.local_file_process.result()
+        request = self.job.request
+        dataset = apply_import(self.job, context=context)
         self._cleanup(context)
-        return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
+        return finish_gui_import(context, request, dataset, self.prev_active_obj)
 
     def modal(self, context, event):
-        if context.window_manager.MiN_cancel_load_requested:
+        if (context.window_manager.MiN_cancel_load_requested or event.type in {'RIGHTMOUSE', 'ESC'}
+                or context.scene != self.job.request.scene):
             self._cleanup(context)
             return {'CANCELLED'}
-        if event.type == 'TIMER':
-            if context.area is not None:
-                for region in context.area.regions:
-                    region.tag_redraw()
-            try:
-                if self.pending_stream is not None:
-                    if context.scene != self.pending_stream.scene:
-                        self._cleanup(context)
-                        return {'CANCELLED'}
-                    if bpy.app.is_job_running("RENDER"):
-                        return {'RUNNING_MODAL'}
-                    if time.monotonic() >= self.load_deadline:
-                        raise TimeoutError("Timed out loading the initial volume data")
-                    if not self.pending_stream.refresh():
-                        return {'RUNNING_MODAL'}
-                    result = apply_import(context, self.dataset_model, self.prev_active_obj,
-                                          pending_stream=self.pending_stream, **self.import_settings)
-                    self.pending_stream = None
-                    self._cleanup(context)
-                    return result
-                self._read_progress(context)
-                returncode = self.local_file_process.poll()
-                if returncode is None:
-                    return {"RUNNING_MODAL"}
-                if returncode != 0:
-                    raise RuntimeError(self.local_file_process.error())
+        if event.type != 'TIMER':
+            return {'PASS_THROUGH'}
+        if context.area is not None:
+            for region in context.area.regions:
+                region.tag_redraw()
+        try:
+            if bpy.app.is_job_running("RENDER"):
+                return {'RUNNING_MODAL'}
+            if self.job.stream is not None and time.monotonic() >= self.load_deadline:
+                raise TimeoutError("Timed out loading the initial volume data")
+            if self.job.worker is not None:
+                progress = self.job.worker.progress()
+                if progress is not None:
+                    context.scene.MiN_progress_str = progress
+            if self.job.poll(context):
                 return self._finish(context)
-            except Exception as error:
-                return self._failed(context, error)
-        if event.type in {'RIGHTMOUSE', 'ESC'}:  # Cancel
-            self._cleanup(context)
-            return {'CANCELLED'}
-
-        return {"PASS_THROUGH"}
-
+            return {'RUNNING_MODAL'}
+        except Exception as error:
+            return self._failed(context, error)
 
     def execute(self, context):
         wm = context.window_manager
         clear_progress()
         try:
-            self.dataset_model = parse_blender_ui()
-            # A modal export can finish after the panel selection changed.
-            self.import_settings = import_options(context.scene)
+            request = gui_request(context)
+            if request is None:
+                return {'FINISHED'}
+            self.dataset_model = request.model
             self.prev_active_obj = context.active_object
-            ram = self.dataset_model.cache_option == "IN_RAM"
-            if (not self.import_settings["update_data"] or (ram and bpy.app.background)
-                    or (not ram and generate_local_files(self.dataset_model, cached_only=True) is not None)):
-                return apply_import(context, self.dataset_model, self.prev_active_obj, **self.import_settings)
-            if ram:
-                from ..blender_state.in_memory import StreamingDataset
-                self.pending_stream = StreamingDataset(context, self.dataset_model)
-                self.load_deadline = time.monotonic() + 120
-                self.pending_stream.begin_load(self.import_settings["holder"], self.dataset_model)
-                clear_progress()
-            else:
-                self.local_file_process = LocalFileProcess(
-                    self.dataset_model,
-                    blender_binary=bpy.app.binary_path,
-                    package_name=__package__.rsplit(".ui", 1)[0],
-                )
+            self.job = prepare_data(request, context=context, modal=not bpy.app.background)
+            if self.job.ready:
+                return self._finish(context)
+            ram = self.job.stream is not None
+            self.load_deadline = time.monotonic() + 120
+            wm.MiN_cancel_load_requested = False
+            wm.MiN_load_running = True
+            self._timer = wm.event_timer_add(0.02 if ram else 0.1, window=context.window)
+            wm.modal_handler_add(self)
+            return {'RUNNING_MODAL'}
         except Exception as error:
             return self._failed(context, error)
-        context.window_manager.MiN_cancel_load_requested = False
-        context.window_manager.MiN_load_running = True
-        self._timer = wm.event_timer_add(0.02 if ram else 0.1, window=context.window)
-        wm.modal_handler_add(self)
-        return {'RUNNING_MODAL'}
 
     def cancel(self, context):
         self._cleanup(context)
@@ -243,10 +209,15 @@ class TifLoadBackgroundOperator(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            dataset_model = parse_blender_ui()
-            return apply_import(context, dataset_model, context.active_object,
-                                **import_options(context.scene))
-        except (ValueError, RuntimeError) as error:
+            request = gui_request(context)
+            if request is None:
+                return {'FINISHED'}
+            self.dataset_model = request.model
+            previous = context.active_object
+            dataset = run_import(request, context=context)
+            clear_progress()
+            return finish_gui_import(context, request, dataset, previous)
+        except Exception as error:
             report_load_error(self, context, error)
             return {'CANCELLED'}
 

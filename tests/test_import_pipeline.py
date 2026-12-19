@@ -1,0 +1,324 @@
+"""Integration boundaries shared by the GUI, background operator and Python."""
+from types import SimpleNamespace
+
+import bpy
+import numpy as np
+import pytest
+import tifffile
+
+from microscopynodes.blender_state import Dataset, import_pipeline as pipeline, streams
+from microscopynodes.handle_blender_structs.node_handling import get_modifier_input_socket, get_socket
+from microscopynodes.ui import ops
+from microscopynodes.ui.preferences import addon_preferences
+
+
+@pytest.fixture
+def scene(tmp_path):
+    scene = bpy.context.scene
+    prefs = addon_preferences()
+    old = scene.MiN_cache_option, scene.MiN_cache_path, prefs.ram_view
+    scene.MiN_reload = None
+    scene.MiN_cache_option = "PATH"
+    scene.MiN_cache_path = str(tmp_path)
+    scene.MiN_load_with_mask = False
+    prefs.ram_view = "NONE"
+    data = np.zeros((2, 8, 2, 8, 8), dtype="u2")
+    data[:, 2:6, 0, 2:6, 2:6] = 100
+    data[:, 1:5, 1, 1:5, 1:5] = 1
+    data[1] = np.roll(data[1], 1, axis=-1)
+    path = tmp_path / "time.tif"
+    tifffile.imwrite(path, data, imagej=True, metadata={"axes": "TZCYX"})
+    scene.MiN_input_file = str(path)
+    scene.MiN_selected_array_option = "0"
+    for ch in scene.MiN_channelList:
+        ch.volume = ch.surface = ch.ix == 0
+        ch.labelmask = ch.ix == 1
+    try:
+        yield scene
+    finally:
+        streams.stop_streams()
+        scene.MiN_reload = None
+        scene.MiN_update_data = scene.MiN_update_settings = True
+        scene.MiN_cache_option, scene.MiN_cache_path, prefs.ram_view = old
+
+
+def signature(dataset, model):
+    deps = bpy.context.evaluated_depsgraph_get()
+    holder = dataset.holder.object
+    result = [tuple(holder["_MiN_frame_range"]), tuple(holder["_MiN_dataset_intermediate_bbox"]),
+              tuple(np.asarray(holder.matrix_world).flat), holder["_MiN_scale"], holder["_MiN_cache_option"]]
+    for obj, ch in [(dataset.volume, model.channels[0]), (dataset.surface, model.channels[0]),
+                    (dataset.labelmask, model.channels[1])]:
+        group = obj.node_group
+        node = group.nodes["IMPORT_" + ch.identifier]
+        assert node.inputs["Holder"].default_value == holder
+        socket = get_socket(group, ch, min_type="SWITCH")
+        assert get_modifier_input_socket(obj.gn_mod, socket)
+        assert node.inputs["Include"].is_linked
+        assert obj.channel_bundle_input(ch).is_linked
+        evaluated = obj.object.evaluated_get(deps)
+        mat = obj.object.data.materials[0]
+        shader = mat.node_tree.nodes["Add Shaders"].inputs[ch.data.ix]
+        assert shader.is_linked
+        result.append((
+            tuple(np.asarray(evaluated.bound_box).flat), tuple(np.asarray(evaluated.matrix_world).flat),
+            tuple(item.name for item in group.nodes["Channel Bundle"].bundle_items),
+            tuple(s.default_value for s in group.nodes["channel_affine_" + ch.identifier].inputs),
+            tuple(node.inputs[key].default_value for key in ("channel_ix", "scale", "original_path")),
+            shader.links[0].from_node.name,
+        ))
+    return result
+
+
+def test_gui_background_and_direct_parity(scene):
+    request = ops.gui_request(bpy.context)
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    expected = signature(Dataset(holder=scene.MiN_reload), request.model)
+    assert expected[0] == (0, 1)
+    scene.MiN_reload = None
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    holder = scene.MiN_reload
+    assert signature(Dataset(holder=holder), request.model) == expected
+    active = bpy.context.active_object
+    selected = set(bpy.context.selected_objects)
+    direct = pipeline.run_import(request)
+    assert bpy.context.active_object == active
+    assert set(bpy.context.selected_objects) == selected
+    assert scene.MiN_reload == holder != direct.holder.object
+    assert signature(direct, request.model) == expected
+
+
+def test_cache_hit_and_panel_changes(scene, monkeypatch):
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    request = ops.gui_request(bpy.context)
+    job = pipeline.prepare_data(request, modal=True)
+    assert job.ready and job.worker is None
+    scene.MiN_reload = None
+    scene.MiN_channelList[0].name = "Later"
+    scene.MiN_update_settings = False
+    monkeypatch.setattr(pipeline, "generate_local_files", lambda *a, **k: pytest.fail("Second export"))
+    try:
+        result = pipeline.apply_import(job)
+        assert result.holder.object == request.holder
+        assert result.volume.channel_bundle_input(request.model.channels[0]).name != "Later"
+        assert scene.MiN_reload is None
+    finally:
+        job.close()
+
+
+def test_no_updates_skip_gui_parsing(scene, monkeypatch):
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    scene.MiN_update_data = scene.MiN_update_settings = False
+    monkeypatch.setattr(ops, "parse_blender_ui", lambda: pytest.fail("Read a disabled import"))
+    assert bpy.ops.microscopynodes.load() == {"FINISHED"}
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+
+
+def test_deleted_target_before_apply(scene):
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    request = ops.gui_request(bpy.context)
+    job = pipeline.prepare_data(request, modal=True)
+    bpy.data.objects.remove(request.holder, do_unlink=True)
+    try:
+        with pytest.raises(ValueError, match="reload holder"):
+            pipeline.apply_import(job)
+    finally:
+        job.close()
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_modal_worker_cleanup_preserves_ram_holder(scene, monkeypatch, cancel):
+    scene.MiN_channelList[1].labelmask = False
+    scene.MiN_cache_option = "IN_RAM"
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    previous, = streams._streams
+    holder = scene.MiN_reload
+    scene.MiN_cache_option = "PATH"
+    closed = []
+
+    def fail():
+        raise RuntimeError("export failed")
+
+    worker = SimpleNamespace(poll=lambda: 1, result=fail, progress=lambda: None,
+                             close=lambda: closed.append(True))
+    monkeypatch.setattr(pipeline, "LocalFileProcess", lambda *a, **k: worker)
+    job = pipeline.prepare_data(ops.gui_request(bpy.context), modal=True)
+    assert job.worker is worker
+    errors = []
+    operator = SimpleNamespace(job=job, _timer=None, dataset_model=job.model,
+                               report=lambda level, message: errors.append(message))
+    for name in ("_cleanup", "_failed", "_remove_timer"):
+        setattr(operator, name, getattr(ops.TifLoadOperator, name).__get__(operator))
+    event = SimpleNamespace(type="ESC" if cancel else "TIMER")
+    assert ops.TifLoadOperator.modal(operator, bpy.context, event) == {"CANCELLED"}
+    assert closed == [True]
+    assert errors == ([] if cancel else ["export failed"])
+    assert scene.MiN_reload == holder and holder["_MiN_cache_option"] == "IN_RAM"
+    assert streams._streams == [previous]
+
+
+def test_settings_only_offline(scene, monkeypatch):
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    scene.MiN_update_data = False
+    scene.MiN_channelList[0].emission = False
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Settings-only reload attempted to access source data or files")
+
+    monkeypatch.setattr("microscopynodes.file_to_array.gui_adapter.dataset_options", unexpected)
+    monkeypatch.setattr(pipeline, "generate_local_files", unexpected)
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    material = Dataset(holder=scene.MiN_reload).volume.object.data.materials[0]
+    assert material.node_tree.nodes["[microscopy_shading_ch_id0]"].inputs["Emission / Scattering"].default_value == 1
+
+
+def test_modal_worker_result_consumed_once(scene, monkeypatch):
+    request = ops.gui_request(bpy.context)
+    export = pipeline.generate_local_files
+    calls = []
+
+    def result():
+        calls.append("export")
+        return export(request.model)
+
+    worker = SimpleNamespace(poll=lambda: 0, result=result, close=lambda: calls.append("close"))
+    monkeypatch.setattr(pipeline, "LocalFileProcess", lambda *a, **k: worker)
+    job = pipeline.prepare_data(request, modal=True)
+    assert not job.ready
+    assert job.poll(bpy.context)
+    monkeypatch.setattr(pipeline, "generate_local_files", lambda *a, **k: pytest.fail("Second export"))
+    try:
+        dataset = pipeline.apply_import(job)
+        assert dataset.labelmask.object.parent == dataset.holder.object
+        with pytest.raises(RuntimeError):
+            pipeline.apply_import(job)
+    finally:
+        job.close()
+    assert calls == ["export", "close"]
+
+
+def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypatch):
+    scene.MiN_channelList[1].labelmask = False
+    scene.MiN_cache_option = "IN_RAM"
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    previous, = streams._streams
+    holder = scene.MiN_reload
+    scale = holder["_MiN_scale"]
+    scene.MiN_selected_array_option = "0"
+    job = pipeline.prepare_data(ops.gui_request(bpy.context))
+
+    def fail():
+        raise RuntimeError("timer unavailable")
+
+    monkeypatch.setattr(streams, "_ensure_timer", fail)
+    try:
+        with pytest.raises(RuntimeError, match="timer unavailable"):
+            pipeline.apply_import(job)
+    finally:
+        job.close()
+    assert streams._streams == [previous]
+    assert holder["_MiN_stream_id"] == previous.registration
+    assert holder["_MiN_scale"] == scale
+
+
+@pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
+def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
+    from microscopynodes.io import generate
+
+    scene.MiN_cache_option = storage
+    scene.MiN_selected_array_option = "0"
+    model = ops.gui_request(bpy.context).model
+    model.channels = model.channels[:1]
+    dataset = pipeline.run_import(pipeline.build_request(model))
+    holder = dataset.holder.object
+    tree = dataset.volume.node_group
+    first = tree.nodes["IMPORT_ch_id0"]
+    first.inputs["Normalized"].default_value = False
+    material = dataset.volume.object.data.materials[0]
+    shader = material.node_tree.nodes["Add Shaders"]
+    original = shader.inputs[0].links[0].from_node
+    original.inputs["Emission / Scattering"].default_value = 0.37
+
+    # Both files have a channel zero, with independent cache and shader slots.
+    other = tmp_path / "other.tif"
+    values = np.zeros((2, 8, 8, 8), dtype="u2")
+    values[:, 1:4, 1:4, 1:4] = 50
+    tifffile.imwrite(other, values, imagej=True, metadata={"axes": "TZYX"})
+    scene.MiN_input_file = str(other)
+    scene.MiN_selected_array_option = "0"
+    scene.MiN_channelList[0].name = "Second"
+    scene.MiN_channelList[0].volume = True
+    scene.MiN_channelList[0].surface = scene.MiN_channelList[0].labelmask = False
+    source = ops.gui_request(bpy.context).model.channels[0]
+    source.data.affine[0][3] -= 2
+    old_location = holder.location.x
+    old_translation = tree.nodes["channel_affine_ch_id0"].inputs[12].default_value
+    reads = []
+    read = streams.pool.read_sync
+    prepare = generate.prepare_channel_files
+
+    def track_read(client, batch):
+        reads.extend(plan.level.source["source"] for plan, _, _ in batch)
+        return read(client, batch)
+
+    def track_files(channel, **kwargs):
+        reads.append(channel.data.source)
+        return prepare(channel, **kwargs)
+
+    monkeypatch.setattr(streams.pool, "read_sync", track_read)
+    monkeypatch.setattr(generate, "prepare_channel_files", track_files)
+    added = dataset.add_channel(source)
+    assert reads and set(reads) == {str(other)}
+    assert added.data.ix == source.data.ix == 0
+    assert added.identifier == "ch_id1" and source.identifier == "ch_id0"
+    assert dataset.holder.object == holder
+    assert holder.location.x == pytest.approx(old_location - 2 * holder.scale.x)
+    assert tree.nodes["channel_affine_ch_id0"].inputs[12].default_value == pytest.approx(old_translation + 2)
+    assert tree.nodes["IMPORT_ch_id0"] == first and not first.inputs["Normalized"].default_value
+    assert tree.nodes["IMPORT_ch_id1"].inputs["original_path"].default_value == str(other)
+    assert dataset.volume.channel_bundle_input(added).is_linked
+    assert dataset.volume.object.data.materials[0] == material
+    assert shader.inputs[0].links[0].from_node == original
+    assert original.inputs["Emission / Scattering"].default_value == pytest.approx(0.37)
+    assert shader.inputs[1].is_linked
+    if storage == "IN_RAM":
+        stream, = streams._streams
+        assert len(stream.channels) == 2
+        assert stream.channels[1].vertex_offset > 0
+        assert set(streams.pool.limits[stream.registration]) == {0, 1}
+        scene.frame_set(0)
+        scene.frame_set(1)
+        assert all(ch.key[0] == 1 for ch in stream.channels)
+    else:
+        assert dataset.model.channels[0].cache_path != added.cache_path
+    with pytest.raises(ValueError, match="duplicate channel names"):
+        dataset.add_channel(source)
+    assert len(dataset.model.channels) == 2
+
+
+def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
+    from microscopynodes.io.generate import generate_local_files
+
+    scene.MiN_channelList[1].labelmask = False
+    dataset = pipeline.run_import(ops.gui_request(bpy.context))
+    first = dataset.volume.node_group.nodes["IMPORT_ch_id0"]
+    source = dataset.model.channels[1].model_copy(deep=False)
+    source.viz = source.viz.model_copy(update={"labelmask": True})
+    request = pipeline.build_channel_request(dataset, source)
+
+    def start_worker(model, **kwargs):
+        assert [ch.data.ix for ch in model.channels] == [1]
+        return SimpleNamespace(poll=lambda: 0, result=lambda: generate_local_files(model),
+                               close=lambda: None)
+
+    monkeypatch.setattr(pipeline, "LocalFileProcess", start_worker)
+    job = pipeline.prepare_data(request, modal=True)
+    assert job.worker is not None
+    try:
+        assert job.poll(bpy.context)
+        pipeline.apply_import(job, dataset=dataset)
+    finally:
+        job.close()
+    assert len(dataset.model.channels) == 2
+    assert dataset.volume.node_group.nodes["IMPORT_ch_id0"] == first
+    assert dataset.labelmask.node_group.nodes["IMPORT_ch_id1"].inputs["Holder"].default_value == dataset.holder.object

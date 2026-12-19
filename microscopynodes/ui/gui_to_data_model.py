@@ -1,6 +1,6 @@
 import bpy
-import tempfile
 from pathlib import Path
+from ..io.generate import channel_cache_path
 
 from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
 from ..file_to_array import channel_data_model
@@ -59,7 +59,9 @@ def parse_channellist() -> List[ChannelModel]:
         # Reuse cached metadata. A settings reload needs neither a writable
         # cache location nor a fresh connection to the source.
         from ..file_to_array import selected_dataset_model
-        model = selected_dataset_model()
+        model = selected_dataset_model(cached_only=True)
+        if model is None:
+            raise ValueError("No cached channel metadata. Select the input again before updating settings.")
         return [model.channels[ch.ix].model_copy(update={"viz": ch.to_channelviz()})
                 for ch in scn.MiN_channelList]
 
@@ -84,19 +86,4 @@ def parse_channellist() -> List[ChannelModel]:
 
 def get_cache_dir():
     scn = bpy.context.scene
-    if scn.MiN_cache_option == "IN_RAM":
-        return ""
-    if scn.MiN_cache_option == 'TEMPORARY':
-        path = tempfile.gettempdir()
-    if scn.MiN_cache_option == 'PATH':
-        path = bpy.path.abspath(scn.MiN_cache_path)
-    if scn.MiN_cache_option == 'WITH_PROJECT':
-        path = bpy.path.abspath('//')
-        if not path:
-            raise ValueError("Save the .blend file before using With Project storage.")
-    return str(Path(path) / hash_path(scn.MiN_input_file))
-
-def hash_path(path):
-    import hashlib
-    h = hashlib.sha1(path.encode()).digest()
-    return str(int.from_bytes(h[:4], "big") % 10**8)
+    return channel_cache_path(scn.MiN_cache_option, scn.MiN_cache_path, scn.MiN_input_file)

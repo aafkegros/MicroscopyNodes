@@ -35,8 +35,11 @@ def dataset_options(path=None, axes_order=None, refresh=False, metadata=None):
     return with_default_rescalings(loader.native_options(path, axes_order=axes_order, metadata=metadata))
 
 
-def selected_dataset_model():
-    options = dataset_options()
+def selected_dataset_model(*, cached_only=False):
+    if cached_only:
+        options = _ACTIVE_OPTIONS.get((bpy.context.scene.MiN_input_file, None))
+    else:
+        options = dataset_options()
     if not options:
         return None
     return options[selected_index(bpy.context.scene, len(options))]

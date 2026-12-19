@@ -97,6 +97,7 @@ def do_load():
         update_data=bpy.context.scene.MiN_update_data,
         update_settings=bpy.context.scene.MiN_update_settings,
     )
+    bpy.context.scene.MiN_reload = dataset.holder.object
     return dataset_model
 
 

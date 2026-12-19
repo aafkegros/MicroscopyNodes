@@ -164,7 +164,7 @@ class VolumeObject(ChannelObject):
         metadata = ch.import_for(self.min_type).metadata
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
-        y_offset = -self.shader_y_step * ch.data.ix
+        y_offset = -self.shader_y_step * ch.slot
 
         node_attr = nodes.new(type='ShaderNodeAttribute')
         node_attr.location = (-1600, y_offset)

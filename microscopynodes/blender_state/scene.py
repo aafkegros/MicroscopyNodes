@@ -76,9 +76,11 @@ class Scene():
             dataset.holder.set_scene(scene_model)
 
 
-def set_background_color():
+def set_background_color(channels=None):
+    if channels is None:
+        channels = bpy.context.scene.MiN_channelList
     bgcol = (0.2,0.2,0.2, 1)
-    emitting = [ch.emission for ch in bpy.context.scene.MiN_channelList if (ch.surface or ch.volume) or ch.labelmask]
+    emitting = [ch.emission for ch in channels if (ch.surface or ch.volume) or ch.labelmask]
     if all(emitting):
         bgcol = (0, 0, 0, 1)
     if all([(not emit) for emit in emitting]):
