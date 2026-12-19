@@ -1,0 +1,67 @@
+"""Configuration values and live handles into a representation's shared material."""
+from contextlib import AbstractContextManager
+from bpy.types import (
+    Material, NodeFrame, ShaderNodeAttribute, ShaderNodeGroup,
+    ShaderNodeTree, ShaderNodeValToRGB,
+)
+from nodebpy.builder import ColorSocket, FloatSocket, ShaderSocket
+from .models import Contrast, Limits, Palette
+
+class VolumeShader:
+    """Detached settings. Unspecified fields inherit the source or native defaults."""
+    colormap: Palette | None
+    contrast_limits: Contrast | None
+    alpha_limits: Limits | None
+    opacity: float | None
+    emission: bool | None
+    def __init__(
+        self, *, colormap: Palette | None = None, contrast_limits: Contrast | None = None,
+        alpha_limits: Limits | None = None, opacity: float | None = None,
+        emission: bool | None = None,
+    ) -> None: ...
+
+class MeshShader:
+    """Use attribute to shade a projected signal instead of the default mesh value."""
+    attribute: str | None
+    colormap: Palette | None
+    def __init__(self, *, attribute: str | None = None, colormap: Palette | None = None) -> None: ...
+
+class _Branch:
+    material: Material
+    node_tree: ShaderNodeTree
+    frame: NodeFrame
+    attribute: ShaderNodeAttribute
+    color_lut: ShaderNodeValToRGB
+    colormap: Palette
+    @property
+    def slot(self) -> int: ...
+
+class VolumeBranch(_Branch):
+    contrast: ShaderNodeValToRGB
+    alpha_ramp: ShaderNodeValToRGB
+    volume_alpha: ShaderNodeGroup
+    microscopy_shading: ShaderNodeGroup
+    contrast_limits: Contrast
+    alpha_limits: Limits
+    opacity: float
+    emission: bool
+    def copy(self) -> VolumeShader:
+        """Snapshot managed settings without copying links or custom nodes."""
+        ...
+    def edit(self) -> AbstractContextManager[VolumeShaderEdit]: ...
+
+class MeshBranch(_Branch):
+    signal_attribute: ShaderNodeAttribute | None
+    def copy(self) -> MeshShader: ...
+    def edit(self) -> AbstractContextManager[ShaderEdit]: ...
+
+class ShaderEdit:
+    """Reads yield upstream sockets. Assignment rewires this branch only."""
+    @property
+    def intensity(self) -> FloatSocket: ...
+    color: ColorSocket
+    output: ShaderSocket
+
+class VolumeShaderEdit(ShaderEdit):
+    contrast_input: FloatSocket
+    alpha: FloatSocket

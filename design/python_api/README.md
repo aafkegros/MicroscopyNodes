@@ -1,0 +1,199 @@
+# Microscopy Nodes Python API prototype
+
+This is a design for review. The examples describe future calls and the `.pyi` files provide editor completion. The installed extension does not implement these calls yet. Use `stubs/` as an editor type search path only. The examples use `min` as requested, which shadows Python's built-in `min()` in those modules.
+
+## Start with the amount of control you need
+
+```python
+import microscopynodes as min
+
+ds = min.open("experiment.ome.zarr")
+```
+
+For a CZYX NumPy or Dask array, start with the adapter when you know the voxel spacing.
+
+```python
+ds = min.add_image(
+    data, channel_axis=0, channel_names=["Nucleus", "Signal"],
+    scale=(0.4, 0.1, 0.1), unit="µm",
+)
+```
+
+To select representations before creating any Blender objects, stop at the model.
+
+```python
+model = min.DatasetModel.from_image(
+    data, channel_axis=0, channel_names=["Nucleus", "Signal"],
+    scale=(0.4, 0.1, 0.1), unit="µm",
+)
+model.channels[0].viz.surface = True
+ds = min.load(model)  # Nucleus now has both volume and surface outputs.
+```
+
+| Read in order | What to look for |
+| --- | --- |
+| [Quick start](examples/quickstart.py) | Defaults for files, images and integer labels |
+| [Calibration](examples/calibrated.py) | The same model expressed with native XYZ and adapter ZYX inputs |
+| [Scene and sampling](examples/scales.py) | Physical pixel size, scene units, streaming and file export |
+| [Independent sources](examples/multiple_sources.py) | Begin with an empty dataset and import a different source inside an edit |
+| [Masking](examples/masking.py) | Two source imports, two derived channels and a copied style |
+| [Projection](examples/projection.py) | A named grid crossing into a surface tree, then a named mesh attribute crossing into shading |
+| [Shading](examples/shading.py) | Edit controls, insert a node and replace a single shader output |
+| [Animation](examples/animation.py) | Use bpy for an orthographic camera and holder keyframes |
+
+The array examples share a [synthetic specimen](examples/sample.py) with a binary nucleus and a signal crossing its boundary. No acquisition files are needed for those examples.
+
+## One loading path
+
+The [public calls](stubs/microscopynodes/__init__.pyi) pass all arguments except `visualize` to the corresponding [model factory](stubs/microscopynodes/models.pyi), then call `load(model, visualize=...)`. Each load creates a new dataset. There is no implicit active viewer or napari dependency.
+
+| Shortcut | Factory | Native behavior |
+| --- | --- | --- |
+| `open` | `DatasetModel.from_file` | Use existing readers, metadata and GUI resolution selection. An explicit resolution selects the corresponding dataset option. |
+| `add_image` | `DatasetModel.from_image` | Convert array arguments and call `from_array`, then apply visualization overrides. |
+| `add_labels` | `DatasetModel.from_labels` | Same spatial conversion for integer data, with labelmask enabled and volume and surface disabled. |
+
+Native `DatasetModel.from_array` and `ChannelModel.from_array` share one calibration helper. Supply the full lowercase axis order and **either** `pixel_size` **or** a 4×4 affine acting on voxel centers. Reject both together. Native spacing is always XYZ, even for ZYX data. A positive scalar is isotropic over the present spatial dimensions. Use an XY pair for 2D (Z spacing 1) or an XYZ triple for 3D. For example, `pixel_size=(0.1, 0.1, 0.4)` expands to `diag(0.1, 0.1, 0.4, 1)`. The adapter's equivalent is `scale=(0.4, 0.1, 0.1)` for a ZYX array. Default to identity and micrometers for uncalibrated arrays. Store the unit as meters per unit. Preserve the existing reader metadata for files. The proposed public factory wraps the current internal constructor, supplying a source identity for anonymous arrays and normalizing inputs before constructing channel models.
+
+### Adapter rules
+
+- Infer YX or ZYX from two or three remaining dimensions after removing the optional channel axis. Normalize negative channel indices. For example, shape `(17, 65, 65, 2)` with `channel_axis=-1` becomes `zyxc`. No implicit RGB or time detection. Use `axes_order="tzyx"` or `"tczyx"` for time. Reject duplicate axes, rank mismatches and disagreement between explicit axes and channel index.
+- Read spatial scale and translation in array order, skipping C and T. Map by axis name into the XYZ diagonal and translation column. Missing Z has scale 1 and translation 0. Validate vector lengths and positive spacing. For ZYX, `scale=(0.4, 0.1, 0.1)` and `translate=(1, 2, 3)` give XYZ spacing `(0.1, 0.1, 0.4)` and origin `(3, 2, 1)`.
+- Share a single lazy array across channels. Wrap NumPy once with Dask and retain existing Dask chunks. Keep `source_axes_order` intact and remove C from each channel's view. Building a model must not compute the whole image.
+- Apply native defaults once, then explicit arguments. Broadcast one palette, one opacity or one contrast specification. A sequence of palettes or strengths must match the channel count. A nonempty name list must also match. Retain the source label and use the existing name sanitation and disambiguation rules for bundle keys.
+- Use named palettes or solid colors. Interpret contrast limits in the grid's shader input range, normally normalized to 0–1. Opacity is a nonnegative strength factor relative to the default Volume Alpha multiplier, with 1 preserving the default. These are proposed visualization fields. Omitted values retain native histogram and style defaults.
+
+### Contrast curves
+
+Use the same `contrast_limits` values on a channel model, a detached volume style or a live branch. The adapter accepts one shared curve or `min.PerChannel([...])` in source order. The wrapper must contain exactly one specification per channel.
+
+```python
+linear = (0.1, 0.9)
+curve = [(0.0, 0.0), (0.2, 0.55), (0.7, 0.85), (1.0, 1.0)]
+ds = min.add_image(data, channel_axis=0, contrast_limits=min.PerChannel([linear, curve]))
+```
+
+A flat pair expands to stops `[(low, 0), (high, 1)]`. A list of pairs always describes one ramp, even with two channels. The first number is the input stop and the second is the LUT coordinate stored in the contrast ramp's Alpha output. Require at least two strictly increasing stop positions with stops and values in [0, 1]. Values may decrease. Use linear interpolation and preserve every point during copies and reloads. Leave the opacity ramp independent.
+
+## Scene, resolution and storage
+
+**Physical placement.** Set `min.Scene.current().import_scale` before loading or change `ds.scene.import_scale` afterward. Both access the same Blender scene property. Changing it affects all holders. Preserve explicit choices when the first holder is created, including when the existing Scene initializer would normally reset an empty scene to auto.
+
+The affine maps voxel centers to physical coordinates in the channel unit. The holder applies `unit_in_meters / scene.output_scale` and scene placement. For 0.4 µm spacing, `"MICROMETER_SCALE"` (µm → m) produces 0.4 Blender meters, `"MICROMETER_DECIMETER_SCALE"` produces 0.04 and `"METER_SCALE"` produces 0.0000004. Auto uses the first nonempty physical bounds to target an extent of at most 10 Blender meters when a preset permits it. Adding data later keeps the resolved scale unless auto is explicitly selected again.
+
+**Sampling.** For files, pass `resolution` and `cache_option` together to `min.open` or `DatasetModel.from_file`. Numeric options are zero-based indices into the existing reader and rescaling choices. OME-Zarr option 0 is the finest native level. Set `model.dynamic_scale` for native models. Array factories and empty datasets start static at their supplied resolution. Dynamic sampling changes the voxel spacing of the displayed grid while preserving its physical registration.
+
+| Storage | Resolution | Behavior |
+| --- | --- | --- |
+| `IN_RAM` | `"dynamic"` (file default) | Use option 0 as reference. Choose the finest visible native level within the channel budget, then stride the coarsest level by powers of two if needed. |
+| `IN_RAM` | integer | Stream visible blocks at that fixed level. Report insufficient budget instead of silently lowering resolution. |
+| `TEMPORARY` | integer or omitted | Generate VDB or mesh artifacts under the temporary directory. |
+| `PATH` | integer or omitted | Generate artifacts below the supplied `cache_path`. |
+| `WITH_PROJECT` | integer or omitted | Generate beside the saved .blend. Reject an unsaved project. |
+
+File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. The RAM level and buffer are shared by volume and surface imports for the same source. A single-level RAM source can still be strided in dynamic mode. The dataset owns storage and sampling mode, while each source retains its own reference level. Use separate datasets for different simultaneous storage policies.
+
+## Starting with no data
+
+```python
+with min.Dataset().volume() as volume:
+    ds = volume.dataset
+    ch = min.ChannelModel.from_file("second.ome.zarr", channel=1, name="GFP")
+    imported = volume.import_grid(ch)
+    volume.add_channel("GFP", grid=imported.o.grid, source=ds.channels["GFP"])
+```
+
+Keep a named dataset when building several representations. Each call opens an editor for that handle. The first edit creates the Blender representation and later edits preserve its existing tree.
+
+```python
+ds = min.Dataset("Overlay", cache_option="TEMPORARY")  # Supports label meshes too.
+assert not ds.volume.exists
+with ds.volume() as volume:
+    assert volume.dataset is ds
+    # Import and publish grids here.
+
+with ds.surface() as surface:
+    # Build a surface from a registered source or a published volume grid.
+    assert surface.dataset is ds
+
+with ds.labelmask() as labels:
+    assert labels.dataset is ds
+```
+
+For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` directly. Only the managed import, bundle and material workflow needs a dataset. An empty dataset supplies that infrastructure before any pixels exist. Create an empty holder and placeholder axes and slicecube, delaying bounding-box calculations, automatic scale and stream creation until the first source. The current bounds code assumes nonempty channels.
+
+- `ds.add_source(ch)` registers a source without publishing it. `volume.import_grid(ch)` does this on demand. A channel from another model is copied into local ownership, retaining its lazy data and calibration but clearing generated imports and cache paths. Use `name=` to disambiguate a conflicting source label. Reusing the same source reuses its local binding.
+- A source's file index `data.ix` is local to its array. Persist a separate registration ID for import nodes and stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source, replacing the current assumption that the first channel's path supplies every level.
+- Preserve the native same-unit constraint by converting later affines into the first source's unit, including translation. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
+- Validate and stage newly imported sources before changing existing bindings. A failed edit discards its pending registrations. Published output names and registered source names belong to separate mappings.
+
+## Geometry ownership
+
+[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. The editor keeps its parent dataset alive and exposes it as `volume.dataset`. With `visualize=False`, prepare the holder, axes, slicecube and source descriptions, deferring representation creation and source work until requested.
+
+| Handle | Meaning |
+| --- | --- |
+| `ds.channels["Signal"]` | The source ChannelModel, including data, viz and generated artifacts |
+| `volume.import_grid(source).o.grid` | Transformed grid from Import Multiscale Grid, before slice masking |
+| `volume.bundle["Signal"].grid` | Socket currently feeding the named volume entry, after any processing |
+| `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |
+| `ds.surface.bundle["Nucleus"].mesh` | Geometry feeding the named surface entry |
+
+**Import.** Resolve the channel's representation-specific generated artifact via `import_for`. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, include switch, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The [group contract](stubs/microscopynodes/geometry.pyi) follows the existing `ImportMicroscopyVolume` class, displayed as **Import Multiscale Grid**. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
+
+**Publish.** Open nodebpy on the existing tree without clearing it. Default construction applies the configured slice mode before publishing or converting to a surface. A custom build publishes exactly the supplied socket. Adding an entry connects it to Channel Bundle and creates its shader branch. Derived outputs require no dummy source, cache or histogram. An optional source supplies defaults. Without one use a native palette and 0–1 ramps and omit the histogram until measured. Explicit style values override defaults.
+
+**Edit.** Require unique valid names on add and an existing entry on replace. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Do not equate visibility of a derived output with unloading its source. Keep imports active while any published output depends on them.
+
+## Shared material and editing
+
+The [shader contract](stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Each output gets a stable ID, a frame and an independent Add Shaders slot. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Grow the shader group when full, preserving links. Never reuse an occupied slot.
+
+```text
+Named grid → Attribute ┬→ contrast ramp → Color LUT ──┐
+                       └→ alpha ramp → Volume Alpha ──┴→ Microscopy Shading
+                                                         ↓
+                                                  Add Shaders[slot]
+```
+
+- A branch exposes its actual bpy nodes for inspection and keyframing. Its `copy()` takes an independent snapshot of managed settings only.
+- `branch.edit()` activates the existing material tree for nodebpy. New nodes belong to that branch's frame. Read `intensity` from the attribute and `color` and `alpha` from the current upstream links. Assigning `contrast_input`, `color` or `alpha` rewires the respective branch input. Preserve the existing alpha coupling unless explicitly rewired via bpy.
+- A volume `output` assignment changes only that branch's Add Shaders input. For meshes, change the shader feeding the existing geometry filter. A projected float attribute drives a separate signal reader and LUT. The channel attribute continues to select which mesh receives the shader.
+- Validate links before committing managed edits. On error restore managed links and remove newly staged nodes. Direct bpy mutations are outside that guarantee.
+
+## Runtime integration path
+
+These are future implementation requirements. The prototype changes no registered classes, file readers or Blender data.
+
+1. **Prepare the model.** Keep GUI input parsing, validation messages, progress, cancellation and modal workers in the GUI. Both callers use the same validated `DatasetModel` and visualization defaults. Keep script loads synchronous. Separate GUI selection and reload-target side effects from shared construction.
+2. **Prepare data.** Reuse the current local-file generation and streaming backends. File-backed sources keep resolution options and lazy reads. The RAM reader currently reopens a path. Anonymous arrays need a session-owned lazy source and in-process block reads, independent of file discovery. Keep that reference while streams are active. RAM currently excludes labels, so use temporary mesh export for labels by default. Generate anonymous array artifacts in process before handing paths to Blender. Fail early on an explicitly incompatible backend.
+3. **Realize the dataset.** Extract the current dataset state application and representation setup into shared hooks for holder placement, import binding, default processing, publication and branch initialization. The GUI passes its prepared artifacts or pending stream through these hooks. Bind on the Blender main thread. Newly requested representations prepare missing artifacts on demand.
+4. **Reload and reopen.** Store output IDs, source bindings, bundle names and shader slots on Blender data. Reconstruct handles from the holder, retaining existing legacy node names and links. Data reload updates source inputs, affine, time and stream registration in place. Settings reload updates only managed controls, preserving manual paths, keyframes and other branches. Keep missing sources inactive and report them. A saved file cannot recreate anonymous arrays from an in-memory identifier alone. Require reattachment or a persistent export for later data reload.
+
+## Validation
+
+Run these checks from this directory. The syntax and signature check uses Python 3.9+ and optionally checks the local nodebpy wheel. For type checking, install mypy and Pydantic 2 in the same environment. Mypy targets Python 3.13. Missing third-party imports are treated as untyped. The five intentional mistakes in [check_types.py](check_types.py) each require a specific diagnostic. If one disappears, the unused-ignore check fails. No check evaluates Blender.
+
+```sh
+python3 check_contract.py
+MYPYPATH=stubs python3 -m mypy --python-version 3.13 --ignore-missing-imports \
+    --warn-unused-ignores stubs examples check_contract.py check_types.py
+```
+
+### Acceptance scenarios for the future runtime
+
+| Scenario | Expected observation |
+| --- | --- |
+| Load the calibrated pair and the equivalent GUI setup | Same axes, source names, physical bounds, colors and shader settings. No scene objects before load. |
+| Move C to the last axis, or supply explicit TCZYX | Same spatial transform and channel views. Ambiguous rank, mismatched scale and wrong palette count fail before creating objects. |
+| Set one opacity, two palettes and omit contrast | Both receive the strength, each receives its palette and the source histogram supplies contrast. |
+| Switch from native pixel size to the equivalent adapter scale | Equal affine and physical bounds. Changing scene scale updates both holders without changing source voxels. |
+| Inspect a fresh handle, enter its context twice and use the explicit edit form | No object before entry. All edits share one object, graph and parent dataset. Sibling representations stay uncreated. |
+| Start empty, then add two channel-zero files | No empty bounds evaluation. Independent source IDs, cache keys and streams. Earlier geometry stays registered. |
+| Copy a four-stop curve and reload | All positions and values survive. A two-stop list remains one shared curve across two channels. |
+| Vary the RAM limit and switch to file export | Dynamic changes level when needed, static holds the selected level, dynamic export fails validation. |
+| Import one source twice and split a grid | One import node per tree, two independent outputs. Replacing one preserves both shader slots. |
+| Project Signal onto Nucleus | Mesh carries signal_mean. Other meshes retain their own materials' contributions. Direct cross-tree links fail. |
+| Copy a style, edit one branch and exceed initial slot capacity | Shared material, distinct slots, unchanged sibling links and keyframes. Invalid duplicate additions leave no orphan branch. |
+| Reload VDB or RAM data, then reopen a saved project | Custom paths survive and frame changes update all live imports. Existing saved graphs remain usable. Unavailable anonymous sources are reported. |
+| Load integer labels and cancel a GUI export | Label import uses mesh artifacts. Cancellation leaves previous dataset and stream intact. |

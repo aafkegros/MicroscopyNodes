@@ -1,0 +1,30 @@
+"""Edit two branches of one shader tree at different levels of control."""
+import microscopynodes as min
+from nodebpy import shader as s
+from sample import specimen
+
+contrast = min.PerChannel[min.Contrast]([
+    (0.05, 0.95),
+    [(0.0, 0.0), (0.25, 0.6), (1.0, 1.0)],
+])
+ds = min.add_image(
+    specimen(), channel_axis=0, channel_names=["Nucleus", "Signal"],
+    contrast_limits=contrast,
+)
+assert ds.volume.exists
+nucleus = ds.volume.bundle["Nucleus"].shader
+signal = ds.volume.bundle["Signal"].shader
+
+signal.colormap = "inferno"
+signal.alpha_limits = (0.05, 0.9)
+signal.opacity = 0.8
+print(signal.color_lut.color_ramp.elements[0].position)
+
+# Insert a curve before the existing contrast ramp. Preserve alpha processing.
+with signal.edit() as branch:
+    branch.contrast_input = branch.intensity ** 2
+
+# Replace only the nucleus contribution to Add Shaders.
+with nucleus.edit() as branch:
+    absorption = s.VolumeAbsorption(color=branch.color, density=branch.alpha)
+    branch.output = absorption.o.volume
