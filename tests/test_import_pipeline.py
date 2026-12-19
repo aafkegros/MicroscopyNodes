@@ -96,7 +96,7 @@ def test_gui_background_and_direct_parity(scene):
         channel.viz.volume = channel.viz.surface = channel.data.ix == 0
         channel.viz.labelmask = channel.data.ix == 1
     ds = min.load(model)
-    assert signature(ds._state, ds.model) == expected
+    assert signature(ds, ds.model) == expected
     assert scene.MiN_reload is None and not scene.MiN_channelList
     assert ds.model is not model
     first, second = ds.channels

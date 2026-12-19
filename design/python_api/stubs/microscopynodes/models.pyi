@@ -87,10 +87,11 @@ class ChannelModel(BaseModel):
     source_name: str | None
     cache_path: str
     generated: GeneratedImportsModel
+    dataset_ix: int | None
     def __init__(
         self, *, data: ChannelDataModel, viz: ChannelVizModel,
         source_name: str | None = None, cache_path: str = "",
-        generated: GeneratedImportsModel = ...,
+        generated: GeneratedImportsModel = ..., dataset_ix: int | None = None,
     ) -> None: ...
     @classmethod
     def from_file(

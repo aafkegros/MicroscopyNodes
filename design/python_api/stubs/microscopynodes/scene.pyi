@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from typing import Literal
 from bpy.types import Scene as BlenderScene
-from bpy.types import GeometryNodeTree, Material, Object
+from bpy.types import GeometryNodeTree, Material, Node, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
 from .geometry import ImportMicroscopyVolume
 from .models import Cache, ChannelModel, DatasetModel, Path
@@ -31,6 +31,12 @@ class ObjectHandle:
     object: Object
 
 class _Channel:
+    @property
+    def import_node(self) -> Node | None: ...
+    @property
+    def source_id(self) -> str | None: ...
+    @property
+    def shader_slot(self) -> int | None: ...
     @property
     def identifier(self) -> str: ...
     @property
@@ -118,9 +124,14 @@ class Surface(MeshRepresentation):
     def edit(self) -> AbstractContextManager[SurfaceEdit]: ...
 
 class Dataset:
-    """Owns sources and stable handles for each representation."""
+    """Live view of the sources and representations on a Blender holder."""
+    @classmethod
+    def from_holder(cls, obj: Object) -> Dataset:
+        """Attach to a microscopy holder in the current scene without importing data."""
+        ...
+
     scene: Scene
-    model: DatasetModel
+    model: DatasetModel | None
     channels: Mapping[str, ChannelModel]
     holder: ObjectHandle
     axes: ObjectHandle
@@ -137,6 +148,8 @@ class Dataset:
     ) -> None:
         """Create an editable holder without computing bounds or reading data."""
         ...
+    def add_channel(self, channel: ChannelModel) -> ChannelModel: ...
+    def set_state(self, dataset_model: DatasetModel, update_data: bool = True, update_settings: bool = True) -> None: ...
     def add_source(self, source: ChannelModel, *, name: str | None = None) -> ChannelModel:
         """Return the dataset-local source without publishing a visualization."""
         ...

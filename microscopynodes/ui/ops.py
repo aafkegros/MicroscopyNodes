@@ -45,7 +45,7 @@ def select_post_load_object(context, dataset, previous_active_obj):
         pass
 
     for min_obj in (dataset.volume, dataset.surface, dataset.labelmask, dataset.axes, dataset.slicecube):
-        if min_obj is None:
+        if min_obj is None or not min_obj.exists:
             continue
         obj = min_obj.object
         if obj is None:

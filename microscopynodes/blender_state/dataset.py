@@ -1,43 +1,84 @@
+from collections.abc import Mapping
+from types import MappingProxyType
+
+import bpy
+
+from ..blender_objects.channels import MissingRepresentation
 from ..blender_objects.factories import MinObjectFactory
+from ..data_model import ChannelModel, DatasetModel
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from .scene import Scene
 
 
-class DatasetState:
-    """Manage a dataset’s Blender objects and the model from its last successful data update."""
+class Dataset:
+    """Wrap the Blender objects belonging to one microscopy holder.
+
+    A load keeps its input configuration for incremental imports. Attaching
+    to a holder needs only Blender objects and never reconstructs that model.
+    """
 
     def __init__(self, holder=None, dataset_model=None, scene=None):
         self.scene = scene if isinstance(scene, Scene) else Scene(scene=scene)
-        self.model = None
+        self.model: DatasetModel | None = None
         self.holder = None
-        self.axes = None
-        self.slicecube = None
-        self.volume = None
-        self.surface = None
-        self.labelmask = None
-
         if holder is not None:
             from ..handle_blender_structs.dependent_props import valid_reload_object
-            holder = holder if valid_reload_object(holder) else None
-        if holder is not None:
-            self.initialize_from_previous(holder)
+
+            if not valid_reload_object(holder, self.scene.scene):
+                raise ValueError("Expected a microscopy holder in the current scene")
+            self.holder = MinObjectFactory(min_keys.HOLDER, obj=holder)
         if dataset_model is not None:
             self.set_state(dataset_model)
 
-    def initialize_from_previous(self, holder_obj):
-        # TODO sets objects as MiN objects, right now it is just pointers to blender objects
-        self.holder = MinObjectFactory(min_keys.HOLDER, obj=holder_obj)
-        for child in holder_obj.children:
-            min_gn = get_min_gn(child)
-            if min_gn is None:
-                continue
-            key = next((k for k in min_keys if k.name.lower() in min_gn.name.lower()), None)
-            if key:
-                min_obj = MinObjectFactory(key, obj=child)
-                setattr(self, key.name.lower(), min_obj)
-        return
+    @classmethod
+    def from_holder(cls, obj: bpy.types.Object, scene=None) -> "Dataset":
+        if obj is None:
+            raise ValueError("Expected a microscopy holder in the current scene")
+        return cls(holder=obj, scene=scene)
+
+    def _child(self, kind):
+        """Resolve the current child, including changes made by other callers."""
+        if self.holder is not None:
+            for child in self.holder.object.children:
+                modifier = get_min_gn(child)
+                if modifier and kind.name.lower() in modifier.name.lower():
+                    return MinObjectFactory(kind, obj=child)
+        return None
+
+    @property
+    def axes(self):
+        return self._child(min_keys.AXES)
+
+    @property
+    def slicecube(self):
+        return self._child(min_keys.SLICECUBE)
+
+    @property
+    def channels(self) -> Mapping[str, ChannelModel]:
+        """Source configuration supplied at import, empty on attached handles."""
+        channels = self.model.channels if self.model is not None else ()
+        return MappingProxyType({ch.name: ch for ch in channels})
+
+    @property
+    def volume(self):
+        return self._representation(min_keys.VOLUME)
+
+    @property
+    def surface(self):
+        return self._representation(min_keys.SURFACE)
+
+    @property
+    def labelmask(self):
+        return self._representation(min_keys.LABELMASK)
+
+    def _representation(self, kind):
+        obj = self._child(kind)
+        if obj is None:
+            return MissingRepresentation(kind.name.lower())
+        obj.dataset = self
+        return obj
 
     def set_state(self, dataset_model, update_data=True, update_settings=True, *, pending_stream=None):
         """Compatibility entry point for callers that already own this dataset."""
@@ -47,7 +88,7 @@ class DatasetState:
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self, pending_stream=pending_stream)
 
-    def add_channel(self, channel):
+    def add_channel(self, channel: ChannelModel) -> ChannelModel:
         """Prepare and bind one source channel to this live dataset."""
         from .import_pipeline import build_channel_request, run_import
 
@@ -66,12 +107,18 @@ class DatasetState:
         A settings-only update keeps the existing data and stream. A data-only
         update preserves existing styling and initializes new representations.
         """
+        # Keep the working wrappers only for this update, until new children
+        # are parented and can be found through the holder.
+        objects = {key: self._child(key) for key in min_keys if key != min_keys.HOLDER}
+        objects[min_keys.HOLDER] = self.holder
+        slicecube = objects[min_keys.SLICECUBE]
         if self.holder is not None and not update_data:
             if update_settings:
-                for obj in (self.volume, self.surface, self.labelmask):
+                for kind in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
+                    obj = objects[kind]
                     if obj is not None:
                         obj.set_settings(dataset_model)
-                self.ensure_links_of_objects(dataset_model)
+                self._ensure_links(dataset_model, objects)
                 self.holder.set_scene(self.scene.scene_model)
             return
 
@@ -90,17 +137,18 @@ class DatasetState:
                 required_objects.add(min_keys.LABELMASK)
 
         for min_key in min_keys:
-            min_obj = getattr(self, min_key.name.lower())
+            min_obj = objects[min_key]
             if min_key not in required_objects and min_obj is None:
                 continue
             initialize = min_obj is None
             if min_obj is None:
-                min_obj = MinObjectFactory(min_key)
-                setattr(self, min_key.name.lower(), min_obj)
+                min_obj = objects[min_key] = MinObjectFactory(min_key)
+                if min_key == min_keys.HOLDER:
+                    self.holder = min_obj
             if added is not None and min_key in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
                 # Full set_data also disables omitted imports. Only bind the new
                 # channel here, preserving manual node links and shader settings.
-                min_obj.add_channel(dataset_model, added, self.holder.object, self.slicecube.object, shift)
+                min_obj.add_channel(dataset_model, added, self.holder.object, slicecube.object, shift)
                 continue
             min_obj.set_data(dataset_model)
             if update_settings or initialize:
@@ -120,14 +168,14 @@ class DatasetState:
                     min_obj.object.matrix_parent_inverse.identity()
                 if min_key in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
                     min_obj.set_holder(self.holder.object)
-                    if self.slicecube is not None:
+                    if slicecube is not None:
                         for ch in dataset_model.channels:
                             slicer = min_obj.node_group.nodes.get("SLICE_CUBE_" + ch.identifier)
                             if slicer and slicer.inputs["Object"].default_value is None:
-                                slicer.inputs["Object"].default_value = self.slicecube.object
+                                slicer.inputs["Object"].default_value = slicecube.object
 
         if update_settings:
-            self.ensure_links_of_objects(dataset_model)
+            self._ensure_links(dataset_model, objects)
         if stream is not None:
             stream.attach(self)
         elif self.holder.object.get("_MiN_stream_id") is not None:
@@ -167,26 +215,29 @@ class DatasetState:
                 obj.location += Vector(shift)
         return shift
 
-    def ensure_links_of_objects(self, dataset_model):
+    def _ensure_links(self, dataset_model, objects):
         if self.holder is None:
             return
 
         for min_key in (min_keys.AXES, min_keys.SLICECUBE, min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-            min_obj = getattr(self, min_key.name.lower())
+            min_obj = objects[min_key]
             if min_obj is not None:
                 min_obj.object.parent = self.holder.object
                 min_obj.object.matrix_parent_inverse.identity()
 
-        for min_obj in (self.axes, self.volume, self.surface, self.labelmask):
+        for key in (min_keys.AXES, min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
+            min_obj = objects[key]
             if min_obj is not None:
                 min_obj.set_holder(self.holder.object)
 
-        if self.slicecube is not None:
-            for min_obj in (self.volume, self.surface, self.labelmask):
+        slicecube = objects[min_keys.SLICECUBE]
+        if slicecube is not None:
+            for kind in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
+                min_obj = objects[kind]
                 if min_obj is None:
                     continue
                 for ch in dataset_model.channels:
                     if getattr(ch.viz, min_obj.min_type.name.lower(), False):
-                        min_obj.set_parent_and_slicer(self.holder.object, self.slicecube.object, ch)
+                        min_obj.set_parent_and_slicer(self.holder.object, slicecube.object, ch)
 
         return

@@ -12,7 +12,23 @@ from .preferences import addon_preferences
 def parse_blender_ui():
     scn = bpy.context.scene
     ensure_valid_reload_object(scn)
-    if scn.MiN_reload is None:
+    dataset = None
+    if scn.MiN_reload is not None:
+        from ..blender_state import Dataset
+
+        dataset = Dataset.from_holder(scn.MiN_reload)
+        # The panel builds channel IDs from indices in one file. It cannot
+        # safely rebind a graph assembled from independent files.
+        paths = {
+            node.inputs["original_path"].default_value
+            for obj in (dataset.volume, dataset.surface, dataset.labelmask)
+            if obj.exists
+            for node in obj.import_nodes
+            if "original_path" in node.inputs and not node.get("_MiN_unloaded")
+        }
+        if len(paths) > 1:
+            raise ValueError("The reload panel supports one source file. Use Python to update this dataset.")
+    else:
         scn.MiN_update_data = True
         scn.MiN_update_settings = True
 
@@ -26,17 +42,12 @@ def parse_blender_ui():
         resolve_cache(scene_model)
     if (scn.MiN_update_data and scn.MiN_load_with_mask and scn.MiN_reload is not None
             and scene_model.cache_option != "IN_RAM"):
-        from ..blender_state import DatasetState
-
-        infer_visibility_to_channel_data(
-            DatasetState(holder=scn.MiN_reload),
-            scene_model,
-        )
+        infer_visibility_to_channel_data(dataset, scene_model)
     return scene_model
 
 
 def infer_visibility_to_channel_data(dataset, dataset_model):
-    if dataset.volume is None:
+    if not dataset.volume.exists:
         return
     mask = dataset.volume.infer_visibility()
     for channel in dataset_model.channels:

@@ -6,6 +6,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
+from ..blender_objects.channels import find_import_node
 from ..blender_objects.holder import Holder
 from ..blender_objects.base import apply_volume_metadata
 from ..file_to_array.options import read_options
@@ -247,12 +248,13 @@ class StreamingDataset:
 
     def _bind_nodes(self, dataset):
         self.volume = dataset.volume
-        self.slice_cube = dataset.slicecube.object if dataset.slicecube else None
+        cube = dataset.slicecube
+        self.slice_cube = cube.object if cube else None
+        representations = (("volume", self.volume), ("surface", dataset.surface))
         for channel in self.channels:
             channel.switches.clear()
-            for kind in ("volume", "surface"):
-                obj = getattr(dataset, kind)
-                if obj is not None and getattr(channel.channel.viz, kind):
+            for kind, obj in representations:
+                if obj.exists and getattr(channel.channel.viz, kind):
                     socket = get_socket(obj.node_group, channel.channel, min_type="SWITCH")
                     channel.switches.append((obj.object, socket))
         self.sync_switches()
@@ -269,7 +271,7 @@ class StreamingDataset:
                     continue  # The output object was deleted.
                 if mod is None or mod.node_group is None:
                     continue
-                node = mod.node_group.nodes.get("IMPORT_" + channel.channel.identifier)
+                node = find_import_node(mod.node_group, channel.channel.identifier)
                 if node is None:
                     continue
                 channel.nodes.append(node)
@@ -285,7 +287,7 @@ class StreamingDataset:
 
     def rebind(self):
         """Undo can replace every RNA reference, including the import nodes."""
-        from .dataset import DatasetState
+        from .dataset import Dataset
 
         scene = next((s for s in bpy.data.scenes if s.session_uid == self.scene_uid), None)
         if scene is None:
@@ -295,7 +297,7 @@ class StreamingDataset:
                 or holder.get("_MiN_cache_option") != "IN_RAM"):
             return False
         self.scene, self.holder, self.window = scene, holder, bpy.context.window
-        self._bind_nodes(DatasetState(holder=holder, scene=scene))
+        self._bind_nodes(Dataset(holder=holder, scene=scene))
         # The restored mesh and offsets may belong to a different view.
         for channel in self.channels:
             channel.pending = channel.last_view = channel.key = None

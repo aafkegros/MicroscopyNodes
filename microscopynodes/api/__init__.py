@@ -1,5 +1,8 @@
 """Public scripting entry points for the registered Blender extension."""
 from .api import load, open
-from .dataset import Dataset, MeshChannel, MeshRepresentation, Volume, VolumeChannel
+from ..blender_state import Dataset
+from ..blender_objects.base import MeshChannelObject as MeshRepresentation
+from ..blender_objects.channels import MeshChannel, VolumeChannel
+from ..blender_objects.volume import VolumeObject as Volume
 
 __all__ = ["load", "open", "Dataset", "MeshChannel", "MeshRepresentation", "Volume", "VolumeChannel"]

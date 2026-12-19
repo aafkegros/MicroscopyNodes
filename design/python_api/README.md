@@ -1,6 +1,6 @@
 # Microscopy Nodes Python API
 
-## Available in phase 2
+## File loading and live datasets
 
 Run these calls on Blender’s main thread with Microscopy Nodes registered. The examples use the package name in a source checkout. For an installed extension, import its Blender module (for example, `import bl_ext.user_default.microscopynodes as min` if that is the repository and extension ID). The alias shadows Python’s built-in `min()`.
 
@@ -25,6 +25,39 @@ print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
 `DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `min.load` snapshots edits and returns a live dataset. Use `min.ChannelModel.from_file(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `ChannelModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
 
 Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
+
+### Attach to an existing dataset
+
+```python
+import bpy
+import microscopynodes as min
+
+# Select a microscopy holder in Blender first.
+ds = min.Dataset.from_holder(bpy.context.active_object)
+for name, output in ds.volume.bundle.items():
+    print(name, output.source_id, output.identifier, output.shader_slot)
+```
+
+Each attachment reads Blender’s current children, bundle inputs and shader links. It works without the source file and leaves streaming alone. Reattach after opening another Blender file.
+
+On an attached handle, `ds.model` is `None` and `ds.channels` is empty. Inspect `output.import_node` for the actual Blender inputs. A derived output can have no managed import node. Handles returned by `min.load` and `min.open` also retain the input snapshot for `ds.add_channel(channel)`. That snapshot stays local to the handle and does not track GUI edits.
+
+### Combine files
+
+```python
+dna = min.ChannelModel.from_file("dna.tif", channel=0, name="DNA")
+signal = min.ChannelModel.from_file("signal.tif", channel=0, name="Signal")
+signal.data.affine[0][3] = 2.25
+ds = min.load(min.DatasetModel(channels=[dna, signal]))
+```
+
+Both sources have `data.ix == 0`. Import assigns a distinct source ID to each. A source may feed multiple representations. Each output is identified by its representation and Blender bundle socket. Shader slots follow the actual links into Add Shaders.
+
+The reload panel works with one file. Keep the Python model for multi-file imports. To reapply it to an existing holder, use `ds.set_state(model)` with the complete configuration.
+
+### Reload settings
+
+**Update data** refreshes source data and sampling. Leave **Update settings** off to keep manual material edits on existing channels. With **Update settings** on, Reload reapplies the panel values to managed controls, even when those values have stayed the same. For example, reapplying Viridis replaces manual changes to the corresponding color ramp. Custom geometry links and shader slot connections stay in place.
 
 ## Prototype scope
 
@@ -200,7 +233,7 @@ These are future implementation requirements. The prototype changes no registere
 1. **Prepare the model.** Keep GUI input parsing, validation messages, progress, cancellation and modal workers in the GUI. Both callers use the same validated `DatasetModel` and visualization defaults. Keep script loads synchronous. Separate GUI selection and reload-target side effects from shared construction.
 2. **Prepare data.** Reuse the current local-file generation and streaming backends. File-backed sources keep resolution options and lazy reads. The RAM reader currently reopens a path. Anonymous arrays need a session-owned lazy source and in-process block reads, independent of file discovery. Keep that reference while streams are active. RAM currently excludes labels, so use temporary mesh export for labels by default. Generate anonymous array artifacts in process before handing paths to Blender. Fail early on an explicitly incompatible backend.
 3. **Realize the dataset.** Extract the current dataset state application and representation setup into shared hooks for holder placement, import binding, default processing, publication and branch initialization. The GUI passes its prepared artifacts or pending stream through these hooks. Bind on the Blender main thread. Newly requested representations prepare missing artifacts on demand.
-4. **Reload and reopen.** Store output IDs, source bindings, bundle names and shader slots on Blender data. Reconstruct handles from the holder, retaining existing legacy node names and links. Data reload updates source inputs, affine, time and stream registration in place. Settings reload updates only managed controls, preserving manual paths, keyframes and other branches. Keep missing sources inactive and report them. A saved file cannot recreate anonymous arrays from an in-memory identifier alone. Require reattachment or a persistent export for later data reload.
+4. **Reload and reopen.** Keep source IDs and stable bundle socket identifiers on the managed nodes. Read current names and shader slots from Blender. Reconstruct handles from the holder, retaining existing legacy node names and links. Data reload updates source inputs, affine, time and stream registration in place. Settings reload updates only managed controls, preserving manual paths, keyframes and other branches. A saved file cannot recreate anonymous arrays from an in-memory identifier alone. Require reattachment or a persistent export for later data reload.
 
 ## Validation
 

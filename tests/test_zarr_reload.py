@@ -78,7 +78,7 @@ def _reload_debug_state(label, dataset_model, dataset, object_names):
     handles = {}
     for name in ("holder", "axes", "slicecube", "volume", "surface", "labelmask"):
         min_obj = getattr(dataset, name, None)
-        handles[name] = None if min_obj is None or min_obj.object is None else min_obj.object.name
+        handles[name] = None if min_obj is None or not min_obj.exists else min_obj.object.name
     return {
         "label": label,
         "array_option": bpy.context.scene.MiN_selected_array_option,

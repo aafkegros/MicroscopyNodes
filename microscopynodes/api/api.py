@@ -2,14 +2,14 @@
 from ..blender_state.import_pipeline import build_request, run_import
 from ..data_model import CacheOption, DatasetModel, FilePath, Resolution
 from ..file_to_array.options import resolve_cache
-from .dataset import Dataset
+from ..blender_state import Dataset
 
 
 def load(model: DatasetModel) -> Dataset:
     """Load an editable configuration into the current scene on Blender's main thread."""
     request = build_request(model)
     resolve_cache(request.model)
-    return Dataset(run_import(request))
+    return run_import(request)
 
 
 def open(

@@ -1,0 +1,173 @@
+"""Holder-backed identity, live graph access, and GUI/Python round trips."""
+
+
+import bpy
+import numpy as np
+import pytest
+import tifffile
+
+import microscopynodes as min
+from microscopynodes.blender_state import DatasetState, streams
+from microscopynodes.ui.preferences import addon_preferences
+
+
+@pytest.fixture
+def sources(tmp_path):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    prefs = addon_preferences()
+    old = prefs.ram_view
+    prefs.ram_view = "NONE"
+    paths = [tmp_path / f"{name}.tif" for name in ("DNA", "Signal")]
+    for path in paths:
+        tifffile.imwrite(path, np.arange(1024, dtype="u2").reshape(2, 8, 8, 8),
+                         imagej=True, metadata={"axes": "TZYX"})
+    try:
+        yield paths
+    finally:
+        streams.stop_streams()
+        prefs.ram_view = old
+
+
+def mixed(sources, storage="PATH"):
+    channels = [min.ChannelModel.from_file(path, name=path.stem) for path in sources]
+    channels[1].data.affine[0][3] = 2.25
+    channels[0].viz.surface = True
+    return min.load(min.DatasetModel(channels=channels, cache_option=storage,
+                                     cache_path=str(sources[0].parent)))
+
+
+@pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
+def test_live_views(sources, storage):
+    ds = mixed(sources, storage)
+    assert type(ds) is min.Dataset is DatasetState
+    holder = ds.holder.object
+    holder.name = "Renamed"
+    assert "_MiN_dataset" not in holder
+    attached = min.Dataset.from_holder(holder)
+    assert attached.model is None and not attached.channels
+    assert attached.volume.node_tree == ds.volume.node_tree
+    assert attached.volume.material == ds.volume.material
+    assert attached.volume.bundle["Signal"].source is None
+    for i, path in enumerate(sources):
+        entry = ds.volume.bundle[path.stem]
+        assert entry.source is ds.channels[path.stem]
+        assert entry.source_id == f"ch_id{i}"
+        assert entry.import_node.inputs["channel_ix"].default_value == 0
+        assert entry.import_node.inputs["original_path"].default_value == str(path)
+        assert entry.visible
+    assert ds.surface.bundle["DNA"].identifier != ds.volume.bundle["DNA"].identifier
+    assert ds.surface.bundle["DNA"].mesh is not None
+    assert not attached.labelmask.exists
+    with pytest.raises(ValueError, match="holder"):
+        min.Dataset.from_holder(ds.volume.object)
+
+    entry = ds.volume.bundle["DNA"]
+    output_id = entry.identifier
+    tree = ds.volume.node_tree
+    tree.nodes["IMPORT_ch_id0"].name = "Edited Import"
+    bundle = tree.nodes["Channel Bundle"]
+    bundle.bundle_items[0].name = "Renamed in Blender"
+    assert ds.volume.bundle["Renamed in Blender"].identifier == output_id
+    assert entry.source is ds.channels["DNA"]
+    shader = ds.volume.material.node_tree
+    inputs = shader.nodes["Add Shaders"].inputs
+    branch = inputs[0].links[0].from_socket
+    shader.links.remove(inputs[0].links[0])
+    shader.links.new(branch, inputs[2])
+    assert entry.shader_slot == 2
+    assert attached.volume.bundle["Renamed in Blender"].shader_slot == 2
+    assert ds.volume.bundle["Signal"].shader_slot == 1
+    assert ds.surface.bundle["DNA"].shader_slot == 0
+    bundle.bundle_items.new("FLOAT", "Derived")
+    tree.links.new(bundle.inputs[0].links[0].from_socket, bundle.inputs["Derived"])
+    derived = attached.volume.bundle["Derived"]
+    assert derived.import_node is None and derived.source is None
+    assert derived.grid is not None and derived.shader_slot is None
+
+    surface = ds.surface.object
+    surface.parent = None
+    assert not attached.surface.exists
+    surface.parent = holder
+    assert attached.surface.object == surface
+
+
+def test_single_file_panel_cannot_replace_mixed_graph(sources):
+    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+
+    ds = mixed(sources)
+    bpy.context.scene.MiN_reload = ds.holder.object
+    with pytest.raises(ValueError, match="one source file"):
+        parse_blender_ui()
+
+
+@pytest.mark.parametrize("data, settings", [(True, False), (False, True), (True, True)])
+def test_reload_respects_explicit_settings_flag(sources, data, settings):
+    scene = bpy.context.scene
+    scene.MiN_input_file = str(sources[0])
+    scene.MiN_cache_option = "PATH"
+    scene.MiN_cache_path = str(sources[0].parent)
+    scene.MiN_channelList[0].name = "DNA"
+    scene.MiN_channelList[0].volume = True
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    ds = min.Dataset.from_holder(scene.MiN_reload)
+    tree = ds.volume.node_tree
+    tree.nodes["IMPORT_ch_id0"].name = "Edited Import"
+    bundle = tree.nodes["Channel Bundle"]
+    bundle.bundle_items[0].name = "Renamed in Blender"
+    shader = ds.volume.material.node_tree
+    branch = shader.nodes["Add Shaders"].inputs[0].links[0].from_socket
+    emission = branch.node.inputs["Emission / Scattering"]
+    original_emission = emission.default_value
+    emission.default_value = 0.37
+    ramp = shader.nodes["[color_lut_ch_id0]"].color_ramp
+    original_position = ramp.elements[0].position
+    ramp.elements[0].position = 0.17
+    # Custom connections and unregistered bundle entries belong to Blender.
+    reroute = tree.nodes.new("NodeReroute")
+    tree.links.new(bundle.inputs[0].links[0].from_socket, reroute.inputs[0])
+    tree.links.new(reroute.outputs[0], bundle.inputs[0])
+    bundle.bundle_items.new("FLOAT", "Derived")
+    # No panel edits. Update Settings alone decides whether defaults are reapplied.
+    scene.MiN_update_data = data
+    scene.MiN_update_settings = settings
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    assert ds.volume.bundle["DNA" if settings else "Renamed in Blender"].shader_slot == 0
+    assert emission.default_value == pytest.approx(original_emission if settings else 0.37)
+    assert ramp.elements[0].position == pytest.approx(original_position if settings else 0.17)
+    assert bundle.inputs[0].links[0].from_node == reroute
+    assert bundle.inputs.get("Derived") is not None
+
+
+def test_reopen_offline(sources, tmp_path, monkeypatch):
+    ds = mixed(sources)
+    holder = ds.holder.object
+    name = holder.name
+    path = str(tmp_path / "saved.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
+    sources[1].rename(tmp_path / "moved.tif")
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    holder = bpy.data.objects[name]
+    monkeypatch.setattr("microscopynodes.file_to_array.sources.open_source_array",
+                        lambda *a, **k: pytest.fail("Reading source on attach"))
+    restored = min.Dataset.from_holder(holder)
+    assert restored.model is None
+    signal = restored.volume.bundle["Signal"]
+    assert signal.import_node.inputs["original_path"].default_value == str(sources[1])
+    assert signal.shader_slot == 1
+
+
+def test_legacy_recovery_is_read_only(sources):
+    ds = mixed(sources)
+    holder = ds.holder.object
+    for obj in (ds.volume, ds.surface):
+        bundle = obj.node_tree.nodes["Channel Bundle"]
+        for i, item in enumerate(bundle.bundle_items):
+            bundle[f"channel_ch_id{i}"] = item.name
+        for node in obj.node_tree.nodes:
+            for key in list(node.keys()):
+                if key.startswith("_MiN_"):
+                    del node[key]
+    entry = min.Dataset.from_holder(holder).volume.bundle["DNA"]
+    assert entry.source_id == "ch_id0"
+    assert entry.shader_slot == 0
+    assert "_MiN_source_id" not in entry.import_node
