@@ -44,7 +44,7 @@ def check_groups():
     public = next(ast.literal_eval(stmt.value) for stmt in namespace.body
                   if isinstance(stmt, ast.Assign) and stmt.targets[0].id == "__all__")
     assert set(public) == set(exports)
-    assert {"MaskGrid", "ProjectGridToMesh", "ImportMultiscaleGrid"} <= set(public)
+    assert {"MaskGrid", "ProjectGridToMesh", "ImportMicroscopyVolume"} <= set(public)
     for name, module in exports.items():
         path = EXT.joinpath(*module.split(".")).with_suffix(".py")
         group = member(parse(path), name)

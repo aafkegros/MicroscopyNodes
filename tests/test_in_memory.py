@@ -89,7 +89,7 @@ def test_ram_import(monkeypatch, volume, surface):
         stream, = session.channels
         assert len(stream.nodes) == int(volume) + int(surface)
         for node in stream.nodes:
-            assert node.node_tree.name == "Import Multiscale Grid"
+            assert node.node_tree.name == "Import Microscopy Volume"
             assert node.inputs["Holder"].default_value == session.holder
             assert node.inputs["Vertex Offset"].default_value == 0
             assert not any(obj.name.startswith("MiN Samples ") for obj in scene.objects)
@@ -132,7 +132,7 @@ def test_switch_grid_source(tmp_path):
     import databpy as db
     import openvdb as vdb
     from nodebpy import TreeBuilder, geometry as g
-    from microscopynodes.nodes.geometry import ImportMultiscaleGrid
+    from microscopynodes.nodes.geometry import ImportMicroscopyVolume
 
     path = tmp_path / "source.vdb"
     grid = vdb.FloatGrid()
@@ -149,7 +149,7 @@ def test_switch_grid_source(tmp_path):
         samples.data.vertices.add(41)
         db.store_named_attribute(samples, np.ones((42, 3), dtype="f4"), "position")
         with TreeBuilder.geometry("Test import source", arrange="simple") as tree:
-            source = ImportMultiscaleGrid(
+            source = ImportMicroscopyVolume(
                 template_str=str(path), include=True, holder=samples,
                 size_x=5, size_y=5, size_z=5,
                 channel_affine_matrix=g.CombineTransform().o.transform,

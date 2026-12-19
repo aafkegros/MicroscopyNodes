@@ -24,8 +24,8 @@ from ...min_nodes.geo_nodes.process.nodeEdgeBlobDetection import EdgeBlobDetecti
 from ...min_nodes.geo_nodes.process.nodeGradientMagnitude import GradientMagnitude
 from ...min_nodes.geo_nodes.process.nodeSharpen import Sharpen
 from ...min_nodes.geo_nodes.utilities.import_microscopy_meshes import ImportMicroscopyMeshes
-from ...min_nodes.geo_nodes.utilities.import_microscopy_volume import ImportMultiscaleGrid
-from ...min_nodes.geo_nodes.utilities.import_multiscale_grid import PackedVolume
+from ...min_nodes.geo_nodes.utilities.import_microscopy_volume import ImportMicroscopyVolume
+from ...min_nodes.geo_nodes.utilities.packed_volume import PackedVolume
 from ...min_nodes.geo_nodes.utilities.nodeActiveGridPositions import ActiveGridPositions
 from ...min_nodes.geo_nodes.utilities.nodeExplodeInstances import ExplodeInstances
 from ...min_nodes.geo_nodes.utilities.nodeMicroscopyGridToPoints import MicroscopyGridToPoints
@@ -41,7 +41,7 @@ __all__ = [
     "GradientMagnitude",
     "HolderBundleInputs",
     "ImportMicroscopyMeshes",
-    "ImportMultiscaleGrid",
+    "ImportMicroscopyVolume",
     "IterateOverGrids",
     "IterateOverMeshes",
     "IterateOverSubvolumes",

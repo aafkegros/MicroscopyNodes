@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     with ds.volume.edit() as volume:
         assert_type(volume, micn.Volume)
         imported = volume.import_grid(source)
-        assert_type(imported, mg.ImportMultiscaleGrid)
+        assert_type(imported, mg.ImportMicroscopyVolume)
         assert_type(imported.i.include, BooleanSocket)
         assert_type(imported.o.volume, GeometrySocket)
         assert_type(imported.o.grid, FloatSocketGrid)

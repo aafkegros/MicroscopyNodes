@@ -35,11 +35,11 @@ The imports also work as `micn.nodes.geometry.MaskGrid` and, once part 3 lands, 
 | --- | --- | --- |
 | Get or build the shared group definition | `mg.MaskGrid.create_group()` | A Blender node tree. No active editing context or group instance is required. |
 | Insert a node into an active tree | `mg.MaskGrid(grid=signal.o.grid, mask=dna.o.grid, with_="Grid")` | A new group instance with nodebpy inputs, outputs and access to the underlying `.node`. |
-| Wrap an existing instance | `volume.import_grid(source)` when the source is already bound | An `mg.ImportMultiscaleGrid` pointing to the existing Blender node. Its links and input values stay intact. |
+| Wrap an existing instance | `volume.import_grid(source)` when the source is already bound | An `mg.ImportMicroscopyVolume` pointing to the existing Blender node. Its links and input values stay intact. |
 
 Blender owns group definitions, instances, sockets, links, animation and material branches. Resolve these from the live tree. Do not introduce a Python registry of instances or a second copy of socket values.
 
-The [representation editing session](../../microscopynodes/blender_objects/editing.py) owns pending imports. It registers a `SourceModel`, locates or creates its import node, and coordinates preparation and binding through the existing pipeline. The node class describes the group's interface and construction. Calling `mg.ImportMultiscaleGrid(...)` directly leaves holder, data, sampling and calibration bindings to the caller.
+The [representation editing session](../../microscopynodes/blender_objects/editing.py) owns pending imports. It registers a `SourceModel`, locates or creates its import node, and coordinates preparation and binding through the existing pipeline. The node class describes the group's interface and construction. Calling `mg.ImportMicroscopyVolume(...)` directly leaves holder, data, sampling and calibration bindings to the caller.
 
 ## Migration in four reviewable changes
 
@@ -48,7 +48,7 @@ The [representation editing session](../../microscopynodes/blender_objects/editi
 The [geometry namespace](../../microscopynodes/nodes/geometry/__init__.py) exports all 30 existing `CustomGeometryGroup` classes from their original files. The [shader namespace](../../microscopynodes/nodes/shader/__init__.py) is empty until part 3.
 
 - [MaskGrid](../../microscopynodes/min_nodes/geo_nodes/masking/nodeMaskGrid.py), [ProjectGridToMesh](../../microscopynodes/min_nodes/geo_nodes/measure/nodeProjectGridToMesh.py) and the other groups declare typed inputs and outputs on the class. Runtime access uses nodebpy's named and indexed lookup.
-- `import_grid()` returns [ImportMultiscaleGrid](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py). The Blender name and socket interface are unchanged. The separate top-level wrappers and duplicate output stubs have been removed.
+- `import_grid()` returns [ImportMicroscopyVolume](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py). The Blender group is named `Import Microscopy Volume` and retains its socket interface. The separate top-level wrappers and duplicate output stubs have been removed.
 - [Type checks](check_types.py) use the native declarations. [Contract checks](check_contract.py) verify the exports and accessor declarations. [Blender tests](../../tests/test_node_api.py) check every exported group's sockets, group reuse and wrapping of existing imports.
 - Blender reports an unconnected float grid input as a float socket and a connected one as a grid socket. Grid inputs allow both. Grid outputs such as `MaskGrid.o.inside_mask` expose the grid interface.
 

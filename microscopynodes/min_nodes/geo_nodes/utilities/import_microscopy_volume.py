@@ -18,14 +18,14 @@ from nodebpy.types import (
     InputString,
 )
 
-from .import_multiscale_grid import PackedVolume
+from .packed_volume import PackedVolume
 from ..nodeHolderBundleInputs import HolderBundleInputs
 
 
-GROUP_NAME = "Import Multiscale Grid"
+GROUP_NAME = "Import Microscopy Volume"
 
 
-class ImportMultiscaleGrid(CustomGeometryGroup):
+class ImportMicroscopyVolume(CustomGeometryGroup):
     """Read a grid from VDB files or packed RAM data and apply its channel transform."""
 
     _name = GROUP_NAME

@@ -128,7 +128,7 @@ The worker refines the histogram using all loaded voxels in memory without
 rereading the source or resetting edited color ramps.
 Contrast stays fixed during navigation, so later brighter samples may clip.
 
-Each channel uses **Import Multiscale Grid** in the volume and surface trees.
+Each channel uses **Import Microscopy Volume** in the volume and surface trees.
 Its **Scale Mode** menu switches between **Multiscale** and **Static Scale**.
 The volume and surface share this setting per channel. Static Scale returns
 to the scale chosen at import, or the smallest scale for a Dynamic Data Scale import.

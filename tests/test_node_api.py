@@ -63,7 +63,7 @@ def test_reuse_renamed_import(sources):
     for handle in (ds, micn.Dataset.from_holder(ds.holder.object)):
         with handle.volume() as volume:
             wrapped = volume.import_grid(source)
-            assert type(wrapped) is mg.ImportMultiscaleGrid
+            assert type(wrapped) is mg.ImportMicroscopyVolume
             assert wrapped.node == raw
             assert wrapped.node_tree == raw.node_tree
             assert wrapped.i.channel_affine_matrix.socket.links[0].from_socket == link

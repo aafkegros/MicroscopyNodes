@@ -7,7 +7,7 @@ from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
 from ..data_model import SourceModel, ChannelVizModel, validate_channel_name
-from ..nodes.geometry import ImportMultiscaleGrid
+from ..nodes.geometry import ImportMicroscopyVolume
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch
@@ -15,7 +15,7 @@ from .channels import VolumeChannel
 from .styles import MeshShader, Output, VolumeShader, apply_style
 
 
-def _wrap_import(node: bpy.types.Node) -> ImportMultiscaleGrid:
+def _wrap_import(node: bpy.types.Node) -> ImportMicroscopyVolume:
     """Adopt a live import instance without rebuilding its tree or resetting inputs."""
     if not isinstance(node, bpy.types.GeometryNodeGroup) or node.node_tree is None:
         raise TypeError(f"{node.name!r} is not a geometry group instance")
@@ -27,9 +27,9 @@ def _wrap_import(node: bpy.types.Node) -> ImportMultiscaleGrid:
         for name, kind in required.items():
             socket = sockets.get(name)
             if socket is None or socket.type != kind:
-                raise ValueError(f"{node.name!r} needs a {kind} socket named {name!r} for Import Multiscale Grid")
+                raise ValueError(f"{node.name!r} needs a {kind} socket named {name!r} for Import Microscopy Volume")
     # nodebpy 530.0.3 has no public typed constructor for an existing instance.
-    wrapped = ImportMultiscaleGrid._from_node(node)
+    wrapped = ImportMicroscopyVolume._from_node(node)
     if not isinstance(wrapped.o.grid, FloatSocketGrid):
         raise ValueError(f"{node.name!r} must output a float grid")
     return wrapped
@@ -178,7 +178,7 @@ class _EditSession:
         finally:
             job.close()
 
-    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMultiscaleGrid:
+    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume:
         if not isinstance(source, SourceModel):
             raise TypeError("import_grid takes a SourceModel")
         if self.dataset.model is None and self.dataset.holder.DATASET_INPUT_SCALE in self.dataset.holder.object:
@@ -204,8 +204,8 @@ class _EditSession:
 
 
 class _GridImport:
-    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMultiscaleGrid:
-        """Bind a source or reuse its existing Import Multiscale Grid instance."""
+    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume:
+        """Bind a source or reuse its existing Import Microscopy Volume instance."""
         return self._editing.import_grid(source, name=name)
 
 

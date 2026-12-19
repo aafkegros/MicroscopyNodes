@@ -9,7 +9,7 @@ from .nodeMicroscopyGridToPoints import microscopy_grid_to_points_node_group
 
 NODE_GROUPS = {
     "Import Microscopy Meshes": import_microscopy_meshes_node_group,
-    "Import Multiscale Grid": import_microscopy_volume_node_group,
+    "Import Microscopy Volume": import_microscopy_volume_node_group,
     "Active Grid Positions": active_grid_positions_node_group,
     "Explode Instances": explode_instances_node_group,
     "Microscopy Grid to Points": microscopy_grid_to_points_node_group,
@@ -17,7 +17,7 @@ NODE_GROUPS = {
 
 ADD_MENU_NODE_GROUPS = [
     "Import Microscopy Meshes",
-    "Import Multiscale Grid",
+    "Import Microscopy Volume",
     "Active Grid Positions",
     "Explode Instances",
 ]

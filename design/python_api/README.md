@@ -249,12 +249,12 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 | Handle | Meaning |
 | --- | --- |
 | `ds.sources["Signal"]` | The `SourceModel` selected by name from the ordered `DatasetModel.channels` list. An attached handle has an empty source mapping |
-| `volume.import_grid(source).o.grid` | Transformed grid from Import Multiscale Grid, before slice masking |
+| `volume.import_grid(source).o.grid` | Transformed grid from Import Microscopy Volume, before slice masking |
 | `volume.bundle["Signal"].grid` | Socket currently feeding the named volume entry, after any processing |
 | `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |
 | `ds.surface.bundle["Nucleus"].mesh` | Geometry feeding the named surface entry |
 
-**Import.** Resolve the channel's representation-specific generated artifact via `import_for`. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The returned [`ImportMultiscaleGrid`](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py) exposes the Blender instance through `.node`, its group definition through `.node_tree` and nodebpy sockets through `.i` and `.o`. For example, `raw.o.grid` and `raw.o["Grid"]` refer to the same output. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
+**Import.** Resolve the channel's representation-specific generated artifact via `import_for`. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The returned [`ImportMicroscopyVolume`](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py) exposes the Blender instance through `.node`, its group definition through `.node_tree` and nodebpy sockets through `.i` and `.o`. For example, `raw.o.grid` and `raw.o["Grid"]` refer to the same output. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
 
 **Publish.** Open nodebpy on the existing tree without clearing it. Default construction applies the configured slice mode before publishing or converting to a surface. A custom build publishes exactly the supplied socket. Adding an entry connects it to Channel Bundle and creates its shader branch. Derived outputs require no dummy source, cache or histogram. An optional source supplies defaults. Without one use a native palette and 0–1 ramps and omit the histogram until measured. Explicit style values override defaults.
 
