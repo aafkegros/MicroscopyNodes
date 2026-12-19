@@ -2,6 +2,8 @@
 
 This is a design for review. The examples describe future calls and the `.pyi` files provide editor completion. The installed extension does not implement these calls yet. Use `stubs/` as an editor type search path only. The examples use `min` as requested, which shadows Python's built-in `min()` in those modules.
 
+See the [implementation plan](implementation.md) for the shared GUI and scripting hooks, migration sequence and acceptance tests.
+
 ## Start with the amount of control you need
 
 ```python
@@ -139,11 +141,13 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 | `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |
 | `ds.surface.bundle["Nucleus"].mesh` | Geometry feeding the named surface entry |
 
-**Import.** Resolve the channel's representation-specific generated artifact via `import_for`. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, include switch, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The [group contract](stubs/microscopynodes/geometry.pyi) follows the existing `ImportMicroscopyVolume` class, displayed as **Import Multiscale Grid**. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
+**Import.** Resolve the channel's representation-specific generated artifact via `import_for`. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The [group contract](stubs/microscopynodes/geometry.pyi) follows the existing `ImportMicroscopyVolume` class, displayed as **Import Multiscale Grid**. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
 
 **Publish.** Open nodebpy on the existing tree without clearing it. Default construction applies the configured slice mode before publishing or converting to a surface. A custom build publishes exactly the supplied socket. Adding an entry connects it to Channel Bundle and creates its shader branch. Derived outputs require no dummy source, cache or histogram. An optional source supplies defaults. Without one use a native palette and 0–1 ramps and omit the histogram until measured. Explicit style values override defaults.
 
-**Edit.** Require unique valid names on add and an existing entry on replace. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Do not equate visibility of a derived output with unloading its source. Keep imports active while any published output depends on them.
+**Edit.** Require unique valid names on add and an existing entry on replace. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Use `channel.visible` to hide a shader contribution while keeping its grid or mesh available.
+
+**Source inclusion.** New graphs use the import node's own `Include` input. For example, `imported.node.inputs["Include"].default_value = False` excludes that instance for all its consumers. RAM streaming counts a source once while any eligible import instance is present and included, even if its output is disconnected. Exclude or remove unused imports to free their budget. Existing modifier switches remain connected in older files.
 
 ## Shared material and editing
 
