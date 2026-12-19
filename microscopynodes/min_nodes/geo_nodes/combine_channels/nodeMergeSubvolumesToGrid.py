@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket, ObjectSocket,
+    SocketAccessor,
+)
 from nodebpy.types import InputFloat, InputGeometry, InputObject
 
 from .nodeIterateOverSubvolumes import IterateOverSubvolumes
@@ -10,7 +15,24 @@ GROUP_NAME = "Merge Subvolumes to Grid"
 
 
 class MergeSubvolumesToGrid(CustomGeometryGroup):
+    """Merge subvolume instances into a grid in holder space."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        subvolumes: GeometrySocket
+        holder: ObjectSocket
+        voxel_spacing: FloatSocket
+
+    class _Outputs(SocketAccessor):
+        grid: FloatSocketGrid
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

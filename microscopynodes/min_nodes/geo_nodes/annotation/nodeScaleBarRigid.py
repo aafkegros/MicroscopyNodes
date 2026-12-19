@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, GeometrySocket, IntegerSocket, MenuSocket, ObjectSocket,
+    SocketAccessor,
+)
 from nodebpy.types import InputFloat, InputInteger, InputMenu, InputObject
 
 from ..nodeHolderBundleInputs import HolderBundleInputs
@@ -13,7 +18,26 @@ UNIT_SCALES = (1e-10, 1e-9, 1e-6, 1e-3, 1e-2, 1e-1, 1.0)
 
 
 class ScaleBarRigid(CustomGeometryGroup):
+    """Build a scale bar with a fixed physical length and unit label."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        holder: ObjectSocket
+        unit: MenuSocket
+        length: FloatSocket
+        size: FloatSocket
+        decimals: IntegerSocket
+
+    class _Outputs(SocketAccessor):
+        mesh: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

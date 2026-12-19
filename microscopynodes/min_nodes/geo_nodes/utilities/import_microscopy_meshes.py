@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    BooleanSocket, CustomGeometryGroup, GeometrySocket, IntegerSocket, MatrixSocket,
+    ObjectSocket, SocketAccessor, StringSocket,
+)
 from nodebpy.types import (
     InputBoolean,
     InputInteger,
@@ -16,7 +21,31 @@ GROUP_NAME = "Import Microscopy Meshes"
 
 
 class ImportMicroscopyMeshes(CustomGeometryGroup):
+    """Load microscopy meshes using the holder and prepared file bindings."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        holder: ObjectSocket
+        include: BooleanSocket
+        template_str: StringSocket
+        cache_dir: StringSocket
+        dataset_hash: StringSocket
+        scale: IntegerSocket
+        resolution: IntegerSocket
+        channel_ix: IntegerSocket
+        original_path: StringSocket
+        channel_affine_matrix: MatrixSocket
+
+    class _Outputs(SocketAccessor):
+        geometry: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

@@ -1,6 +1,6 @@
 """Read a volume grid in a separate surface tree and color its mesh."""
 import microscopynodes as micn
-from microscopynodes import geometry as mg
+from microscopynodes.nodes import geometry as mg
 from sample import specimen
 
 model = micn.DatasetModel.from_image(

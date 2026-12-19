@@ -1,18 +1,40 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
-from nodebpy.types import InputFloat, InputInteger
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, FloatSocketGrid, IntegerSocket, SocketAccessor,
+)
+from nodebpy.types import InputFloat, InputFloatGrid, InputInteger
 
 
 GROUP_NAME = "Difference of Box Blurs"
 
 
 class DifferenceOfBoxBlurs(CustomGeometryGroup):
+    """Subtract box blurs at two widths to isolate features in a grid."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid: FloatSocket | FloatSocketGrid
+        fine_width: IntegerSocket
+        coarse_width: IntegerSocket
+        iterations: IntegerSocket
+
+    class _Outputs(SocketAccessor):
+        grid: FloatSocketGrid
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,
-        grid: InputFloat = 0.0,
+        grid: InputFloat | InputFloatGrid = 0.0,
         fine_width: InputInteger = 1,
         coarse_width: InputInteger = 3,
         iterations: InputInteger = 1,

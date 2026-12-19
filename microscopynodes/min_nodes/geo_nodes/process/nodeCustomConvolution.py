@@ -1,7 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
-from nodebpy.types import InputFloat, InputMatrix
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, FloatSocketGrid, MatrixSocket, SocketAccessor,
+)
+from nodebpy.types import InputFloat, InputFloatGrid, InputMatrix
 
 
 GROUP_NAME = "Custom Convolution"
@@ -14,11 +18,32 @@ OFFSETS = tuple(
 
 
 class CustomConvolution(CustomGeometryGroup):
+    """Convolve a grid with three kernel slices.
+
+    Access the outer slices by name with i["Kernel Z -1"] and i["Kernel Z +1"].
+    """
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid: FloatSocket | FloatSocketGrid
+        socket_1: MatrixSocket
+        kernel_z_0: MatrixSocket
+        socket_3: MatrixSocket
+
+    class _Outputs(SocketAccessor):
+        grid: FloatSocketGrid
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,
-        grid: InputFloat = 0.0,
+        grid: InputFloat | InputFloatGrid = 0.0,
         kernel_z_minus_1: InputMatrix = None,
         kernel_z_0: InputMatrix = None,
         kernel_z_plus_1: InputMatrix = None,

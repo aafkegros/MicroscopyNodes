@@ -1,6 +1,8 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import CustomGeometryGroup, GeometrySocket, SocketAccessor
 from nodebpy.types import InputGeometry
 
 
@@ -8,7 +10,22 @@ GROUP_NAME = "Align Text To Active Camera"
 
 
 class AlignTextToActiveCamera(CustomGeometryGroup):
+    """Orient text geometry toward the active camera."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        geometry: GeometrySocket
+
+    class _Outputs(SocketAccessor):
+        geometry: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(self, geometry: InputGeometry = None):
         super().__init__(Geometry=geometry)

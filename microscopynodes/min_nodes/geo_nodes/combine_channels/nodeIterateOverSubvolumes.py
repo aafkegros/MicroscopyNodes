@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    ClosureSocket, CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket,
+    ObjectSocket, SocketAccessor,
+)
 from nodebpy.types import InputClosure, InputFloat, InputGeometry, InputObject
 
 from ..nodeHolderBundleInputs import HolderBundleInputs
@@ -10,7 +15,26 @@ GROUP_NAME = "Iterate Over Subvolumes"
 
 
 class IterateOverSubvolumes(CustomGeometryGroup):
+    """Apply a closure to subvolume instances in holder space."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        subvolumes: GeometrySocket
+        closure: ClosureSocket
+        holder: ObjectSocket
+        voxel_spacing: FloatSocket
+
+    class _Outputs(SocketAccessor):
+        accumulated_geometry: GeometrySocket
+        accumulated_grid: FloatSocketGrid
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

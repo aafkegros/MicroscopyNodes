@@ -1,6 +1,10 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, IntegerSocket, ObjectSocket, SocketAccessor, VectorSocket,
+)
 from nodebpy.types import InputObject
 
 GROUP_NAME = "Holder Bundle Inputs"
@@ -19,7 +23,30 @@ HOLDER_BUNDLE_ITEMS = (
 
 
 class HolderBundleInputs(CustomGeometryGroup):
+    """Read frame, bounds and spatial calibration from the microscopy holder."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        holder: ObjectSocket
+
+    class _Outputs(SocketAccessor):
+        frame: IntegerSocket
+        dataset_bbox_min: VectorSocket
+        dataset_bbox_max: VectorSocket
+        dataset_bbox_extents: VectorSocket
+        dataset_input_scale: FloatSocket
+        scene_world_scale_base: FloatSocket
+        scene_output_scale: FloatSocket
+        scene_import_offset: VectorSocket
+        scene_import_transform: VectorSocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(self, holder: InputObject = None):
         super().__init__(Holder=holder)

@@ -1,12 +1,40 @@
 """Build the packed XYZ branch of the shared grid importer."""
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from nodebpy import geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.types import InputInteger, InputObject, InputString
+from nodebpy.builder import (
+    CustomGeometryGroup, GeometrySocket, IntegerSocket, ObjectSocket, SocketAccessor,
+    StringSocket,
+)
 
 
 class PackedVolume(CustomGeometryGroup):
+    """Unpack a microscopy volume from the holder's vertex coordinates."""
+
     _name = "Unpack Microscopy Volume"
 
-    def __init__(self, holder, vertex_offset, size, grid_name):
+    class _Inputs(SocketAccessor):
+        holder: ObjectSocket
+        vertex_offset: IntegerSocket
+        size_x: IntegerSocket
+        size_y: IntegerSocket
+        size_z: IntegerSocket
+        grid_name: StringSocket
+
+    class _Outputs(SocketAccessor):
+        volume: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
+
+    def __init__(self, holder: InputObject, vertex_offset: InputInteger,
+                 size: Sequence[InputInteger], grid_name: InputString):
         super().__init__(Holder=holder, **{
             "Vertex Offset": vertex_offset, "Grid Name": grid_name,
             **dict(zip(("Size X", "Size Y", "Size Z"), size)),

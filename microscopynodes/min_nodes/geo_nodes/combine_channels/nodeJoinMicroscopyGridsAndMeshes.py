@@ -1,6 +1,10 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    BooleanSocket, BundleSocket, CustomGeometryGroup, GeometrySocket, SocketAccessor,
+)
 from nodebpy.types import InputBoolean, InputBundle
 
 from .nodeIterateOverGrids import IterateOverGrids
@@ -11,7 +15,23 @@ GROUP_NAME = "Join Microscopy Grids and Meshes"
 
 
 class JoinMicroscopyGridsAndMeshes(CustomGeometryGroup):
+    """Combine named microscopy grids and meshes from a channel bundle."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        channel_bundle: BundleSocket
+        join_invalid_grids: BooleanSocket
+
+    class _Outputs(SocketAccessor):
+        geometry: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

@@ -1,6 +1,12 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    BooleanSocket, CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket,
+    IntegerSocket, MatrixSocket, MenuSocket, ObjectSocket, SocketAccessor, StringSocket,
+    VectorSocket,
+)
 from nodebpy.types import (
     InputBoolean,
     InputFloat,
@@ -19,8 +25,46 @@ from ..nodeHolderBundleInputs import HolderBundleInputs
 GROUP_NAME = "Import Multiscale Grid"
 
 
-class ImportMicroscopyVolume(CustomGeometryGroup):
+class ImportMultiscaleGrid(CustomGeometryGroup):
+    """Read a grid from VDB files or packed RAM data and apply its channel transform."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        source: MenuSocket
+        scale_mode: MenuSocket
+        holder: ObjectSocket
+        grid_name: StringSocket
+        normalized: BooleanSocket
+        vdb_minimum: FloatSocket
+        vdb_maximum: FloatSocket
+        original_maximum: FloatSocket
+        include: BooleanSocket
+        template_str: StringSocket
+        cache_dir: StringSocket
+        dataset_hash: StringSocket
+        scale: IntegerSocket
+        masked: StringSocket
+        channel_ix: IntegerSocket
+        original_path: StringSocket
+        channel_affine_matrix: MatrixSocket
+        vertex_offset: IntegerSocket
+        size_x: IntegerSocket
+        size_y: IntegerSocket
+        size_z: IntegerSocket
+        grid_origin: VectorSocket
+        voxel_size: VectorSocket
+
+    class _Outputs(SocketAccessor):
+        volume: GeometrySocket
+        grid: FloatSocketGrid
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

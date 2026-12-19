@@ -1,18 +1,42 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
-from nodebpy.types import InputFloat, InputInteger, InputMenu
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, FloatSocketGrid, IntegerSocket, MenuSocket,
+    SocketAccessor,
+)
+from nodebpy.types import InputFloat, InputFloatGrid, InputInteger, InputMenu
 
 
 GROUP_NAME = "Sharpen"
 
 
 class Sharpen(CustomGeometryGroup):
+    """Enhance local contrast in a grid."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid: FloatSocket | FloatSocketGrid
+        mode: MenuSocket
+        strength: FloatSocket
+        width: IntegerSocket
+        iterations: IntegerSocket
+
+    class _Outputs(SocketAccessor):
+        grid: FloatSocketGrid
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,
-        grid: InputFloat = 0.0,
+        grid: InputFloat | InputFloatGrid = 0.0,
         mode: InputMenu = "LoBB",
         strength: InputFloat = 1.0,
         width: InputInteger = 1,

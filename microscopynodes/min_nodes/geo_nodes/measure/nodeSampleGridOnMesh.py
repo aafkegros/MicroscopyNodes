@@ -1,9 +1,15 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    BooleanSocket, CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket, MenuSocket, ObjectSocket,
+    SocketAccessor, StringSocket,
+)
 from nodebpy.types import (
     InputBoolean,
     InputFloat,
+    InputFloatGrid,
     InputGeometry,
     InputMenu,
     InputObject,
@@ -17,11 +23,31 @@ GROUP_NAME = "Sample Grid on Mesh"
 
 
 class SampleGridOnMesh(CustomGeometryGroup):
+    """Sample a grid at mesh positions and store the values as an attribute."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid: FloatSocket | FloatSocketGrid
+        mesh: GeometrySocket
+        sampling: MenuSocket
+        name: StringSocket
+        mesh_parented_by_holder: BooleanSocket
+        holder: ObjectSocket
+
+    class _Outputs(SocketAccessor):
+        mesh: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,
-        grid: InputFloat = 0.0,
+        grid: InputFloat | InputFloatGrid = 0.0,
         mesh: InputGeometry = None,
         sampling: InputMenu = "Trilinear",
         name: InputString = "projected_val",

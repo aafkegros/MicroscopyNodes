@@ -1,6 +1,6 @@
 """Build two derived volume outputs on a file-backed or streaming dataset."""
 import microscopynodes as micn
-from microscopynodes import geometry as mg
+from microscopynodes.nodes import geometry as mg
 
 
 def masked_signal(image_path: str, mask_path: str) -> micn.Dataset:

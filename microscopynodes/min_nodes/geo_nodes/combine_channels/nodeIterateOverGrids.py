@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    BooleanSocket, BundleSocket, ClosureSocket, CustomGeometryGroup, FloatSocket,
+    GeometrySocket, SocketAccessor, StringSocketList,
+)
 from nodebpy.types import InputBoolean, InputBundle, InputClosure
 
 
@@ -8,7 +13,26 @@ GROUP_NAME = "Iterate Over Grids"
 
 
 class IterateOverGrids(CustomGeometryGroup):
+    """Apply a closure to grids in a bundle and collect the results."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid_bundle: BundleSocket
+        closure: ClosureSocket
+        iterate_invalid_grids: BooleanSocket
+
+    class _Outputs(SocketAccessor):
+        accumulated_geometry: GeometrySocket
+        accumulated_grid: FloatSocket
+        grid_names: StringSocketList
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

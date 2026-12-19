@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING, assert_type
 
 if TYPE_CHECKING:
     import microscopynodes as micn
+    from microscopynodes.nodes import geometry as mg
+    from nodebpy.builder import BooleanSocket, FloatSocketGrid, GeometrySocket
 
     ds = micn.open("example.zarr")
 
@@ -20,6 +22,16 @@ if TYPE_CHECKING:
 
     with ds.volume.edit() as volume:
         assert_type(volume, micn.Volume)
+        imported = volume.import_grid(source)
+        assert_type(imported, mg.ImportMultiscaleGrid)
+        assert_type(imported.i.include, BooleanSocket)
+        assert_type(imported.o.volume, GeometrySocket)
+        assert_type(imported.o.grid, FloatSocketGrid)
+        mask = mg.MaskGrid(grid=imported.o.grid)
+        assert_type(mask.o.inside_mask, FloatSocketGrid)
+        assert_type(mask.o.outside_mask, FloatSocketGrid)
+        projected = mg.ProjectGridToMesh(grid=mask.o.inside_mask)
+        assert_type(projected.o.mesh, GeometrySocket)
         volume.read_grid(source)  # type: ignore[arg-type]
         volume.import_grid(output)  # type: ignore[arg-type]
 

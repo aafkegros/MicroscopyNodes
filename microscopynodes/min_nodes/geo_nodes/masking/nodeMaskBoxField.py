@@ -1,10 +1,28 @@
+from typing import TYPE_CHECKING
+
 from nodebpy import geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import BooleanSocket, CustomGeometryGroup, ObjectSocket, SocketAccessor
 from nodebpy.types import InputBoolean, InputObject
 
 
 class ClipFieldToBox(CustomGeometryGroup):
+    """Build a boolean field for clipping against a box object."""
+
     _name = "Clip Field to Box"
+
+    class _Inputs(SocketAccessor):
+        box_object: ObjectSocket
+        invert: BooleanSocket
+
+    class _Outputs(SocketAccessor):
+        clipped_field: BooleanSocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, GeometrySocket, IntegerSocket, MenuSocket, ObjectSocket,
+    SocketAccessor,
+)
 from nodebpy.types import InputFloat, InputInteger, InputMenu, InputObject
 
 from ..nodeHolderBundleInputs import HolderBundleInputs
@@ -13,7 +18,27 @@ SECONDS_PER_UNIT = (1.0, 1e-9, 1e-6, 0.001, 1.0, 60.0, 3600.0, 86400.0, 2629800.
 
 
 class TimeAnnotation(CustomGeometryGroup):
+    """Generate a time label from the holder frame and frame period."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        holder: ObjectSocket
+        frame_period: FloatSocket
+        input_unit: MenuSocket
+        output_unit: MenuSocket
+        decimals: IntegerSocket
+        size: FloatSocket
+
+    class _Outputs(SocketAccessor):
+        mesh: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

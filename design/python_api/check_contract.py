@@ -37,25 +37,28 @@ def check_adapters():
 
 
 def check_groups():
-    design = parse(STUBS / "geometry.pyi")
-    for name, path in [
-        ("MaskGrid", "masking/nodeMaskGrid.py"),
-        ("ProjectGridToMesh", "measure/nodeProjectGridToMesh.py"),
-        ("ImportMicroscopyVolume", "utilities/import_microscopy_volume.py"),
-    ]:
-        source = parse(GROUPS / path)
-        proposed = member(design, name)
-        if name != "ImportMicroscopyVolume":  # supplied by import_grid()
-            assert signature(member(proposed, "__init__")) == signature(
-                member(member(source, name), "__init__")
-            ), name
-        outputs = next(field.annotation.id for field in proposed.body
-                       if isinstance(field, ast.AnnAssign) and field.target.id == "o")
-        typed = {field.target.id for field in member(design, outputs).body
-                 if isinstance(field, ast.AnnAssign)}
-        actual = {node.args[0].value.lower().replace(" ", "_") for node in ast.walk(source)
-                  if isinstance(node, ast.Call) and ast.unparse(node.func).startswith("tree.outputs.")}
-        assert actual == typed, (name, actual, typed)
+    """Check the public exports and the type-only views of the native accessors."""
+    namespace = parse(EXT / "nodes/geometry/__init__.py")
+    exports = {item.name: statement.module for statement in namespace.body
+               if isinstance(statement, ast.ImportFrom) for item in statement.names}
+    public = next(ast.literal_eval(stmt.value) for stmt in namespace.body
+                  if isinstance(stmt, ast.Assign) and stmt.targets[0].id == "__all__")
+    assert set(public) == set(exports)
+    assert {"MaskGrid", "ProjectGridToMesh", "ImportMultiscaleGrid"} <= set(public)
+    for name, module in exports.items():
+        path = EXT.joinpath(*module.split(".")).with_suffix(".py")
+        group = member(parse(path), name)
+        assert any(ast.unparse(base) == "CustomGeometryGroup" for base in group.bases), name
+        assert ast.get_docstring(group), name
+        constructor = member(group, "__init__")
+        assert all(arg.annotation for arg in constructor.args.args[1:]), name
+        hints = next(node for node in group.body if isinstance(node, ast.If)
+                     and ast.unparse(node.test) == "TYPE_CHECKING")
+        for key, accessor in (("i", "_Inputs"), ("o", "_Outputs")):
+            assert ast.unparse(member(hints, key).returns) == accessor, name
+            assert ast.unparse(member(group, accessor).bases[0]) == "SocketAccessor", name
+            assert not any(isinstance(node, ast.FunctionDef) and node.name == key
+                           for node in group.body), f"{name} overrides the runtime accessor"
 
 
 def check_nodebpy():
@@ -65,8 +68,8 @@ def check_nodebpy():
         return
     with ZipFile(wheels[0]) as wheel:
         exports = wheel.read("nodebpy/builder/__init__.py").decode()
-        for stub in STUBS.glob("*.pyi"):
-            for node in parse(stub).body:
+        for path in (*STUBS.rglob("*.pyi"), *GROUPS.rglob("*.py")):
+            for node in parse(path).body:
                 if isinstance(node, ast.ImportFrom) and node.module == "nodebpy.builder":
                     for alias in node.names:
                         assert alias.name in exports, alias.name

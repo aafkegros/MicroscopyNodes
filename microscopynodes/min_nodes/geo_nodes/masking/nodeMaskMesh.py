@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    CollectionSocket, CustomGeometryGroup, GeometrySocket, MenuSocket, ObjectSocket,
+    SocketAccessor,
+)
 from nodebpy.types import (
     InputCollection,
     InputGeometry,
@@ -15,7 +20,27 @@ GROUP_NAME = "Mask Mesh"
 
 
 class MaskMesh(CustomGeometryGroup):
+    """Split a mesh into regions inside and outside the selected mask."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        mesh: GeometrySocket
+        with_: MenuSocket
+        object: ObjectSocket
+        collection: CollectionSocket
+        mask: GeometrySocket
+
+    class _Outputs(SocketAccessor):
+        inside_mask: GeometrySocket
+        outside_mask: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

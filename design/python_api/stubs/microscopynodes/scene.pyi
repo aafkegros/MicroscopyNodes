@@ -5,7 +5,7 @@ from typing import Literal, Self
 from bpy.types import Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
-from .geometry import ImportMicroscopyVolume
+from .nodes.geometry import ImportMultiscaleGrid
 from .models import Cache, SourceModel, DatasetModel, Path
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
@@ -85,7 +85,7 @@ class _Representation(ObjectHandle):
 class _GridImport:
     def import_grid(
         self, source: SourceModel, *, name: str | None = None,
-    ) -> ImportMicroscopyVolume:
+    ) -> ImportMultiscaleGrid:
         """Register a new source if necessary and reuse its local pre-slice import."""
         ...
 

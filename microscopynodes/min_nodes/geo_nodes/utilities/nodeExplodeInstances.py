@@ -1,6 +1,10 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, GeometrySocket, MenuSocket, ObjectSocket, SocketAccessor,
+)
 from nodebpy.types import InputFloat, InputGeometry, InputMenu, InputObject
 
 
@@ -8,7 +12,25 @@ GROUP_NAME = "Explode Instances"
 
 
 class ExplodeInstances(CustomGeometryGroup):
+    """Spread instances away from a chosen origin."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        instances: GeometrySocket
+        amount: FloatSocket
+        origin: MenuSocket
+        origin_object: ObjectSocket
+
+    class _Outputs(SocketAccessor):
+        instances: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

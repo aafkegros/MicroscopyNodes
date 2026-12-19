@@ -1,6 +1,8 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import BundleSocket, CustomGeometryGroup, FloatSocketGrid, SocketAccessor
 from nodebpy.types import InputBundle
 
 from .nodeIterateOverGrids import IterateOverGrids
@@ -10,7 +12,22 @@ GROUP_NAME = "Sum of Grids"
 
 
 class SumOfGrids(CustomGeometryGroup):
+    """Sum the grids in a channel bundle."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid_bundle: BundleSocket
+
+    class _Outputs(SocketAccessor):
+        grid: FloatSocketGrid
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(self, grid_bundle: InputBundle = None):
         super().__init__(**{"Grid Bundle": grid_bundle})

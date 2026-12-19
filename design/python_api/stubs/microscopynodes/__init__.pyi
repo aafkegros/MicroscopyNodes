@@ -1,7 +1,7 @@
 """Design-only public interface. Use the stubs directory as a type-checker root."""
 from collections.abc import Sequence
 from typing import overload
-from . import geometry as geometry
+from . import nodes as nodes
 from .models import (
     ChannelDataModel as ChannelDataModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,

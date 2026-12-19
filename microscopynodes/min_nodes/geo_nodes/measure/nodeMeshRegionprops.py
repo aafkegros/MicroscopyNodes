@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, GeometrySocket, RotationSocket, SocketAccessor,
+    VectorSocket,
+)
 from nodebpy.nodes.geometry.groups import PrincipalComponents
 from nodebpy.types import InputGeometry
 
@@ -9,7 +14,33 @@ GROUP_NAME = "Mesh Regionprops"
 
 
 class MeshRegionprops(CustomGeometryGroup):
+    """Measure mesh bounds, centroid, surface area and principal axes."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        mesh: GeometrySocket
+
+    class _Outputs(SocketAccessor):
+        centroid: VectorSocket
+        bbox_min: VectorSocket
+        bbox_max: VectorSocket
+        bbox_extents: VectorSocket
+        bbox_center: VectorSocket
+        area: FloatSocket
+        inferred_volume: FloatSocket
+        principal_components: VectorSocket
+        principal_rotation: RotationSocket
+        longest_axis: VectorSocket
+        intermediate_axis: VectorSocket
+        shortest_axis: VectorSocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(self, mesh: InputGeometry = None):
         super().__init__(Mesh=mesh)

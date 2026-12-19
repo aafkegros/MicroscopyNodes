@@ -1,6 +1,6 @@
 """Start with a blank graph. Both input arrays have a source-local index of zero."""
 import microscopynodes as micn
-from microscopynodes import geometry as mg
+from microscopynodes.nodes import geometry as mg
 from sample import specimen
 
 mask_data, signal_data = specimen()

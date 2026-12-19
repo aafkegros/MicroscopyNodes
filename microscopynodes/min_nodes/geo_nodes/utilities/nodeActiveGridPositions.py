@@ -1,6 +1,8 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import BundleSocket, CustomGeometryGroup, GeometrySocket, SocketAccessor
 from nodebpy.types import InputBundle
 
 from ..combine_channels.nodeMaxOfGrids import MaxOfGrids
@@ -10,7 +12,22 @@ GROUP_NAME = "Active Grid Positions"
 
 
 class ActiveGridPositions(CustomGeometryGroup):
+    """Extract active grid positions as points."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid_bundle: BundleSocket
+
+    class _Outputs(SocketAccessor):
+        points: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(self, grid_bundle: InputBundle = None):
         super().__init__(**{"Grid Bundle": grid_bundle})

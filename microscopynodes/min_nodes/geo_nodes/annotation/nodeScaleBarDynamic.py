@@ -1,6 +1,8 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import CustomGeometryGroup, GeometrySocket, ObjectSocket, SocketAccessor
 from nodebpy.types import InputObject
 
 from .nodeScaleBarRigid import ScaleBarRigid
@@ -14,7 +16,22 @@ UNIT_NAMES = ("Å", "nm", "nm", "nm", "µm", "µm", "µm", "mm", "cm", "dm", "m"
 
 
 class ScaleBarDynamic(CustomGeometryGroup):
+    """Build a scale bar that adapts to the holder and scene scale."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        holder: ObjectSocket
+
+    class _Outputs(SocketAccessor):
+        mesh: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(self, holder: InputObject = None):
         super().__init__(Holder=holder)

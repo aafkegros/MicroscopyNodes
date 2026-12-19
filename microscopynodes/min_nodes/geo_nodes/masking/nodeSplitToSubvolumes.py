@@ -1,7 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
-from nodebpy.types import InputFloat, InputGeometry, InputMenu, InputObject
+from nodebpy.builder import (
+    CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket, MenuSocket, ObjectSocket, SocketAccessor,
+)
+from nodebpy.types import InputFloat, InputFloatGrid, InputGeometry, InputMenu, InputObject
 
 from ..nodeHolderBundleInputs import HolderBundleInputs
 
@@ -10,12 +14,31 @@ GROUP_NAME = "Split to Subvolumes"
 
 
 class SplitToSubvolumes(CustomGeometryGroup):
+    """Sample a grid into one subvolume per mesh instance."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        mesh_instances: GeometrySocket
+        grid: FloatSocket | FloatSocketGrid
+        holder: ObjectSocket
+        voxel_size: FloatSocket
+        sampling: MenuSocket
+
+    class _Outputs(SocketAccessor):
+        subvolumes: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,
         mesh_instances: InputGeometry = None,
-        grid: InputFloat = 0.0,
+        grid: InputFloat | InputFloatGrid = 0.0,
         holder: InputObject = None,
         voxel_size: InputFloat = 0.3,
         sampling: InputMenu = "Nearest Neighbor",
@@ -108,9 +131,7 @@ def _build_split_to_subvolumes(tree):
     ).o.volume
     volume_instance = g.GeometryToInstance(sampled_volume).o.instances
 
-    generated_volume = foreach.output.capture_generated(volume_instance)
-    foreach.output.node.generation_items[-1].name = "Volume"
-    generated_volume >> subvolumes
+    foreach.generated_items.geometry(volume_instance, name="Volume").output >> subvolumes
 
 
 def split_to_subvolumes_node_group():

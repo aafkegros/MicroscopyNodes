@@ -1,6 +1,6 @@
 # Node rewrite subplan
 
-**Status — proposed.** This work supports phases 4 and 6 of the [Python API implementation plan](implementation.md). Keep the GUI usable after each change. Use the existing nodebpy dependency without modifying it.
+**Status — part 1 implemented, parts 2–4 planned.** This work supports phases 4 and 6 of the [Python API implementation plan](implementation.md). Keep the GUI usable after each change. Use the existing nodebpy dependency without modifying it.
 
 ## What a script should look like
 
@@ -27,7 +27,7 @@ with ds.surface() as surface:
     surface.add_channel("Nuclear surface", mesh=mesh.o.mesh)
 ```
 
-The proposed imports also work as `micn.nodes.geometry.MaskGrid` and `micn.nodes.shader.MicroscopyShading`. Users can mix microscopy groups and ordinary nodebpy nodes in any compatible tree. A dataset is only needed for managed operations such as source registration, streaming and publishing channels.
+The imports also work as `micn.nodes.geometry.MaskGrid` and, once part 3 lands, `micn.nodes.shader.MicroscopyShading`. Users can mix microscopy groups and ordinary nodebpy nodes in any compatible tree. A dataset is only needed for managed operations such as source registration, streaming and publishing channels.
 
 ## One class, three operations
 
@@ -45,13 +45,12 @@ The [representation editing session](../../microscopynodes/blender_objects/editi
 
 ### 1. Expose the native classes and type their sockets
 
-Start with [MaskGrid](../../microscopynodes/min_nodes/geo_nodes/masking/nodeMaskGrid.py), [ProjectGridToMesh](../../microscopynodes/min_nodes/geo_nodes/measure/nodeProjectGridToMesh.py) and [ImportMicroscopyVolume](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py). They already inherit from `CustomGeometryGroup`.
+The [geometry namespace](../../microscopynodes/nodes/geometry/__init__.py) exports all 30 existing `CustomGeometryGroup` classes from their original files. The [shader namespace](../../microscopynodes/nodes/shader/__init__.py) is empty until part 3.
 
-- Introduce `microscopynodes.nodes.geometry` and `microscopynodes.nodes.shader` as explicit public exports. Initially import classes from their existing files. Expose shader classes as they become available.
-- Use `ImportMultiscaleGrid` as the Python class name to match the existing Blender label `Import Multiscale Grid`. Keep the Blender group name and socket interface unchanged.
-- Put constructor arguments, defaults, documentation and typed inputs and outputs on the defining class. Keep nodebpy's runtime `SocketAccessor` implementation, including named and indexed lookup. Follow its generated classes by narrowing `.i` and `.o` under `TYPE_CHECKING`.
-- Return the actual import group class from `import_grid()`. Remove the duplicate classes, manually constructed socket wrappers and output tuples in [geometry.py](../../microscopynodes/geometry.py) once callers have migrated.
-- Update package exports, examples, [design stubs](stubs/microscopynodes/), [type checks](check_types.py) and [contract checks](check_contract.py) together. Distinguish the existing shader configuration types from the new shader node namespace.
+- [MaskGrid](../../microscopynodes/min_nodes/geo_nodes/masking/nodeMaskGrid.py), [ProjectGridToMesh](../../microscopynodes/min_nodes/geo_nodes/measure/nodeProjectGridToMesh.py) and the other groups declare typed inputs and outputs on the class. Runtime access uses nodebpy's named and indexed lookup.
+- `import_grid()` returns [ImportMultiscaleGrid](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py). The Blender name and socket interface are unchanged. The separate top-level wrappers and duplicate output stubs have been removed.
+- [Type checks](check_types.py) use the native declarations. [Contract checks](check_contract.py) verify the exports and accessor declarations. [Blender tests](../../tests/test_node_api.py) check every exported group's sockets, group reuse and wrapping of existing imports.
+- Blender reports an unconnected float grid input as a float socket and a connected one as a grid socket. Grid inputs allow both. Grid outputs such as `MaskGrid.o.inside_mask` expose the grid interface.
 
 For example, the output declarations on `MaskGrid` would look like this. The constructor and group builder are omitted here.
 

@@ -132,7 +132,7 @@ def test_switch_grid_source(tmp_path):
     import databpy as db
     import openvdb as vdb
     from nodebpy import TreeBuilder, geometry as g
-    from microscopynodes.min_nodes.geo_nodes.utilities.import_microscopy_volume import ImportMicroscopyVolume
+    from microscopynodes.nodes.geometry import ImportMultiscaleGrid
 
     path = tmp_path / "source.vdb"
     grid = vdb.FloatGrid()
@@ -149,7 +149,7 @@ def test_switch_grid_source(tmp_path):
         samples.data.vertices.add(41)
         db.store_named_attribute(samples, np.ones((42, 3), dtype="f4"), "position")
         with TreeBuilder.geometry("Test import source", arrange="simple") as tree:
-            source = ImportMicroscopyVolume(
+            source = ImportMultiscaleGrid(
                 template_str=str(path), include=True, holder=samples,
                 size_x=5, size_y=5, size_z=5,
                 channel_affine_matrix=g.CombineTransform().o.transform,

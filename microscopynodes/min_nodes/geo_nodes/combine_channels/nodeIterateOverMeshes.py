@@ -1,6 +1,11 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    BundleSocket, ClosureSocket, CustomGeometryGroup, FloatSocket, GeometrySocket,
+    SocketAccessor, StringSocketList,
+)
 from nodebpy.types import InputBundle, InputClosure
 
 
@@ -8,7 +13,25 @@ GROUP_NAME = "Iterate Over Meshes"
 
 
 class IterateOverMeshes(CustomGeometryGroup):
+    """Apply a closure to mesh entries in a bundle and collect the results."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        geometry_bundle: BundleSocket
+        closure: ClosureSocket
+
+    class _Outputs(SocketAccessor):
+        accumulated_geometry: GeometrySocket
+        accumulated_grid: FloatSocket
+        geometry_names: StringSocketList
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,

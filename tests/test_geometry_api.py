@@ -4,7 +4,7 @@ import pytest
 from nodebpy import geometry as g
 
 import microscopynodes as micn
-from microscopynodes import geometry as mg
+from microscopynodes.nodes import geometry as mg
 from microscopynodes.blender_state import streams
 from .test_dataset_state import sources
 

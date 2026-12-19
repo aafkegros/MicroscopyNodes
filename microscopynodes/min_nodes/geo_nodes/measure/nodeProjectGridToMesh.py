@@ -1,9 +1,15 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    BooleanSocket, CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket, IntegerSocket, MenuSocket,
+    ObjectSocket, SocketAccessor, StringSocket,
+)
 from nodebpy.types import (
     InputBoolean,
     InputFloat,
+    InputFloatGrid,
     InputGeometry,
     InputInteger,
     InputMenu,
@@ -23,11 +29,33 @@ DIRECTIONS = {
 
 
 class ProjectGridToMesh(CustomGeometryGroup):
+    """Average grid samples along mesh normals and store the result as an attribute."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid: FloatSocket | FloatSocketGrid
+        mesh: GeometrySocket
+        distance: FloatSocket
+        samples: IntegerSocket
+        direction: MenuSocket
+        name: StringSocket
+        mesh_parented_by_holder: BooleanSocket
+        holder: ObjectSocket
+
+    class _Outputs(SocketAccessor):
+        mesh: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,
-        grid: InputFloat = 0.0,
+        grid: InputFloat | InputFloatGrid = 0.0,
         mesh: InputGeometry = None,
         distance: InputFloat = 0.5,
         samples: InputInteger = 10,

@@ -1,6 +1,6 @@
 """Two source nodes, two derived grids, one shared material."""
 import microscopynodes as micn
-from microscopynodes import geometry as mg
+from microscopynodes.nodes import geometry as mg
 from sample import specimen
 
 ds = micn.add_image(

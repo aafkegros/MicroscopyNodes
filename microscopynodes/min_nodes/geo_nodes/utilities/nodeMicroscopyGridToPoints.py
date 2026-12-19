@@ -1,16 +1,33 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
-from nodebpy.types import InputFloat
+from nodebpy.builder import CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket, SocketAccessor
+from nodebpy.types import InputFloat, InputFloatGrid
 
 
 GROUP_NAME = "Microscopy Grid to Points"
 
 
 class MicroscopyGridToPoints(CustomGeometryGroup):
+    """Convert a microscopy grid to points."""
+
     _name = GROUP_NAME
 
-    def __init__(self, grid: InputFloat = 0.0):
+    class _Inputs(SocketAccessor):
+        grid: FloatSocket | FloatSocketGrid
+
+    class _Outputs(SocketAccessor):
+        geometry: GeometrySocket
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
+
+    def __init__(self, grid: InputFloat | InputFloatGrid = 0.0):
         super().__init__(Grid=grid)
 
     def _build_group(self, tree):

@@ -1,9 +1,15 @@
+from typing import TYPE_CHECKING
+
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import CustomGeometryGroup
+from nodebpy.builder import (
+    CollectionSocket, CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket,
+    MenuSocket, ObjectSocket, SocketAccessor,
+)
 from nodebpy.types import (
     InputCollection,
     InputFloat,
+    InputFloatGrid,
     InputGeometry,
     InputMenu,
     InputObject,
@@ -17,18 +23,41 @@ GROUP_NAME = "Mask Grid"
 
 
 class MaskGrid(CustomGeometryGroup):
+    """Split a grid into regions inside and outside the selected mask."""
+
     _name = GROUP_NAME
+
+    class _Inputs(SocketAccessor):
+        grid: FloatSocket | FloatSocketGrid
+        with_: MenuSocket
+        object: ObjectSocket
+        collection: CollectionSocket
+        mesh: GeometrySocket
+        holder: ObjectSocket
+        mask_resolution: FloatSocket
+        mask: FloatSocket | FloatSocketGrid
+
+    class _Outputs(SocketAccessor):
+        inside_mask: FloatSocketGrid
+        outside_mask: FloatSocketGrid
+
+    if TYPE_CHECKING:
+        @property
+        def i(self) -> _Inputs: ...
+
+        @property
+        def o(self) -> _Outputs: ...
 
     def __init__(
         self,
-        grid: InputFloat = 0.5,
+        grid: InputFloat | InputFloatGrid = 0.5,
         with_: InputMenu = "Object",
         object: InputObject = None,
         collection: InputCollection = None,
         mesh: InputGeometry = None,
         holder: InputObject = None,
         mask_resolution: InputFloat = 0.3,
-        mask: InputFloat = 0.0,
+        mask: InputFloat | InputFloatGrid = 0.0,
     ):
         super().__init__(
             **{
