@@ -6,7 +6,7 @@ from microscopynodes.file_to_array import *
 from microscopynodes.handle_blender_structs.min_keys import min_keys
 from microscopynodes.handle_blender_structs.node_handling import get_socket, set_modifier_input_socket
 import microscopynodes
-from microscopynodes.blender_state import Dataset, Scene
+from microscopynodes.blender_state import DatasetState, Scene
 from microscopynodes.ui.preferences import addon_preferences
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
@@ -91,7 +91,7 @@ def prep_load(arrtype=None):
 def do_load():
     dataset_model = parse_blender_ui()
     Scene.from_blender_ui()
-    dataset = Dataset(holder=bpy.context.scene.MiN_reload)
+    dataset = DatasetState(holder=bpy.context.scene.MiN_reload)
     dataset.set_state(
         dataset_model,
         update_data=bpy.context.scene.MiN_update_data,
@@ -104,7 +104,7 @@ def do_load():
 def check_channels(dataset_model, test_render=True):
     img1 = None
     holder = bpy.context.scene.MiN_reload
-    dataset = Dataset(holder=holder)
+    dataset = DatasetState(holder=holder)
     if test_render:
         img1 = quick_render('1')
         dataset.axes.object.hide_render = True

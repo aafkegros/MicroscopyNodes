@@ -19,12 +19,12 @@ Python factories → DatasetModel ────────────┴→ val
 Python with ds.volume() as volume ──────→ same graph and shader operations
 ```
 
-Use the existing Pydantic models as the input contract. Keep the existing internal Blender dataset state behind the public `min.Dataset` handle initially. Internal callers currently use `None` to detect absent objects. Public handles always exist, expose `.exists` and resolve the current backing object on demand. Share one state per holder and invalidate stale references on undo, deletion or file load.
+Use the existing Pydantic models as the input contract. The public `min.Dataset` handle wraps the internal `DatasetState` in [blender_state/dataset.py](../../microscopynodes/blender_state/dataset.py). Internal callers currently use `None` to detect absent objects. Public handles always exist, expose `.exists` and resolve the current backing object on demand. Share one state per holder and invalidate stale references on undo, deletion or file load.
 
 | Internal hook | Responsibility | Callers |
 | --- | --- | --- |
 | `build_request` | Snapshot model, target scene and holder, update flags and explicit scene options. Validate without mutating the scene. | Python load, GUI load and reload |
-| `build_channel_request` | Validate a single new or disabled source against the live model and identify which channel needs preparation. | Internal `Dataset.add_channel` |
+| `build_channel_request` | Validate a single new or disabled source against the live model and identify which channel needs preparation. | Internal `DatasetState.add_channel` |
 | `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
 | `ensure_representation`, `bind_source` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | Default recipes and edit contexts |
@@ -36,7 +36,7 @@ The GUI owns panel state, progress, redraw, error display, cancellation, selecti
 
 ### 1. Capture current behavior and extract the import pipeline
 
-Implemented internally in [import_pipeline.py](../../microscopynodes/blender_state/import_pipeline.py). The [integration tests](../../tests/test_import_pipeline.py) exercise the boundary. The public factories remain part of phase 2.
+Implemented internally in [import_pipeline.py](../../microscopynodes/blender_state/import_pipeline.py). The [integration tests](../../tests/test_import_pipeline.py) exercise the boundary.
 
 For a validated dataset model, `run_import(build_request(model))` prepares and applies the import synchronously. A GUI reload passes an explicit holder and update flags. The modal operator calls `prepare_data(request, modal=True)`, polls the returned job until ready and calls `apply_import(job)` once. Always close an abandoned job to release its worker or staged RAM read. Direct callers receive the dataset and retain their Blender selection and panel reload target.
 
@@ -59,6 +59,8 @@ Keep the live dataset returned by the import. Reconstructing the model from a ho
 - Test cancellation, worker failure, a deleted target and changing panel selections mid-load. Keep the previous stream and reload metadata until the replacement succeeds. Settings-only refresh must work offline without touching the cache. Neither update flag set is a no-op.
 
 ### 2. Ship the first shared file workflow
+
+Implemented in [file options](../../microscopynodes/file_to_array/options.py) and the [public API](../../microscopynodes/api/). The [file API tests](../../tests/test_file_api.py) cover placement, level selection, cache locations and model edits. The [operator parity test](../../tests/test_import_pipeline.py) compares both operators with `min.load`. Public bundles expose the existing default connections. Graph editing and `visualize=False` follow in phase 4.
 
 - Move file option discovery, default selection, calibration, naming and cache path resolution out of scene-dependent helpers. Pass preferences and overrides explicitly. Let the GUI adapter and `DatasetModel.from_file` consume the same reader results. Preserve existing reader affines unless calibration was explicitly changed.
 - Expose `min.open`, `min.load`, native model types and `Scene.current()`. Return a public dataset handle with read access to existing representations. Add editing in step 4. Keep reader and worker imports free of registration side effects. Preserve an explicit scene scale on the first load. Test auto placement, µm to Blender meters, static options, dynamic RAM and all file cache locations.

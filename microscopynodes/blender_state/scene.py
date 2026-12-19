@@ -5,12 +5,15 @@ import bpy
 from ..data_model import SceneModel
 
 
-class Scene():
-    # wraps the blender scene and can hold Microscopy Nodes Datasets
-    # This is essentially a placeholder for a more developed Scene Object that actually knows of its data
+class Scene:
+    """Live scene-wide placement controls shared by microscopy datasets."""
+
+    @classmethod
+    def current(cls) -> "Scene":
+        return cls(bpy.context.scene)
+
     def __init__(self, scene=None, overwrite_background_color=False, overwrite_render_settings=False):
         self.scene = scene or bpy.context.scene # TODO catch uninitialized scene
-        self.set_auto_scale_if_empty()
 
         if overwrite_background_color:
             set_background_color()
@@ -37,20 +40,16 @@ class Scene():
         set_render_settings()
         return
 
-    def set_auto_scale_if_empty(self):
-        from ..handle_blender_structs.dependent_props import poll_holder
-        from ..handle_blender_structs.units import AUTO_IMPORT_SCALE
-
-        has_holder = any(poll_holder(self.scene, obj) for obj in self.scene.objects)
-        if not has_holder:
-            self.scene.MiN_import_scale = AUTO_IMPORT_SCALE
-
     @property
-    def import_scale(self):
+    def import_scale(self) -> str:
         return self.scene.MiN_import_scale
 
+    @import_scale.setter
+    def import_scale(self, value: str):
+        self.scene.MiN_import_scale = value
+
     @property
-    def output_scale(self):
+    def output_scale(self) -> float:
         return SceneModel.output_scale_value(self.import_scale)
 
     @property

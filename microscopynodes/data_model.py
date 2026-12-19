@@ -1,3 +1,4 @@
+from os import PathLike
 from typing import Annotated, Tuple, List, Dict, Any, Literal
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 import numpy as np
@@ -67,7 +68,13 @@ def _validate_axis_order(value, allowed, field_name):
     return value
 
 
+CacheOption = Literal["IN_RAM", "TEMPORARY", "PATH", "WITH_PROJECT"]
+Resolution = int | Literal["dynamic"]
+FilePath = str | PathLike[str]
+
+
 class ChannelDataModel(BaseModel):
+    """Lazy source data, frame range and XYZ affine in physical units."""
     dataset_resolution: int # currently static resolution identifier 
 
     ix: int # channel index in the original array used as unique identifier for the dataset TODO abstract this inot the ix in the dataset?
@@ -82,6 +89,7 @@ class ChannelDataModel(BaseModel):
     source: str  # URI of the data
     internal_path: str | None = None # path inside container sources such as zarr
     min_rescale_xyz: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    _source_levels: tuple = PrivateAttr(default=())
     _source_chunk_bytes: int = PrivateAttr(default=0)
     _source_array_cache: Any = PrivateAttr(default=None)
     _data_cache: Any = PrivateAttr(default=None) # check if necessary?
@@ -246,6 +254,7 @@ class ChannelDataModel(BaseModel):
 
 
 class ChannelVizModel(BaseModel):
+    """Default representations and material settings for one channel."""
     ix: int = 0 
     name: str | None = None
     volume: bool = True
@@ -279,6 +288,20 @@ class ChannelVizModel(BaseModel):
         return data
 
 class ChannelModel(BaseModel):
+    """A source channel, its visualization defaults and prepared imports."""
+
+    @classmethod
+    def from_file(cls, path: FilePath, *, channel: int = 0, name: str | None = None,
+                  resolution: int | None = None, axes_order: str | None = None) -> "ChannelModel":
+        """Select a zero-based source channel for use in a dataset."""
+        model = DatasetModel.from_file(path, resolution=resolution, axes_order=axes_order)
+        if not 0 <= channel < len(model.channels):
+            raise ValueError(f"No channel {channel} in {path}")
+        result = model.channels[channel]
+        if name is not None:
+            result.viz.name = validate_channel_name(name)
+        return result
+
     data: ChannelDataModel
     viz: ChannelVizModel
     source_name: str | None = None
@@ -327,10 +350,29 @@ class ChannelModel(BaseModel):
         )
 
 class DatasetModel(BaseModel):
+    """Editable import configuration. Loading it creates the Blender objects."""
+
+    @classmethod
+    def from_file(
+        cls, path: FilePath, *, resolution: Resolution | None = None,
+        cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
+        axes_order: str | None = None,
+    ) -> "DatasetModel":
+        """Read metadata and lazy levels using the same defaults as the GUI.
+
+        Resolution is a zero-based option index. RAM defaults to dynamic
+        sampling. File caches default to the last available static option.
+        """
+        from .file_to_array.options import from_file
+        from .ui.preferences import addon_preferences
+
+        return from_file(path, addon_preferences(), resolution=resolution, cache_option=cache_option,
+                         cache_path=cache_path, axes_order=axes_order)
+
     channels: Annotated[List[ChannelModel], Field(min_length=1)]
 
     name: str | None = None
-    cache_option: Literal["IN_RAM", "TEMPORARY", "PATH", "WITH_PROJECT"] = "IN_RAM"
+    cache_option: CacheOption = "IN_RAM"
     # User-selected root. ChannelModel.cache_path includes the dataset hash.
     cache_path: str = ""
     dynamic_scale: bool = False

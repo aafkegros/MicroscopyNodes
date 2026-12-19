@@ -5,7 +5,9 @@ from ..handle_blender_structs.node_handling import get_min_gn
 from .scene import Scene
 
 
-class Dataset():
+class DatasetState:
+    """Manage a dataset’s Blender objects and the model from its last successful data update."""
+
     def __init__(self, holder=None, dataset_model=None, scene=None):
         self.scene = scene if isinstance(scene, Scene) else Scene(scene=scene)
         self.model = None

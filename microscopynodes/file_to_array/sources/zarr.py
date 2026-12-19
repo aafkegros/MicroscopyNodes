@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 
 OME_ZARR_V_0_4_KWARGS = dict(dimension_separator="/", normalize_keys=False)
 OME_ZARR_V_0_1_KWARGS = dict(dimension_separator=".")
-MAX_LOGGED_ERROR_LENGTH = 160
 
 
 class OmeZarrLoadError(ValueError):
@@ -80,19 +79,7 @@ class ZarrLoader:
         ]
 
     def metadata(self, input_file):
-        try:
-            file_globals, options = self.parse_zattrs(input_file)
-        except OmeZarrLoadError as e:
-            from ...handle_blender_structs.progress_handling import log
-
-            print(f"Could not load OME-Zarr: {e}")
-            log(_shortened(str(e)))
-            return {
-                "axes_order": "",
-                "unit": None,
-                "ch_names": [],
-                "options": [],
-            }
+        file_globals, options = self.parse_zattrs(input_file)
         return {
             **file_globals,
             "options": options,
@@ -193,12 +180,6 @@ def _in_unit_of_first_axis(scale: cs.Scale, space_axes):
         return scale.with_unit_converted({axis: scale.unit[space_axes[0]] for axis in space_axes})
     except ValueError:
         return scale
-
-
-def _shortened(message):
-    if len(message) <= MAX_LOGGED_ERROR_LENGTH:
-        return message
-    return message[:MAX_LOGGED_ERROR_LENGTH].rstrip() + "…"
 
 
 def append_uri(uri, append):

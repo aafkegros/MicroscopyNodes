@@ -10,13 +10,10 @@ DEFAULT_RESCALE_VECTORS = (
 )
 
 
-def with_default_rescalings(dataset_models):
+def with_default_rescalings(dataset_models, *, trigger_gib=1.0):
     if not dataset_models:
         return []
 
-    from ..ui.preferences import addon_preferences
-
-    trigger_gib = getattr(addon_preferences(), "rescale_trigger_gib", 1.0)
     source_dataset = dataset_models[-1]
     if _dataset_size_gib(source_dataset) <= trigger_gib:
         return dataset_models
@@ -77,8 +74,7 @@ def _rescale_channel(channel_model, rescale_xyz, dataset_resolution):
 
 def _rescale_affine(affine, rescale_xyz):
     matrix = np.array(affine, dtype=float)
-    for ix, factor in enumerate(rescale_xyz):
-        matrix[ix, ix] *= float(factor)
+    matrix[:3, :3] *= rescale_xyz
     return matrix.tolist()
 
 

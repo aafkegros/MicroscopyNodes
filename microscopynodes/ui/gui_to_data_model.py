@@ -1,14 +1,13 @@
 import bpy
-from pathlib import Path
-from ..io.generate import channel_cache_path
 
+from ..data_model import ChannelModel
+from ..file_to_array import dataset_options, selected_dataset_model
+from ..file_to_array.arrayoptions import DYNAMIC, selected_index
+from ..file_to_array.options import file_model, resolve_cache, select_channel
 from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
-from ..file_to_array import channel_data_model
-from ..file_to_array.arrayoptions import DYNAMIC
+from ..io.generate import channel_cache_path
 from .preferences import addon_preferences
 
-from typing import List
-from ..data_model import DatasetModel, ChannelModel
 
 def parse_blender_ui():
     scn = bpy.context.scene
@@ -18,23 +17,19 @@ def parse_blender_ui():
         scn.MiN_update_settings = True
 
     channels = parse_channellist()
-    name = Path(scn.MiN_input_file).name
-
-    # Build DatasetModel
-    scene_model = DatasetModel(
-        name=name,
-        cache_option=scn.MiN_cache_option,
+    scene_model = file_model(
+        scn.MiN_input_file, channels, addon_preferences(),
+        cache_option=scn.MiN_cache_option, cache_path=scn.MiN_cache_path,
         dynamic_scale=scn.MiN_selected_array_option == DYNAMIC,
-        cache_path=scn.MiN_cache_path if scn.MiN_cache_option == "PATH" else "",
-        channels=channels,
-        slice_cube_mode=addon_preferences().slice_cube_mode,
     )
+    if scn.MiN_update_data:
+        resolve_cache(scene_model)
     if (scn.MiN_update_data and scn.MiN_load_with_mask and scn.MiN_reload is not None
             and scene_model.cache_option != "IN_RAM"):
-        from ..blender_state import Dataset
+        from ..blender_state import DatasetState
 
         infer_visibility_to_channel_data(
-            Dataset(holder=scn.MiN_reload),
+            DatasetState(holder=scn.MiN_reload),
             scene_model,
         )
     return scene_model
@@ -52,36 +47,38 @@ def infer_visibility_to_channel_data(dataset, dataset_model):
 # --- Channel Model Construction --------------------------------
 # ----------------------------------------------------------------
 
-def parse_channellist() -> List[ChannelModel]:
+def parse_channellist() -> list[ChannelModel]:
     channel_models = []
     scn = bpy.context.scene
     if not scn.MiN_update_data and scn.MiN_reload is not None:
         # Reuse cached metadata. A settings reload needs neither a writable
         # cache location nor a fresh connection to the source.
-        from ..file_to_array import selected_dataset_model
         model = selected_dataset_model(cached_only=True)
         if model is None:
             raise ValueError("No cached channel metadata. Select the input again before updating settings.")
         return [model.channels[ch.ix].model_copy(update={"viz": ch.to_channelviz()})
                 for ch in scn.MiN_channelList]
 
+    spacing = (scn.MiN_x_size, scn.MiN_y_size, scn.MiN_z_size)
+    displayed = scn.get("_MiN_displayed_spacing", (None,) * 3)
     shared_data = {
-        "unit": scn.MiN_unit,
-        "pixel_size": (scn.MiN_x_size, scn.MiN_y_size, scn.MiN_z_size),
+        "pixel_size": tuple(size if size != old else None for size, old in zip(spacing, displayed)),
         "frame_start": scn.MiN_load_start_frame,
         "frame_end": scn.MiN_load_end_frame,
     }
-    cache_dir = get_cache_dir()
+    if scn.MiN_unit != scn.get("_MiN_displayed_unit"):
+        shared_data["unit"] = scn.MiN_unit
+    options = dataset_options()
+    index = selected_index(scn, len(options))
     for ch_desc in scn.MiN_channelList:
-        viz = ch_desc.to_channelviz()
-        channel_models.append(ChannelModel(
-            cache_path=cache_dir,
-            force_remaking_files=scn.MiN_remake,
-            data=channel_data_model(viz.ix, bpy.context.scene.MiN_axes_order, **shared_data),
-            viz=viz,
-        ))
+        channel = select_channel(
+            options, index, ch_desc.ix, cache_option=scn.MiN_cache_option,
+            axes_order=scn.MiN_axes_order, **shared_data,
+        )
+        channel.viz = ch_desc.to_channelviz()
+        channel.force_remaking_files = scn.MiN_remake
+        channel_models.append(channel)
     return channel_models
-
 
 
 def get_cache_dir():

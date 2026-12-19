@@ -8,7 +8,7 @@ from mathutils import Matrix
 
 from ..blender_objects.holder import Holder
 from ..blender_objects.base import apply_volume_metadata
-from ..file_to_array import dataset_options
+from ..file_to_array.options import read_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
 )
@@ -94,9 +94,11 @@ class ChannelStream:
         """Resolve this channel's levels, sharing discovery only within one source."""
         data = channel.data
         key = (data.source, data.source_axes_order or data.axes_order)
-        if key not in options_by_source:
-            options_by_source[key] = dataset_options(*key)
-        choices = [option.channels[data.ix].data for option in options_by_source[key]]
+        choices = data._source_levels
+        if not choices:
+            if key not in options_by_source:
+                options_by_source[key] = read_options(data.source, addon_preferences(), axes_order=key[1])
+            choices = [option.channels[data.ix].data for option in options_by_source[key]]
         stream = cls(channel, choices, dynamic)
         for level in [stream.static_level, *stream.levels]:
             level.source["slot"] = channel.slot
@@ -283,7 +285,7 @@ class StreamingDataset:
 
     def rebind(self):
         """Undo can replace every RNA reference, including the import nodes."""
-        from .dataset import Dataset
+        from .dataset import DatasetState
 
         scene = next((s for s in bpy.data.scenes if s.session_uid == self.scene_uid), None)
         if scene is None:
@@ -293,7 +295,7 @@ class StreamingDataset:
                 or holder.get("_MiN_cache_option") != "IN_RAM"):
             return False
         self.scene, self.holder, self.window = scene, holder, bpy.context.window
-        self._bind_nodes(Dataset(holder=holder, scene=scene))
+        self._bind_nodes(DatasetState(holder=holder, scene=scene))
         # The restored mesh and offsets may belong to a different view.
         for channel in self.channels:
             channel.pending = channel.last_view = channel.key = None

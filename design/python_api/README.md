@@ -1,6 +1,34 @@
-# Microscopy Nodes Python API prototype
+# Microscopy Nodes Python API
 
-This is a design for review. The examples describe future calls and the `.pyi` files provide editor completion. The installed extension does not implement these calls yet. Use `stubs/` as an editor type search path only. The examples use `min` as requested, which shadows Python's built-in `min()` in those modules.
+## Available in phase 2
+
+Run these calls on Blender’s main thread with Microscopy Nodes registered. The examples use the package name in a source checkout. For an installed extension, import its Blender module (for example, `import bl_ext.user_default.microscopynodes as min` if that is the repository and extension ID). The alias shadows Python’s built-in `min()`.
+
+Use `min.open(path)` for the default visualization. To inspect or change the configuration before creating Blender objects, use the two-step form below.
+
+```python
+import microscopynodes as min
+
+min.Scene.current().import_scale = "MICROMETER_SCALE"
+model = min.DatasetModel.from_file("experiment.ome.zarr", resolution=0)
+first = model.channels[0]
+first.viz.name = "DNA"
+first.viz.volume = True
+first.viz.surface = True
+ds = min.load(model)
+
+print(ds.channels["DNA"].data.affine)
+print(ds.volume.bundle["DNA"].grid, ds.surface.bundle["DNA"].mesh)
+print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
+```
+
+`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `min.load` snapshots edits and returns a live dataset. Use `min.ChannelModel.from_file(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `ChannelModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
+
+Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
+
+## Prototype scope
+
+The remaining sections and `.pyi` files also describe planned features, including `visualize=False`, empty datasets, geometry editing, shader branches and array adapters. Use `stubs/` only as an editor type search path for the prototype.
 
 See the [implementation plan](implementation.md) for the shared GUI and scripting hooks, migration sequence and acceptance tests.
 
@@ -79,7 +107,7 @@ A flat pair expands to stops `[(low, 0), (high, 1)]`. A list of pairs always des
 
 ## Scene, resolution and storage
 
-**Physical placement.** Set `min.Scene.current().import_scale` before loading or change `ds.scene.import_scale` afterward. Both access the same Blender scene property. Changing it affects all holders. Preserve explicit choices when the first holder is created, including when the existing Scene initializer would normally reset an empty scene to auto.
+**Physical placement.** Set `min.Scene.current().import_scale` before loading or change `ds.scene.import_scale` afterward. Both access the same Blender scene property. Changing it affects all holders. An explicit choice is preserved when the first holder is created.
 
 The affine maps voxel centers to physical coordinates in the channel unit. The holder applies `unit_in_meters / scene.output_scale` and scene placement. For 0.4 µm spacing, `"MICROMETER_SCALE"` (µm → m) produces 0.4 Blender meters, `"MICROMETER_DECIMETER_SCALE"` produces 0.04 and `"METER_SCALE"` produces 0.0000004. Auto uses the first nonempty physical bounds to target an extent of at most 10 Blender meters when a preset permits it. Adding data later keeps the resolved scale unless auto is explicitly selected again.
 

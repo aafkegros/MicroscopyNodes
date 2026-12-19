@@ -1,5 +1,7 @@
 import bpy
 
+from .options import default_resolution
+
 
 class ArrayOption(bpy.types.PropertyGroup):
     identifier: bpy.props.IntProperty()
@@ -62,9 +64,8 @@ DYNAMIC = "DYNAMIC"
 
 
 def default_scale(scene):
-    if scene.MiN_cache_option == "IN_RAM":
-        return DYNAMIC
-    return str(len(scene.MiN_array_options) - 1)
+    resolution = default_resolution(scene.MiN_cache_option, len(scene.MiN_array_options))
+    return DYNAMIC if resolution == "dynamic" else str(resolution)
 
 
 def selected_index(scene, count):

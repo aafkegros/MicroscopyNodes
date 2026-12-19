@@ -2,7 +2,7 @@
 
 DatasetModel describes what to load. prepare_data obtains the inputs that
 Blender's import nodes will use. apply_import selects the target and hands
-those inputs to Dataset.update_dataset, which builds or updates the live
+those inputs to DatasetState.update_dataset, which builds or updates the live
 Blender objects and connects their nodes.
 """
 from contextlib import contextmanager
@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ..data_model import ChannelModel, DatasetModel
+from ..data_model import ChannelModel, ChannelVizModel, DatasetModel
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..io.artifacts import GeneratedImportsModel
 from ..io.generate import channel_cache_path, generate_local_files
 from ..io.local_file_process import LocalFileProcess
-from .dataset import Dataset
+from .dataset import DatasetState
 from .scene import set_background_color, set_render_settings
 
 if TYPE_CHECKING:
@@ -53,11 +53,12 @@ def build_request(
         raise ValueError("A settings-only update requires a reload holder")
     channels = [ch.model_copy(update={
         "data": ch.data.model_copy(update={"affine": [row[:] for row in ch.data.affine]}),
-        "viz": ch.viz.model_copy(deep=True),
+        # Revalidate script edits. Deep-copying a Colormap loses categorical interpolation.
+        "viz": ChannelVizModel.model_validate(dict(ch.viz)),
         "generated": ch.generated.model_copy(deep=True),
     }) for ch in model.channels]
     request = ImportRequest(
-        model=model.model_copy(update={"channels": channels}), scene=context.scene, holder=holder,
+        model=DatasetModel(**{**dict(model), "channels": channels}), scene=context.scene, holder=holder,
         update_data=update_data, update_settings=update_settings,
         overwrite_background_color=overwrite_background_color,
         overwrite_render_settings=overwrite_render_settings,
@@ -66,7 +67,7 @@ def build_request(
     return request
 
 
-def build_channel_request(dataset: Dataset, channel: ChannelModel) -> ImportRequest:
+def build_channel_request(dataset: DatasetState, channel: ChannelModel) -> ImportRequest:
     """Request one new or previously disabled source, retaining all other bindings."""
     model = dataset.model
     if model is None or dataset.holder is None:
@@ -214,11 +215,11 @@ def _preserve_selection(context):
         layer.objects.active = active
 
 
-def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | None:
+def apply_import(job: ImportJob, *, context=None, dataset=None) -> DatasetState | None:
     """Apply a ready job once on Blender's main thread and return the live dataset.
 
     Revalidate the original target after any wait, apply scene-wide options
-    and delegate object and node changes to Dataset.update_dataset. On success
+    and delegate object and node changes to DatasetState.update_dataset. On success
     the dataset takes over the RAM stream. Call job.close() on failure.
     """
     if job.closed or not job.ready:
@@ -231,7 +232,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         return None
 
     if dataset is None:
-        dataset = Dataset(holder=request.holder, scene=request.scene)
+        dataset = DatasetState(holder=request.holder, scene=request.scene)
     elif (dataset.scene.scene != request.scene or
           (dataset.holder.object if dataset.holder else None) != request.holder):
         raise ValueError("The dataset does not match the prepared import target")
@@ -248,7 +249,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     return dataset
 
 
-def run_import(request: ImportRequest, *, context=None, dataset=None, pending_stream=None) -> Dataset | None:
+def run_import(request: ImportRequest, *, context=None, dataset=None, pending_stream=None) -> DatasetState | None:
     """Prepare and apply synchronously without selecting the dataset in the GUI."""
     job = prepare_data(request, context=context, pending_stream=pending_stream)
     try:

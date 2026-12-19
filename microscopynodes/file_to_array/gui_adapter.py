@@ -1,7 +1,8 @@
 import bpy
 
 from .arrayoptions import DYNAMIC, default_scale, selected_array_option, selected_index
-from .rescaling import with_default_rescalings
+from .options import calibrated_data, read_options
+from .sources.zarr import OmeZarrLoadError
 from .sources import Hdf5Loader, MrcLoader, Nd2Loader, get_loader
 from ..handle_blender_structs.progress_handling import log
 from ..handle_blender_structs.units import unit_name
@@ -20,6 +21,14 @@ def load_error_message(path, error):
     return str(error)
 
 
+def _report_reader_error(path, error):
+    if isinstance(error, OmeZarrLoadError):
+        message = str(error)
+        log(message if len(message) <= 160 else message[:160].rstrip() + "…")
+    else:
+        log(load_error_message(path, f"Error loading file: {error}"))
+
+
 def _is_syncing_path(scene):
     return bool(scene.get("_MiN_syncing_input_file", False))
 
@@ -29,10 +38,8 @@ def dataset_options(path=None, axes_order=None, refresh=False, metadata=None):
     cache_key = (path, axes_order)
     if not refresh and cache_key in _ACTIVE_OPTIONS:
         return _ACTIVE_OPTIONS[cache_key]
-    loader = get_loader(path)
-    if loader is None:
-        return []
-    return with_default_rescalings(loader.native_options(path, axes_order=axes_order, metadata=metadata))
+    from ..ui.preferences import addon_preferences
+    return read_options(path, addon_preferences(), axes_order=axes_order, metadata=metadata)
 
 
 def selected_dataset_model(*, cached_only=False):
@@ -46,8 +53,6 @@ def selected_dataset_model(*, cached_only=False):
 
 
 def change_path(self, context):
-    from ..ui.preferences import addon_preferences
-
     scn = context.scene
     _ACTIVE_OPTIONS.clear()
     # Keep an explicit reload target while changing the source. Clearing the
@@ -80,12 +85,11 @@ def change_path(self, context):
             options = dataset_options(path, metadata=metadata)
         except Exception as e:
             print(e)
-            log(load_error_message(scn.MiN_input_file, f"Error loading file: {e}"))
+            _report_reader_error(scn.MiN_input_file, e)
             return
         if not options:
             return
 
-        apply_import_defaults(options, addon_preferences(context))
         for model in options:
             for channel in model.channels:
                 if channel.data.ix in previous:
@@ -121,19 +125,7 @@ def channel_data_model(ch_ix, axes_order=None, *, pixel_size=None, **data_kwargs
     if dataset_model is None:
         return None
     channel_data = dataset_model.channels[ch_ix].data
-    data = channel_data.model_dump(by_alias=True)
-    data.update(data_kwargs)
-    if pixel_size is not None:
-        for axis, size in enumerate(pixel_size):
-            data["affine"][axis][axis] = float(size)
-    if axes_order is not None:
-        data["axes_order"] = axes_order.replace("c", "")
-        data["source_axes_order"] = axes_order
-    cache = channel_data._source_array_cache if data["source_axes_order"] == channel_data.source_axes_order else None
-    result = type(channel_data).model_validate(data, context={"source_array": cache})
-    if cache is not None:
-        result._source_chunk_bytes = channel_data._source_chunk_bytes
-    return result
+    return calibrated_data(channel_data, axes_order, pixel_size=pixel_size, **data_kwargs)
 
 
 def channel_data(ch_ix, axes_order=None):
@@ -145,8 +137,6 @@ def load_array(ch_dicts):
 
 
 def change_channel_ax(self, context):
-    from ..ui.preferences import addon_preferences
-
     scn = context.scene
     if _is_syncing_path(scn):
         return
@@ -163,7 +153,6 @@ def change_channel_ax(self, context):
             )
             if not options:
                 return
-            apply_import_defaults(options, addon_preferences(context))
             if was_valid:
                 for dataset_model in options:
                     _overwrite_channel_viz_from_scene(dataset_model, scn)
@@ -177,7 +166,7 @@ def change_channel_ax(self, context):
             )
         except Exception as e:
             print(e)
-            log(load_error_message(scn.MiN_input_file, f"Error loading file: {e}"))
+            _report_reader_error(scn.MiN_input_file, e)
             return
         scn.MiN_enable_ui = True
         log("")
@@ -198,12 +187,6 @@ def _fill_array_options(options, scene, axes_order_override=None):
         option.from_dataset(dataset_model, identifier=ix, axes_order=axes_order)
 
 
-def apply_import_defaults(dataset_models, preferences):
-    defaults = [channel.to_channelviz() for channel in preferences.channels]
-    for dataset_model in dataset_models:
-        dataset_model.apply_viz_defaults(defaults)
-
-
 def _apply_dataset_to_scene(dataset_model, scene, axes_order_override=None, *, keep_range=False):
     channel_data = dataset_model.channels[0].data
     axes_order = axes_order_override or _source_axes_order(dataset_model)
@@ -213,6 +196,10 @@ def _apply_dataset_to_scene(dataset_model, scene, axes_order_override=None, *, k
     scene.MiN_axes_order = axes_order
     scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size = channel_data.affine_matrix.diagonal()[:3]
     scene.MiN_unit = unit_name(channel_data.unit)
+    # Compare against Blender's displayed (rounded and possibly clamped)
+    # values so an untouched form never rewrites reader calibration.
+    scene["_MiN_displayed_spacing"] = [scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size]
+    scene["_MiN_displayed_unit"] = scene.MiN_unit
     scene.MiN_channel_nr = len(dataset_model.channels)
 
     t_max = max(selected.len_axis('t') - 1, 0) if selected is not None else 0

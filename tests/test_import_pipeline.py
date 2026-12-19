@@ -1,12 +1,13 @@
 """Integration boundaries shared by the GUI, background operator and Python."""
 from types import SimpleNamespace
 
+import microscopynodes as min
 import bpy
 import numpy as np
 import pytest
 import tifffile
 
-from microscopynodes.blender_state import Dataset, import_pipeline as pipeline, streams
+from microscopynodes.blender_state import DatasetState, import_pipeline as pipeline, streams
 from microscopynodes.handle_blender_structs.node_handling import get_modifier_input_socket, get_socket
 from microscopynodes.ui import ops
 from microscopynodes.ui.preferences import addon_preferences
@@ -73,12 +74,12 @@ def signature(dataset, model):
 def test_gui_background_and_direct_parity(scene):
     request = ops.gui_request(bpy.context)
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    expected = signature(Dataset(holder=scene.MiN_reload), request.model)
+    expected = signature(DatasetState(holder=scene.MiN_reload), request.model)
     assert expected[0] == (0, 1)
     scene.MiN_reload = None
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
     holder = scene.MiN_reload
-    assert signature(Dataset(holder=holder), request.model) == expected
+    assert signature(DatasetState(holder=holder), request.model) == expected
     active = bpy.context.active_object
     selected = set(bpy.context.selected_objects)
     direct = pipeline.run_import(request)
@@ -86,6 +87,26 @@ def test_gui_background_and_direct_parity(scene):
     assert set(bpy.context.selected_objects) == selected
     assert scene.MiN_reload == holder != direct.holder.object
     assert signature(direct, request.model) == expected
+
+    path = scene.MiN_input_file
+    scene.MiN_input_file = ""
+    scene.MiN_channelList.clear()
+    model = min.DatasetModel.from_file(path, cache_option="PATH", cache_path=scene.MiN_cache_path)
+    for channel in model.channels:
+        channel.viz.volume = channel.viz.surface = channel.data.ix == 0
+        channel.viz.labelmask = channel.data.ix == 1
+    ds = min.load(model)
+    assert signature(ds._state, ds.model) == expected
+    assert scene.MiN_reload is None and not scene.MiN_channelList
+    assert ds.model is not model
+    first, second = ds.channels
+    assert ds.volume.bundle[first].source is ds.channels[first]
+    assert ds.volume.bundle[first].visible
+    assert ds.volume.material == ds.volume.object.data.materials[0]
+    assert ds.volume.bundle_socket.node.id_data == ds.volume.node_tree
+    assert ds.volume.bundle[first].grid.node.id_data == ds.volume.node_tree
+    assert ds.surface.bundle[first].mesh.node.id_data == ds.surface.node_tree
+    assert ds.labelmask.bundle[second].mesh.node.id_data == ds.labelmask.node_tree
 
 
 def test_cache_hit_and_panel_changes(scene, monkeypatch):
@@ -168,7 +189,7 @@ def test_settings_only_offline(scene, monkeypatch):
     monkeypatch.setattr("microscopynodes.file_to_array.gui_adapter.dataset_options", unexpected)
     monkeypatch.setattr(pipeline, "generate_local_files", unexpected)
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    material = Dataset(holder=scene.MiN_reload).volume.object.data.materials[0]
+    material = DatasetState(holder=scene.MiN_reload).volume.object.data.materials[0]
     assert material.node_tree.nodes["[microscopy_shading_ch_id0]"].inputs["Emission / Scattering"].default_value == 1
 
 
