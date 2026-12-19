@@ -1,0 +1,1 @@
+"""Combine channels geometry groups."""

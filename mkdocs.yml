@@ -19,6 +19,7 @@ nav:
     - Split and animate subvolumes: tutorials/subvolumes.md
     - Surface modification: tutorials/surface_smoothing.md
   - Reference:
+    - Python node groups: node_reference.md
     - Objects and modifiers: tutorials/3_objects.md
     - Shading:
       - Overview: tutorials/4_shading.md

@@ -13,7 +13,7 @@ from ..handle_blender_structs.node_handling import expand_node_ui
 from ..handle_blender_structs.min_keys import min_keys
 from ..nodes.geometry import ActiveGridPositions
 from ..nodes import shader as ms
-from ..min_nodes.shader_nodes import set_color_ramp_from_ch
+from .colormap import set_color_ramp_from_ch
 
 
 class VolumeObject(_GridImport, ChannelObject):
@@ -192,4 +192,3 @@ def binned_statistic_sum(x, values, bins):
     sums = np.zeros(bins.size - 1, dtype=values.dtype)
     np.add.at(sums, bin_indices, values)  # sum values in each bin
     return sums
-    

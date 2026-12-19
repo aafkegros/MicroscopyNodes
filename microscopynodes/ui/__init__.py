@@ -3,6 +3,7 @@ try:
     from . import channel_list
     from . import panel
     from . import preferences
+    from . import node_menus
 except Exception as e:
     print(e)
     raise(e)

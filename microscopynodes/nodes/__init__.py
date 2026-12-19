@@ -2,3 +2,23 @@
 from . import geometry, shader
 
 __all__ = ["geometry", "shader"]
+
+
+# Include helper groups for lookup by Blender name, independently of menu visibility.
+GEOMETRY_GROUPS = {
+    cls._name: cls
+    for cls in (getattr(geometry, name) for name in geometry.__all__)
+    if cls not in (geometry.ClipFieldToBox, geometry.PackedVolume)
+}
+SHADER_GROUPS = {
+    cls._name: cls for cls in (
+        shader.NormalizeLuminance, shader.MicroscopyShading,
+        shader.FilterGeometryByAttribute, shader.SliceCube,
+    )
+}
+
+
+def node_group(name):
+    """Find or create a shared group definition by its Blender display name."""
+    group = GEOMETRY_GROUPS.get(name) or SHADER_GROUPS.get(name)
+    return group.create_group() if group is not None else None

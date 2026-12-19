@@ -2,7 +2,7 @@
 
 Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for what works now and which calls are proposals.
 
-The [node rewrite subplan](node_rewrite.md) tracks the migration of the GUI and Python builders to shared nodebpy classes.
+The [node rewrite subplan](node_rewrite.md) describes how the GUI and Python builders share nodebpy classes. The [Python node reference](../../docs/node_reference.md) is generated from their signatures and socket declarations when the documentation builds.
 
 ## File loading and live datasets
 
@@ -67,7 +67,7 @@ Multi-file progress and RAM status display separate lines for each source.
 
 ### Build a graph from a file
 
-Import microscopy groups from [`microscopynodes.nodes.geometry`](../../microscopynodes/nodes/geometry/__init__.py). The same classes are available through `micn.nodes.geometry`. The `micn.nodes.shader` namespace is reserved for the shader conversion. Keep using `micn.VolumeShader` and `micn.MeshShader` to configure channels.
+Import microscopy groups from [`microscopynodes.nodes.geometry`](../../microscopynodes/nodes/geometry/__init__.py). The same classes are available through `micn.nodes.geometry`. Use `micn.VolumeShader` and `micn.MeshShader` to configure channels.
 
 ```python
 import microscopynodes as micn
@@ -93,6 +93,25 @@ ds.volume.bundle["Outside"].visible = False
 - `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. An included duplicate keeps the shared buffer active even if it is disconnected. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
 
 Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. A handle from `Dataset.from_holder` can publish and replace derived outputs or reuse an unambiguous existing file binding. Adding new file sources to an existing calibrated holder still requires its original input configuration.
+
+### Build a shader group
+
+The [shader namespace](../../microscopynodes/nodes/shader/__init__.py) exposes the same nodes used to build the default materials. This example creates a standalone shader group with a single output. It does not modify a dataset.
+
+```python
+from microscopynodes.nodes import shader as ms
+from nodebpy import TreeBuilder
+
+with TreeBuilder.shader("Constant alpha example") as tree:
+    alpha = ms.VolumeAlpha(value=0.5, alpha_mode="Constant Alpha")
+    shading = ms.MicroscopyShading(
+        alpha=alpha.o.alpha,
+        alpha_intensity_coupling=alpha.o.alpha_intensity_coupling,
+    )
+    shading.o.shader >> tree.outputs.shader("Shader")
+```
+
+For multiple branches, use `ms.AddShaders(count=2, shaders=[a.o.shader, b.o.shader])`. The inputs are available by index, starting at `.i[0]`.
 
 ## Prototype scope
 
@@ -254,7 +273,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 | `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |
 | `ds.surface.bundle["Nucleus"].mesh` | Geometry feeding the named surface entry |
 
-**Import.** Resolve the channel's representation-specific generated artifact via `import_for`. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The returned [`ImportMicroscopyVolume`](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py) exposes the Blender instance through `.node`, its group definition through `.node_tree` and nodebpy sockets through `.i` and `.o`. For example, `raw.o.grid` and `raw.o["Grid"]` refer to the same output. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
+**Import.** Resolve the channel's representation-specific generated artifact via `import_for`. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The returned [`ImportMicroscopyVolume`](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) exposes the Blender instance through `.node`, its group definition through `.node_tree` and nodebpy sockets through `.i` and `.o`. For example, `raw.o.grid` and `raw.o["Grid"]` refer to the same output. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
 
 **Publish.** Open nodebpy on the existing tree without clearing it. Default construction applies the configured slice mode before publishing or converting to a surface. A custom build publishes exactly the supplied socket. Adding an entry connects it to Channel Bundle and creates its shader branch. Derived outputs require no dummy source, cache or histogram. An optional source supplies defaults. Without one use a native palette and 0–1 ramps and omit the histogram until measured. Explicit style values override defaults.
 

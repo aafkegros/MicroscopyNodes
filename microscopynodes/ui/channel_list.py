@@ -2,7 +2,6 @@ import bpy
 from bpy.types import UIList
 import os
 
-# from ..min_nodes.shader_nodes import draw_category_menus
 
 CMAP_ITEMS = [
     ("SINGLE_COLOR", "Single Color","Settable single color, will generate map from black to color" ,"MESH_PLANE", 0),
@@ -81,7 +80,7 @@ class ChannelDescriptor(bpy.types.PropertyGroup):
 
     def to_channelviz(self):
         from ..data_model import ChannelVizModel
-        from ..min_nodes.shader_nodes.handle_cmap import get_colormap
+        from ..blender_objects.colormap import get_colormap
         return ChannelVizModel(
             ix=self.ix,
             name=self.name,
@@ -117,7 +116,7 @@ class ChannelDescriptor(bpy.types.PropertyGroup):
                 self.single_color = lut[-1][:3]
 
     def _matching_cmap_enum(self, channelviz):
-        from ..min_nodes.shader_nodes.handle_cmap import get_colormap
+        from ..blender_objects.colormap import get_colormap
 
         target = channelviz.cmap.lut(8).tolist()
         for enum, cmap_name in CMAP_NAMES.items():

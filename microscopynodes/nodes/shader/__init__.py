@@ -1,13 +1,13 @@
 """Microscopy shader groups for use in nodebpy material trees."""
-from ...min_nodes.shader_nodes.nodeAddShaders import AddShaders
-from ...min_nodes.shader_nodes.nodeElementWiseCompare import ElementWiseCompare
-from ...min_nodes.shader_nodes.nodeFilterGeometryByAttribute import FilterGeometryByAttribute
-from ...min_nodes.shader_nodes.nodeIgnoreExtremes import IgnoreExtremes
-from ...min_nodes.shader_nodes.nodeMicroscopyShading import MicroscopyShading
-from ...min_nodes.shader_nodes.nodeNormalizeLuminance import NormalizeLuminance
-from ...min_nodes.shader_nodes.nodeRemapObjectID import RemapObjectID
-from ...min_nodes.shader_nodes.nodeSliceCube import SliceCube
-from ...min_nodes.shader_nodes.nodeVolumeAlpha import VolumeAlpha
+from .add_shaders import AddShaders
+from .element_wise_compare import ElementWiseCompare
+from .filter_geometry_by_attribute import FilterGeometryByAttribute
+from .ignore_extremes import IgnoreExtremes
+from .microscopy_shading import MicroscopyShading
+from .normalize_luminance import NormalizeLuminance
+from .remap_object_id import RemapObjectID
+from .slice_cube import SliceCube
+from .volume_alpha import VolumeAlpha
 
 __all__ = [
     "AddShaders",

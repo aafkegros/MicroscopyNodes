@@ -36,7 +36,7 @@ ds = micn.add_image(display, colormap="coolwarm", contrast_limits=stops)
 
 Zero sits at 0.25 of the input range. The contrast stops are `[(0.125, 0), (0.25, 0.5), (0.625, 1)]`. The middle stop maps zero to the neutral color. Values beyond the outer stops saturate. Set opacity independently if zero should disappear.
 
-**Open design question for phases 5–6.** A color ramp cannot recover lost intensity information. The current [grid group](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py) remaps and clamps before multiplying by the original maximum on its unnormalized path. That operation can lose the signed offset. [RAM scaling](../../microscopynodes/io/volume.py) can depend on the sampled view. Define a fixed physical range per source, carry gain and offset through both backends, and verify background and sparse voxels separately. Check the same values across frames and levels. Avoid scanning a lazy dataset unless requested.
+**Open design question for phases 5–6.** A color ramp cannot recover lost intensity information. The current [grid group](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) remaps and clamps before multiplying by the original maximum on its unnormalized path. That operation can lose the signed offset. [RAM scaling](../../microscopynodes/io/volume.py) can depend on the sampled view. Define a fixed physical range per source, carry gain and offset through both backends, and verify background and sparse voxels separately. Check the same values across frames and levels. Avoid scanning a lazy dataset unless requested.
 
 ## 2. Processed overlay
 
@@ -61,7 +61,7 @@ from em import open_em
 ds = open_em("tomogram.mrc", density=0.5)
 ```
 
-[open_em](examples/em.py) uses the first channel, a black-to-white palette, scattering and the existing [Constant Alpha mode](../../microscopynodes/min_nodes/shader_nodes/nodeVolumeAlpha.py). Constant density applies **inside** the alpha limits. The group clips the endpoints. Light the scene for scattering. Check that empty space stays clear and two in-range intensities differ in brightness at equal density.
+[open_em](examples/em.py) uses the first channel, a black-to-white palette, scattering and the existing [Constant Alpha mode](../../microscopynodes/nodes/shader/volume_alpha.py). Constant density applies **inside** the alpha limits. The group clips the endpoints. Light the scene for scattering. Check that empty space stays clear and two in-range intensities differ in brightness at equal density.
 
 For phase 6, offer an explicit EM preset shared with the GUI. A file extension alone cannot distinguish a tomogram from a probability map. Keep the ordinary open defaults. Replace the helper’s dependency on the current managed node name with a branch handle when available.
 
@@ -75,7 +75,7 @@ ds = micn.Dataset.from_holder(bpy.context.active_object)
 means = object_means(ds.labelmask.object, ids="oid", signal="signal_mean")
 ```
 
-This works on a prepared mesh. Start with the [projection recipe](examples/projection.py) for the planned editor syntax. The current [projection group](../../microscopynodes/min_nodes/geo_nodes/measure/nodeProjectGridToMesh.py) averages samples along each point normal. For labels, retain the [imported instance ID](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_meshes.py), realize instances and ensure `oid` and `signal_mean` reach the final mesh as integer and float point attributes. A plain isosurface needs a separate connected-component or label assignment. Restrict the input to one label source if IDs repeat.
+This works on a prepared mesh. Start with the [projection recipe](examples/projection.py) for the planned editor syntax. The current [projection group](../../microscopynodes/nodes/geometry/measure/project_grid_to_mesh.py) averages samples along each point normal. For labels, retain the [imported instance ID](../../microscopynodes/nodes/geometry/utilities/import_microscopy_meshes.py), realize instances and ensure `oid` and `signal_mean` reach the final mesh as integer and float point attributes. A plain isosurface needs a separate connected-component or label assignment. Restrict the input to one label source if IDs repeat.
 
 [object_means](examples/evaluated.py) reads the [evaluated mesh](https://docs.blender.org/api/current/bpy.types.Object.html#bpy.types.Object.to_mesh), skips nonfinite samples and releases temporary geometry. It returns an unweighted vertex mean per ID. Remeshing can change that statistic. For an area mean, weight triangle means by world-space area. For voxel statistics, measure the original image with its label array. Record frame, level, units and any normalization. Check IDs 2 and 8 with expected means 1.5 and 5.5.
 

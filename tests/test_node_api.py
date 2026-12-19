@@ -11,8 +11,10 @@ from nodebpy.builder import (
 
 import microscopynodes as micn
 from microscopynodes.handle_blender_structs.node_handling import insert_slicing, remove_slicing
-from microscopynodes.min_nodes import geo_nodes, node_group, shader_nodes
+from microscopynodes.nodes import SHADER_GROUPS, node_group
 from microscopynodes.nodes import geometry as mg, shader as ms
+from microscopynodes.ui import node_menus
+from microscopynodes.ui.node_menus import geometry as menus
 from .test_dataset_state import sources
 
 
@@ -25,6 +27,7 @@ def test_native_socket_interfaces(namespace, builder, base):
     with builder("Microscopy socket interfaces", arrange=None):
         for name in namespace.__all__:
             group = getattr(namespace, name)
+            assert group.__module__.startswith(namespace.__name__ + ".")
             assert issubclass(group, base)
             node = group(None, 0, (1, 1, 1), "data") if group is mg.PackedVolume else group()
             assert node.node_tree == group.create_group()
@@ -100,6 +103,29 @@ def test_reject_incompatible_import(sources):
     assert raw.node_tree == mg.MaskGrid.create_group()
 
 
+def test_node_menu_registration():
+    for cls in node_menus.CLASSES:
+        assert cls.is_registered, cls.__name__
+        assert micn.all_classes.count(cls) == 1
+    for name in ("add_geometry_node_group", "add_empty_channel", "add_lut",
+                 "replace_lut", "reverse_lut", "add_pixel_intensities_lut"):
+        assert getattr(bpy.ops.microscopynodes, name).get_rna_type()
+
+    rows = []
+    menu = SimpleNamespace(layout=SimpleNamespace(
+        menu=lambda identifier, **kwargs: rows.append(identifier),
+        operator=lambda identifier, **kwargs: rows.append(identifier),
+    ))
+    menus.MIN_MT_GEOMETRY_NODES_ADD.draw(menu, None)
+    assert rows == [
+        "MIN_MT_COMBINE_CHANNELS_ADD", "MIN_MT_MASKING_ADD", "MIN_MT_ANNOTATION_ADD",
+        "MIN_MT_CMAP_ADD", "MIN_MT_MEASURE_ADD", "MIN_MT_PROCESS_ADD", "MIN_MT_UTILITIES_ADD",
+    ]
+    rows.clear()
+    node_menus.shader.MIN_MT_SHADER_NODES_ADD.draw(menu, None)
+    assert rows == ["microscopynodes.add_empty_channel", "MIN_MT_CMAP_ADD"]
+
+
 def test_geometry_menu_and_lookup():
     # Capture the menu operators without needing a visible Blender node editor.
     rows = []
@@ -110,23 +136,23 @@ def test_geometry_menu_and_lookup():
         return row
 
     menu = SimpleNamespace(layout=SimpleNamespace(operator=operator))
-    for category in (geo_nodes.annotation, geo_nodes.combine_channels, geo_nodes.masking,
-                     geo_nodes.measure, geo_nodes.process, geo_nodes.utilities):
+    for category in menus.CATEGORIES:
+        menu.groups = category.groups
         rows.clear()
-        category.CLASSES[0].draw(menu, None)
+        category.draw(menu, None)
         groups = [row for row in rows if row.identifier == "microscopynodes.add_geometry_node_group"]
-        assert [row.text for row in groups] == [group._name for group in category.MENU_GROUPS]
-        for row, group in zip(groups, category.MENU_GROUPS):
+        assert [row.text for row in groups] == [group._name for group in category.groups]
+        for row, group in zip(groups, category.groups):
             assert row.node_name == row.text
             assert node_group(row.node_name) == group.create_group()
-    assert [g._name for g in geo_nodes.annotation.MENU_GROUPS] == [
+    assert [g._name for g in menus.MIN_MT_ANNOTATION_ADD.groups] == [
         "Scale Grid", "Scale Bar (dynamic)", "Scale Bar (Rigid)", "Time Annotation",
         "Align Text To Active Camera",
     ]
-    assert mg.MicroscopyGridToPoints not in geo_nodes.utilities.MENU_GROUPS
+    assert mg.MicroscopyGridToPoints not in menus.MIN_MT_UTILITIES_ADD.groups
     for group in (mg.GridVerts, mg.ScaleBox, mg.Crosshatch, mg.HolderBundleInputs, mg.MicroscopyGridToPoints):
         assert node_group(group._name) == group.create_group()
-    for name, group in shader_nodes.NODE_GROUPS.items():
+    for name, group in SHADER_GROUPS.items():
         assert node_group(name) == group.create_group()
     assert node_group("Unknown group") is None
 

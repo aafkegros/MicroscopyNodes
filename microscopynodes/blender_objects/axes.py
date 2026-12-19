@@ -5,7 +5,7 @@ import numpy as np
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import set_modifier_input
 from ..nodes.geometry import Crosshatch, ScaleGrid
-from ..min_nodes.geo_nodes.annotation.nodeScaleBox import AXIS_ITEM_NAMES
+from ..nodes.geometry.annotation.scale_box import AXIS_ITEM_NAMES
 from .base import MiNObject
 
 

@@ -1,6 +1,6 @@
 # Node rewrite subplan
 
-**Status — part 1 implemented, parts 2–4 planned.** This work supports phases 4 and 6 of the [Python API implementation plan](implementation.md). Keep the GUI usable after each change. Use the existing nodebpy dependency without modifying it.
+**Status — all four parts implemented.** This work supports phases 4 and 6 of the [Python API implementation plan](implementation.md). Keep the GUI usable after each change. Use the existing nodebpy dependency without modifying it.
 
 ## What a script should look like
 
@@ -27,7 +27,7 @@ with ds.surface() as surface:
     surface.add_channel("Nuclear surface", mesh=mesh.o.mesh)
 ```
 
-The imports also work as `micn.nodes.geometry.MaskGrid` and, once part 3 lands, `micn.nodes.shader.MicroscopyShading`. Users can mix microscopy groups and ordinary nodebpy nodes in any compatible tree. A dataset is only needed for managed operations such as source registration, streaming and publishing channels.
+The imports also work as `micn.nodes.geometry.MaskGrid` and `micn.nodes.shader.MicroscopyShading`. Users can mix microscopy groups and ordinary nodebpy nodes in any compatible tree. A dataset is only needed for managed operations such as source registration, streaming and publishing channels.
 
 ## One class, three operations
 
@@ -45,10 +45,10 @@ The [representation editing session](../../microscopynodes/blender_objects/editi
 
 ### 1. Expose the native classes and type their sockets
 
-The [geometry namespace](../../microscopynodes/nodes/geometry/__init__.py) exports all 30 existing `CustomGeometryGroup` classes from their original files. The [shader namespace](../../microscopynodes/nodes/shader/__init__.py) is empty until part 3.
+The [geometry namespace](../../microscopynodes/nodes/geometry/__init__.py) exports 34 `CustomGeometryGroup` classes. The [shader namespace](../../microscopynodes/nodes/shader/__init__.py) exports nine `CustomShaderGroup` classes.
 
-- [MaskGrid](../../microscopynodes/min_nodes/geo_nodes/masking/nodeMaskGrid.py), [ProjectGridToMesh](../../microscopynodes/min_nodes/geo_nodes/measure/nodeProjectGridToMesh.py) and the other groups declare typed inputs and outputs on the class. Runtime access uses nodebpy's named and indexed lookup.
-- `import_grid()` returns [ImportMicroscopyVolume](../../microscopynodes/min_nodes/geo_nodes/utilities/import_microscopy_volume.py). The Blender group is named `Import Microscopy Volume` and retains its socket interface. The separate top-level wrappers and duplicate output stubs have been removed.
+- [MaskGrid](../../microscopynodes/nodes/geometry/masking/mask_grid.py), [ProjectGridToMesh](../../microscopynodes/nodes/geometry/measure/project_grid_to_mesh.py) and the other groups declare typed inputs and outputs on the class. Runtime access uses nodebpy's named and indexed lookup.
+- `import_grid()` returns [ImportMicroscopyVolume](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py). The Blender group is named `Import Microscopy Volume` and retains its socket interface. The separate top-level wrappers and duplicate output stubs have been removed.
 - [Type checks](check_types.py) use the native declarations. [Contract checks](check_contract.py) verify the exports and accessor declarations. [Blender tests](../../tests/test_node_api.py) check every exported group's sockets, group reuse and wrapping of existing imports.
 - Blender reports an unconnected float grid input as a float socket and a connected one as a grid socket. Grid inputs allow both. Grid outputs such as `MaskGrid.o.inside_mask` expose the grid interface.
 
@@ -80,16 +80,15 @@ If public wrapping becomes useful, expose a small local `from_node()` mixin shar
 
 ### 2. Consolidate geometry group construction and GUI imports
 
-The current [geometry library](../../microscopynodes/min_nodes/geo_nodes/) already contains 30 `CustomGeometryGroup` classes. Many have a separate build function and a second function that finds or creates the Blender tree.
+The [geometry library](../../microscopynodes/nodes/geometry/) uses nodebpy classes throughout, including Crosshatch, Grid Verts, Scale Grid and Scale Box. Each class defines its interface and builds its graph in `_build_group`.
 
-- Move each group's construction into `_build_group(self, tree)` where practical. Retain helpers shared by multiple groups. Convert the remaining procedural groups, including Crosshatch, Grid Verts, Scale and Scale Box.
-- Replace redundant lookups and `*_node_group()` calls with the class's public `create_group()`. Preserve any existing interface checks, layout settings and migration logic that go beyond lookup by name.
-- Let the GUI and [default representation builders](../../microscopynodes/blender_objects/base.py) obtain the same definitions. Existing bpy code can assign `node.node_tree = mg.MaskGrid.create_group()` without entering a nodebpy context.
-- Keep menu categories and ordering explicit. Store classes in each menu category, derive display names from the definitions and let the operator call the selected class's `create_group()`. Keep internal utility groups out of the menu unless intentionally exposed.
+- The Add menu stores classes in explicit category order. The operator uses `create_group()` to supply the definition for Blender's interactive placement tool. Internal utilities stay out of the menu.
+- The [representation builders](../../microscopynodes/blender_objects/base.py) open a nodebpy context on the live tree. They instantiate groups directly, for example `mg.MaskMesh(mesh=source, with_="Box")`. When appending a branch, they disable layout and input splitting so existing paths stay in place.
+- The holder modifier keeps its saved interface migration for animated Frame inputs. Packed and ordinary holders use separate internal definitions. A data reload can replace a legacy import definition on the existing node.
 
 ### 3. Convert the shader groups
 
-Convert the [shader builders](../../microscopynodes/min_nodes/shader_nodes/) to `CustomShaderGroup` classes. Start with fixed interfaces such as Normalize Luminance and Volume Alpha. Preserve the existing Microscopy Shading interface check for Emission / Scattering. A builder can use `tree.tree` for existing bpy construction code during migration.
+The [shader groups](../../microscopynodes/nodes/shader/) use the same nodebpy construction pattern. [Volume](../../microscopynodes/blender_objects/volume.py), mesh and labelmask materials create their branches directly inside `TreeBuilder.shader`. Node names, frame membership, channel slots and links are read from Blender.
 
 | Special case | Required behavior |
 | --- | --- |
@@ -97,13 +96,15 @@ Convert the [shader builders](../../microscopynodes/min_nodes/shader_nodes/) to 
 | Element-wise Compare | Select the correct definition for each operation and reuse it across instances. |
 | Saved materials | Preserve group names, socket identifiers, defaults, frame associations, linked inputs and keyframes. |
 
-The pinned `create_group()` accepts no variant arguments and bypasses the instance constructor. Choose a small class-level variant factory or explicit subclasses for parameterized groups. Verify that direct construction and GUI lookup select the same definition for each variant.
+The two parameterized classes accept the same variant key for insertion and definition lookup. For example, `ms.AddShaders(count=2, shaders=[a, b])` inserts an instance of `ms.AddShaders.create_group(2)`. Likewise `ms.ElementWiseCompare("GREATER_THAN")` selects the definition returned by `ms.ElementWiseCompare.create_group("GREATER_THAN")`.
+
+When growing Add Shaders, the existing node receives the larger definition so its links survive. Incompatible legacy Microscopy Shading, Normalize Luminance and Volume Transparency definitions stay attached to existing users. New nodes reuse a compatible sibling or build one alongside the old group. Fresh definitions use nodebpy's simple layout.
 
 Keep `micn.VolumeShader` and `micn.MeshShader` as channel configuration types. A class such as `ms.MicroscopyShading` represents one node. The [phase 6 shader API](implementation.md#6-share-shader-editing-and-finish-gui-reload-integration) owns channel branch lookup, style copies and editing in a shared material.
 
 ### 4. Move files and separate the UI
 
-Keep physical moves in a separate change so the functional diffs remain reviewable. The public packages keep the same names throughout the move.
+The public packages now contain their own definitions. Scripts can keep importing groups from `microscopynodes.nodes.geometry` and `microscopynodes.nodes.shader`.
 
 ```text
 microscopynodes/
@@ -125,7 +126,9 @@ microscopynodes/
     └── node_menus/
 ```
 
-Use snake_case module names without a redundant `node` prefix. Keep flat public imports through each package's `__init__.py`. Move menu classes and operators into the UI package, preserve Blender operator identifiers, and update registration, internal imports, documentation links and contract-check paths. Document each public group from its class signature, socket annotations and docstring.
+The [node menus](../../microscopynodes/ui/node_menus/) own Blender registration, category ordering, LUT actions and interactive placement. The public node packages contain no UI classes. [Colormap helpers](../../microscopynodes/blender_objects/colormap.py) are shared by the material builders and LUT operators.
+
+The [Python node reference](../../docs/node_reference.md) uses a [MkDocs macro](../../mkdocs_macros.py) to read class signatures, socket annotations and docstrings from the exported groups. This works without importing Blender. To add a group, define it in a snake_case module, import it in the public package and add its name to `__all__`. Add it to the relevant menu category if it should be available from Blender's Add menu.
 
 ## Targeted acceptance checks
 

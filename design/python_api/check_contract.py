@@ -5,7 +5,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent
 EXT = ROOT.parents[1] / "microscopynodes"
-GROUPS = EXT / "min_nodes"
+GROUPS = EXT / "nodes"
 STUBS = ROOT / "stubs/microscopynodes"
 
 
@@ -46,7 +46,7 @@ def check_groups(kind, required):
     assert set(public) == set(exports)
     assert required <= set(public)
     for name, module in exports.items():
-        path = EXT.joinpath(*module.split(".")).with_suffix(".py")
+        path = GROUPS.joinpath(kind, *module.split(".")).with_suffix(".py")
         group = member(parse(path), name)
         assert any(ast.unparse(base) == f"Custom{kind.title()}Group" for base in group.bases), name
         assert ast.get_docstring(group), name

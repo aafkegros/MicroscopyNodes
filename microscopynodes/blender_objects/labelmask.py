@@ -2,7 +2,7 @@ from nodebpy import TreeBuilder, shader as s
 
 from .base import MeshChannelObject
 from ..handle_blender_structs.min_keys import min_keys
-from ..min_nodes.shader_nodes import set_color_ramp_from_ch
+from .colormap import set_color_ramp_from_ch
 from ..nodes.shader import RemapObjectID
 
 class LabelmaskObject(MeshChannelObject):

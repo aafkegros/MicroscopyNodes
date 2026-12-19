@@ -10,7 +10,7 @@ from ..data_model import SourceModel, ChannelVizModel, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
-from ..min_nodes.shader_nodes import set_color_ramp_from_ch
+from .colormap import set_color_ramp_from_ch
 from .channels import VolumeChannel
 from .styles import MeshShader, Output, VolumeShader, apply_style
 

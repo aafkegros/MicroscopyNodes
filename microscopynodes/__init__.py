@@ -30,9 +30,6 @@ from . import file_to_array
 from . import ui
 
 
-from . import min_nodes
-from .min_nodes.geo_nodes import MIN_add_geometry_node_menu
-from .min_nodes.shader_nodes import MIN_add_shader_node_menu, MIN_context_shader_node_menu
 from .ui.preferences import addon_preferences
 from .handle_blender_structs import dependent_props, props
 
@@ -48,7 +45,7 @@ from .data_model import ChannelDataModel, SourceModel, ChannelVizModel, DatasetM
 all_classes = (
     ui.CLASSES +
     file_to_array.CLASSES +
-    min_nodes.CLASSES
+    ui.node_menus.CLASSES
 )
 
 # print(all_classes)
@@ -74,9 +71,7 @@ def register():
     dependent_props.register_scene_props()
     bpy.types.Scene.MiN_array_options = bpy.props.CollectionProperty(type=file_to_array.ArrayOption)
     bpy.types.Scene.MiN_channelList = bpy.props.CollectionProperty(type=ui.channel_list.ChannelDescriptor)
-    bpy.types.NODE_MT_add.append(MIN_add_shader_node_menu)
-    bpy.types.NODE_MT_add.append(MIN_add_geometry_node_menu)
-    bpy.types.NODE_MT_context_menu.append(MIN_context_shader_node_menu)
+    ui.node_menus.register()
     prefs = addon_preferences(bpy.context)
     try: 
         prefs.channels[0].name
@@ -103,6 +98,4 @@ def unregister():
         except Exception as e:
             # print(op, e)
             pass
-    bpy.types.NODE_MT_add.remove(MIN_add_shader_node_menu)
-    bpy.types.NODE_MT_add.remove(MIN_add_geometry_node_menu)
-    bpy.types.NODE_MT_context_menu.remove(MIN_context_shader_node_menu)
+    ui.node_menus.unregister()

@@ -6,7 +6,7 @@ from nodebpy import TreeBuilder, shader as s
 
 from ..data_model import ChannelVizModel
 from ..io.artifacts import ChannelImportModel
-from ..min_nodes.shader_nodes.handle_cmap import colormap_to_lut, get_colormap, set_color_ramp
+from .colormap import colormap_to_lut, get_colormap, set_color_ramp
 
 
 @dataclass
