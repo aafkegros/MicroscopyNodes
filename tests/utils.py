@@ -4,7 +4,6 @@ import bpy
 
 from microscopynodes.file_to_array import *
 from microscopynodes.handle_blender_structs.min_keys import min_keys
-from microscopynodes.handle_blender_structs.node_handling import get_socket, set_modifier_input_socket
 import microscopynodes
 from microscopynodes.blender_state import Dataset, Scene
 from microscopynodes.ui.preferences import addon_preferences
@@ -120,18 +119,18 @@ def check_channels(dataset_model, test_render=True):
                 if ch_obj is None:
                     raise ValueError(f"{min_type} not in dataset, while setting is True")
                 assert(ch_obj.ch_present(ch))
-                socket = get_socket(ch_obj.node_group, ch, min_type="SWITCH")
-                set_modifier_input_socket(ch_obj.gn_mod, socket, False)
+                socket = ch_obj.import_node(ch).inputs["Include"]
+                socket.default_value = False
                 toggled.append((ch_obj, socket))
 
     if test_render:
         for ch_obj, socket in toggled:
-            set_modifier_input_socket(ch_obj.gn_mod, socket, False)
+            socket.default_value = False
         for ch_obj, socket in toggled:
             img1 = quick_render('1')
-            set_modifier_input_socket(ch_obj.gn_mod, socket, True)
+            socket.default_value = True
             img2 = quick_render('2')
-            set_modifier_input_socket(ch_obj.gn_mod, socket, False)
+            socket.default_value = False
             if np.array_equal(img1, img2):
                 raise ValueError(f"tried to turn off {socket.identifier}, render did not change")
             assert(not np.array_equal(img1, img2))

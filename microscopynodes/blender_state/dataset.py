@@ -5,7 +5,7 @@ import bpy
 
 from ..blender_objects.channels import MissingRepresentation
 from ..blender_objects.factories import MinObjectFactory
-from ..data_model import ChannelModel, DatasetModel
+from ..data_model import CacheOption, ChannelModel, DatasetModel, FilePath, validate_channel_name
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
@@ -19,7 +19,9 @@ class Dataset:
     to a holder needs only Blender objects and never reconstructs that model.
     """
 
-    def __init__(self, holder=None, dataset_model=None, scene=None):
+    def __init__(self, name: str = "Microscopy Dataset", *, cache_option: CacheOption = "IN_RAM",
+                 cache_path: FilePath | None = None, dynamic_scale: bool = False,
+                 holder=None, dataset_model=None, scene=None, _defer=False):
         self.scene = scene if isinstance(scene, Scene) else Scene(scene=scene)
         self.model: DatasetModel | None = None
         self.holder = None
@@ -29,6 +31,23 @@ class Dataset:
             if not valid_reload_object(holder, self.scene.scene):
                 raise ValueError("Expected a microscopy holder in the current scene")
             self.holder = MinObjectFactory(min_keys.HOLDER, obj=holder)
+        elif dataset_model is None and not _defer:
+            from .import_pipeline import _preserve_selection
+
+            if dynamic_scale and cache_option != "IN_RAM":
+                raise ValueError("Dynamic resolution requires IN_RAM storage")
+            with _preserve_selection(bpy.context):
+                self.holder = MinObjectFactory(min_keys.HOLDER)
+                obj = self.holder.object
+                obj.name = name
+                obj["_MiN_cache_option"] = cache_option
+                obj["_MiN_cache_path"] = str(cache_path or "")
+                obj["_MiN_scale"] = "DYNAMIC" if dynamic_scale else "0"
+                self.holder.ensure_gn()
+                for kind in (min_keys.AXES, min_keys.SLICECUBE):
+                    helper = MinObjectFactory(kind)
+                    helper.object.parent = obj
+                    helper.object.scale = (0, 0, 0)
         if dataset_model is not None:
             self.set_state(dataset_model)
 
@@ -76,9 +95,86 @@ class Dataset:
     def _representation(self, kind):
         obj = self._child(kind)
         if obj is None:
-            return MissingRepresentation(kind.name.lower())
+            return MissingRepresentation(self, kind)
         obj.dataset = self
         return obj
+
+    def _ensure_representation(self, kind):
+        obj = self._child(kind)
+        if obj is None:
+            obj = MinObjectFactory(kind)
+            obj.object.parent = self.holder.object
+            obj.set_holder(self.holder.object)
+        obj.dataset = self
+        return obj
+
+    def _source_model(self, source, name):
+        """Validate a local input without preparing or publishing it."""
+        from .import_pipeline import build_request
+        from ..file_to_array.options import resolve_cache
+        from ..io.artifacts import GeneratedImportsModel
+
+        holder = self.holder.object
+        if self.model is None and self.holder.DATASET_INPUT_SCALE in holder:
+            raise ValueError("Adding a source requires the original import configuration")
+        name = validate_channel_name(source.name if name is None else name)
+        existing = self.channels.get(name)
+        if existing is not None:
+            if (existing.data.source, existing.data.ix, existing.data.dataset_resolution,
+                    existing.data.affine) == (source.data.source, source.data.ix,
+                                               source.data.dataset_resolution, source.data.affine):
+                return self.model, existing
+            raise ValueError(f"Another source is already named {name!r}")
+        local = source.model_copy(update={
+            "viz": source.viz.model_copy(update={"name": name}), "dataset_ix": None,
+            "cache_path": "", "generated": GeneratedImportsModel(),
+        })
+        model = DatasetModel(
+            channels=[*self.channels.values(), local], name=holder.name,
+            cache_option=holder["_MiN_cache_option"], cache_path=holder["_MiN_cache_path"],
+            dynamic_scale=holder["_MiN_scale"] == "DYNAMIC",
+            slice_cube_mode=self.model.slice_cube_mode if self.model else "SHADER",
+        )
+        model = build_request(model).model
+        resolve_cache(model)
+        return model, model.channels[-1]
+
+    def _place_sources(self, model):
+        """Update physical placement only. No imports, data reads or shader edits."""
+        if self.holder.DATASET_INPUT_SCALE not in self.holder.object:
+            self.scene.resolve_auto_import_scale(model)
+            self.holder.set_data(model)
+            self.scene.update_dataset_scale(self, model)
+            for helper in (self.axes, self.slicecube):
+                helper.object.parent = None
+                helper.set_settings(model)
+                helper.object.parent = self.holder.object
+            self.axes.set_holder(self.holder.object)
+        else:
+            shift = self._expand_bounds(model)
+            self.holder.set_data(model)
+            if any(shift):
+                from .streams import stream_for_holder
+                stream = stream_for_holder(self.holder.object)
+                if stream:
+                    stream.dataset_origin = model.dataset_origin_world
+                for obj in (self.volume, self.surface, self.labelmask):
+                    if obj.exists:
+                        obj.shift_imports(shift)
+        self.holder.store_reload_settings(model)
+        self.model = model
+        start, end = dataset_frame_bounds(model)
+        scene = self.scene.scene
+        if any("t" in ch.data.axes_order for ch in model.channels):
+            scene.frame_start = min(scene.frame_start, start)
+        scene.frame_end = max(scene.frame_end, end)
+
+    def add_source(self, source: ChannelModel, *, name: str | None = None) -> ChannelModel:
+        """Register a file source on this handle, without creating a representation."""
+        model, local = self._source_model(source, name)
+        if model is not self.model:
+            self._place_sources(model)
+        return local
 
     def set_state(self, dataset_model, update_data=True, update_settings=True, *, pending_stream=None):
         """Compatibility entry point for callers that already own this dataset."""
@@ -111,6 +207,9 @@ class Dataset:
         # are parented and can be found through the holder.
         objects = {key: self._child(key) for key in min_keys if key != min_keys.HOLDER}
         objects[min_keys.HOLDER] = self.holder
+        if self.holder and self.holder.DATASET_INPUT_SCALE not in self.holder.object:
+            for kind in (min_keys.AXES, min_keys.SLICECUBE):
+                objects[kind].object.parent = None
         slicecube = objects[min_keys.SLICECUBE]
         if self.holder is not None and not update_data:
             if update_settings:

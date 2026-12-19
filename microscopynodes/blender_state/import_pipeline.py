@@ -151,7 +151,8 @@ class ImportJob:
             self.stream.cancel_load()
 
 
-def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_stream=None) -> ImportJob:
+def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_stream=None,
+                 reuse_stream=False) -> ImportJob:
     """Obtain the data needed for this update before editing the dataset's nodes.
 
     File imports need paths, node input values and display metadata for each
@@ -187,7 +188,7 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
                 job.ready = True
             else:
                 previous = None
-                if request.channel_index is not None:
+                if request.channel_index is not None or reuse_stream:
                     from .streams import stream_for_holder
                     previous = stream_for_holder(request.holder)
                 job.stream = StreamingDataset(context, model, previous=previous)
@@ -241,7 +242,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
 
     if dataset is None:
         dataset = (Dataset.from_holder(request.holder, request.scene)
-                   if request.holder is not None else Dataset(scene=request.scene))
+                   if request.holder is not None else Dataset(scene=request.scene, _defer=True))
     elif (dataset.scene.scene != request.scene or
           (dataset.holder.object if dataset.holder else None) != request.holder):
         raise ValueError("The dataset does not match the prepared import target")

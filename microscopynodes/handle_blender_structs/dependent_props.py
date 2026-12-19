@@ -19,7 +19,9 @@ def poll_holder(self, object):
         if object is None:
             return False
         if "_MiN_dataset_input_scale" not in object:
-            return False
+            # Empty API holders have no calibrated data yet.
+            if "_MiN_cache_option" not in object or "[Microscopy Nodes holder]" not in object.modifiers:
+                return False
         scene = self if isinstance(self, bpy.types.Scene) else bpy.context.scene
         if scene.objects.get(object.name) != object:
             return False

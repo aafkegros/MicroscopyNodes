@@ -36,7 +36,8 @@ from .min_nodes.shader_nodes import MIN_add_shader_node_menu, MIN_context_shader
 from .ui.preferences import addon_preferences
 from .handle_blender_structs import dependent_props, props
 
-from .api import Dataset, MeshChannel, MeshRepresentation, Volume, VolumeChannel, load, open
+from . import geometry
+from .api import Dataset, MeshChannel, MeshRepresentation, MeshShader, Volume, VolumeChannel, VolumeShader, load, open
 from .blender_state import Scene
 from .data_model import ChannelDataModel, ChannelModel, ChannelVizModel, DatasetModel, SceneModel
 

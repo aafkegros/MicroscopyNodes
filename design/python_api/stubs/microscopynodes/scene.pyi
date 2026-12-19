@@ -45,6 +45,10 @@ class _Channel:
     def source(self) -> ChannelModel | None:
         """Optional source for defaults. Derived outputs may have no single source."""
         ...
+    @property
+    def included(self) -> bool | None:
+        """Current import control, or None for a derived output or computed link."""
+        ...
     visible: bool
 
 class VolumeChannel(_Channel):

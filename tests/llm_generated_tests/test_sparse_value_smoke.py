@@ -4,7 +4,6 @@ import pytest
 import microscopynodes
 from microscopynodes.blender_state import Dataset
 from microscopynodes.handle_blender_structs.min_keys import min_keys
-from microscopynodes.handle_blender_structs.node_handling import get_socket, set_modifier_input_socket
 
 from ..utils import (
     prep_load,
@@ -33,7 +32,7 @@ def _render_histogram_shift_for_channel(dataset, ch, min_type):
     assert ch_obj is not None
     assert ch_obj.ch_present(ch)
 
-    socket = get_socket(ch_obj.node_group, ch, min_type="SWITCH")
+    socket = ch_obj.import_node(ch).inputs["Include"]
     assert socket is not None
 
     previous_axes_hide = dataset.axes.object.hide_render if dataset.axes is not None else None
@@ -44,12 +43,12 @@ def _render_histogram_shift_for_channel(dataset, ch, min_type):
         if dataset.slicecube is not None:
             dataset.slicecube.object.hide_render = True
 
-        set_modifier_input_socket(ch_obj.gn_mod, socket, False)
+        socket.default_value = False
         off_img = quick_render(f"{min_type.name.lower()}_off")
-        set_modifier_input_socket(ch_obj.gn_mod, socket, True)
+        socket.default_value = True
         on_img = quick_render(f"{min_type.name.lower()}_on")
     finally:
-        set_modifier_input_socket(ch_obj.gn_mod, socket, True)
+        socket.default_value = True
         if dataset.axes is not None:
             dataset.axes.object.hide_render = previous_axes_hide
         if dataset.slicecube is not None:

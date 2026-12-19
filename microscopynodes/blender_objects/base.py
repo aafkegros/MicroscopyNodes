@@ -2,13 +2,11 @@ from types import MappingProxyType
 
 import bpy
 from nodebpy.builder import BundleSocket
-from .channels import MeshChannel, VolumeChannel, find_import_node
+from .channels import Editable, MeshChannel, VolumeChannel, find_import_node, set_included
 from ..handle_blender_structs.node_handling import (
     expand_node_ui,
-    get_socket,
     insert_slicing,
     remove_slicing,
-    set_modifier_input_socket,
     set_name_socket,
 )
 from ..handle_blender_structs.min_keys import min_keys
@@ -70,7 +68,7 @@ class MiNObject(BlenderObject):
         return self.min_gn
 
 
-class ChannelObject(MiNObject):
+class ChannelObject(Editable, MiNObject):
     dataset = None
 
     @property
@@ -155,7 +153,10 @@ class ChannelObject(MiNObject):
 
     def set_holder(self, holder):
         for node in self.node_group.nodes:
-            if node.inputs.get("Holder") is not None:
+            if not (node.name == "Join" or "_MiN_source_id" in node
+                    or node.name.startswith(("IMPORT_ch_id", "SLICE_CUBE_ch_id"))):
+                continue
+            if node.inputs.get("Holder") is not None and not node.inputs["Holder"].is_linked:
                 node.inputs["Holder"].default_value = holder
                 node.inputs["Holder"].hide_value = False
                 node.inputs["Holder"].hide = True
@@ -205,8 +206,6 @@ class ChannelObject(MiNObject):
         material_name = self.material_name()
         if len(self.object.data.materials) > 0 and self.object.data.materials[0] is not None:
             mat = self.object.data.materials[0]
-            if mat.name != material_name:
-                mat.name = material_name
         else:
             mat = bpy.data.materials.new(material_name)
             self.ensure_material_slot(mat)
@@ -232,23 +231,24 @@ class ChannelObject(MiNObject):
             identifier = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
             if identifier not in enabled:
                 node["_MiN_unloaded"] = True
-                for socket in self.node_group.interface.items_tree:
-                    if getattr(socket, "default_attribute_name", "") == f"[{identifier}_SWITCH_]":
-                        set_modifier_input_socket(self.gn_mod, socket, False)
-                        break
+                set_included(self, node, False)
         for ch in dataset_model.channels:
             if ch.identifier in enabled:
                 self.update_ch_data(ch, origin)
 
+    def shift_imports(self, shift):
+        """Keep edited affine matrices aligned when the holder origin changes."""
+        for source in self.import_nodes:
+            key = source.get("_MiN_source_id", source.name.removeprefix("IMPORT_"))
+            node = self.node_group.nodes.get(f"channel_affine_{key}")
+            if node is not None:
+                for axis, delta in enumerate(shift):
+                    node.inputs[12 + axis].default_value += delta
+
     def add_channel(self, dataset_model, channel, holder, slice_cube, shift):
         """Bind one newly prepared channel without rebuilding the other branches."""
         if any(shift):
-            # Translate the existing matrices without resetting any user edits.
-            for existing in dataset_model.channels:
-                node = self.node_group.nodes.get(f"channel_affine_{existing.identifier}")
-                if node is not None and existing is not channel:
-                    for axis, delta in enumerate(shift):
-                        node.inputs[12 + axis].default_value += delta
+            self.shift_imports(shift)
         if not getattr(channel.viz, self.min_type.name.lower()):
             return
         self.dataset_name = dataset_model.name
@@ -266,12 +266,10 @@ class ChannelObject(MiNObject):
         new = not self.ch_present(ch)
         if new:
             self.add_ch_to_gn(ch)
-            self.init_channel_shader(self.add_material(ch), ch)
         importnode = self.import_node(ch)
         if new or importnode.get("_MiN_unloaded"):
             importnode.pop("_MiN_unloaded", None)
-            socket = get_socket(self.node_group, ch, min_type="SWITCH")
-            set_modifier_input_socket(self.gn_mod, socket, True)
+            set_included(self, importnode, True)
         inputs = artifact.constructors[0]
         if self.min_type in (min_keys.VOLUME, min_keys.SURFACE):
             if "Vertex Offset" not in importnode.inputs:
@@ -304,9 +302,13 @@ class ChannelObject(MiNObject):
 
 
     def update_ch_settings(self, ch):
-        if not self.ch_present(ch) or self.import_node(ch).get("_MiN_unloaded"):
+        node = self.import_node(ch)
+        if node is None or node.get("_MiN_unloaded"):
             return
-
+        set_included(self, node, getattr(ch.viz, self.min_type.name.lower()))
+        if "_MiN_source_id" in node and "_MiN_bundle_socket" not in node:
+            # A script owns publication and styling downstream of this import.
+            return
         self.update_channel_bundle_name(ch)
         for socket in self.node_group.interface.items_tree:
             if (isinstance(socket, bpy.types.NodeTreeInterfaceSocket)
@@ -318,15 +320,6 @@ class ChannelObject(MiNObject):
         self.update_channel_shader_attribute(mat, ch)
         self.update_material(mat, ch)
 
-        socket = get_socket(self.node_group, ch, min_type="SWITCH")
-        if socket is not None:
-            set_modifier_input_socket(
-                self.gn_mod,
-                socket,
-                getattr(ch.viz, self.min_type.name.lower(), False)
-            )
-        return
-    
 
     def update_import_node(self, import_node, inputs, ch):
         for key, val in inputs.items():
@@ -443,8 +436,50 @@ class ChannelObject(MiNObject):
         self.frame_gn_nodes([inputnode, outputnode, channel_bundle, join_node, set_material])
         return
 
+    def create_import(self, ch):
+        """Create a source and its affine. Publication is a separate operation."""
+        from ..min_nodes.geo_nodes.utilities.import_microscopy_volume import import_microscopy_volume_node_group
+        from ..min_nodes.geo_nodes.utilities.import_microscopy_meshes import import_microscopy_meshes_node_group
+
+        tree = self.node_group
+        x, y = self.next_channel_location(tree.nodes["Group Input"], tree.nodes["Join"])
+        node = tree.nodes.new("GeometryNodeGroup")
+        node.node_tree = (import_microscopy_meshes_node_group() if self.min_type == min_keys.LABELMASK
+                          else import_microscopy_volume_node_group())
+        node.name = f"IMPORT_{ch.identifier}"
+        node["_MiN_source_id"] = ch.identifier
+        node.label = ch.name
+        node.location = (x, y + 100)
+        node.inputs["Include"].default_value = True
+        for socket in node.inputs:
+            socket.hide = socket.name not in ("Include", "Normalized")
+        affine = tree.nodes.new("FunctionNodeCombineMatrix")
+        affine.name = f"channel_affine_{ch.identifier}"
+        affine.label = f"{ch.name} affine"
+        affine.location = (x - 180, y - 90)
+        for socket in affine.inputs:
+            socket.hide = True
+        tree.links.new(affine.outputs["Matrix"], node.inputs["Channel Affine Matrix"])
+        self.frame_gn_nodes([node, affine])
+        return node
+
+    def process_import(self, ch, socket, x, y):
+        return socket
+
     def add_ch_to_gn(self, ch):
-        raise NotImplementedError(f"{type(self).__name__} must implement add_ch_to_gn()")
+        node = self.create_import(ch)
+        source, slicer = self.slice_cube_channel_output(ch, node)
+        if slicer is not None:
+            self.frame_gn_nodes([slicer])
+        # Slicing owns only this short connection. A later custom branch can
+        # consume the reroute and survive a change of slice mode.
+        anchor = self.node_tree.nodes.new("NodeReroute")
+        anchor.name = f"SLICE_OUTPUT_{ch.identifier}"
+        anchor.parent = node.parent
+        anchor.location = (node.location.x + 660, node.location.y)
+        self.node_tree.links.new(source, anchor.inputs[0])
+        result = self.process_import(ch, anchor.outputs[0], node.location.x, node.location.y - 100)
+        self.publish(ch, result, node)
 
     def next_channel_location(self, in_node, join_node):
         min_y_loc = in_node.location[1] + 300
@@ -461,14 +496,20 @@ class ChannelObject(MiNObject):
                 min_y_loc = min(min_y_loc, node.location[1])
         return in_node.location[0] + 400, min_y_loc - 300
 
-    def add_channel_to_bundle(self, ch, socket, data_type):
-        combine = self.node_group.nodes["Channel Bundle"]
-        item = combine.bundle_items.new(data_type, ch.name)
-        bundle_input = combine.inputs[item.name]
-        node = self.import_node(ch)
-        node["_MiN_source_id"] = ch.identifier
-        node["_MiN_bundle_socket"] = bundle_input.identifier
-        self.node_group.links.new(socket, bundle_input)
+    def publish(self, ch, socket, node=None):
+        """Connect the bundle input and bind its branch in the shared material."""
+        combine = self.node_tree.nodes["Channel Bundle"]
+        kind = "FLOAT" if self.min_type == min_keys.VOLUME else "GEOMETRY"
+        item = combine.bundle_items.new(kind, ch.name)
+        target = combine.inputs[item.name]
+        if node is not None:
+            node["_MiN_bundle_socket"] = target.identifier
+        self.node_tree.links.new(socket, target)
+        mat = self.add_material(ch)
+        self.init_channel_shader(mat, ch)
+        frame = mat.node_tree.nodes[f"[frame_{ch.identifier}]"]
+        frame["_MiN_bundle_socket"] = target.identifier
+        return self.bundle[item.name]
 
     def update_channel_bundle_name(self, ch):
         combine = self.node_group.nodes["Channel Bundle"]
@@ -520,8 +561,12 @@ class ChannelObject(MiNObject):
         return import_node.outputs[output_name]
 
     def slice_cube_target(self, ch):
+        anchor = self.node_group.nodes.get(f"SLICE_OUTPUT_{ch.identifier}")
+        if anchor is not None:
+            return anchor.inputs[0]
         if self.min_type == min_keys.SURFACE:
-            return self.node_group.nodes[f"GRID_TO_MESH_{ch.identifier}"].inputs["Grid"]
+            mesher = self.node_group.nodes.get(f"GRID_TO_MESH_{ch.identifier}")
+            return mesher.inputs["Grid"] if mesher else None
         return self.channel_bundle_input(ch)
 
     def slice_cube_channel_output(self, ch, import_node):
@@ -530,24 +575,6 @@ class ChannelObject(MiNObject):
             return source, None
         slicer = self.new_slice_cube_mask(ch, import_node)
         return slicer.outputs["Inside Mask"], slicer
-
-    def shader_slot(self, source_id):
-        """Read the actual branch connection, including edits made in Blender."""
-        materials = self.object.data.materials
-        if not materials or not materials[0] or not materials[0].node_tree:
-            return None
-        nodes = materials[0].node_tree.nodes
-        add = nodes.get("Add Shaders")
-        if add is None:
-            return None
-        for index, socket in enumerate(add.inputs):
-            if not socket.is_linked:
-                continue
-            frame = socket.links[0].from_node.parent
-            if frame and (frame.get("_MiN_source_id") == source_id
-                          or frame.name == f"[frame_{source_id}]"):
-                return index
-        return None
 
     def add_ch_to_shader(self, mat, ch, shader_socket):
         nodes = mat.node_tree.nodes
@@ -594,17 +621,17 @@ class ChannelObject(MiNObject):
     def configure_geometry_slicing(self, ch, slice_cube, enabled):
         nodes = self.node_group.nodes
         import_node = self.import_node(ch)
-        if import_node is None:
+        if import_node is None or ("_MiN_source_id" in import_node and "_MiN_bundle_socket" not in import_node):
             return
         target = self.slice_cube_target(ch)
         slicer = nodes.get(f"SLICE_CUBE_{ch.identifier}")
 
-        if target is None or (target.is_linked and target.links[0].from_node not in (import_node, slicer)):
+        if target is None or not target.is_linked or target.links[0].from_node not in (import_node, slicer):
             # An edited path owns this connection, including on settings reload.
             return
         if not enabled:
             self.replace_input_link(target, self.slice_cube_source(import_node))
-            if slicer is not None:
+            if slicer is not None and not any(socket.is_linked for socket in slicer.outputs):
                 nodes.remove(slicer)
             return
 

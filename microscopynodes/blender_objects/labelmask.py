@@ -1,7 +1,5 @@
 from .base import MeshChannelObject
-from ..handle_blender_structs.node_handling import group_input_output_for_socket, new_socket
 from ..handle_blender_structs.min_keys import min_keys
-from ..min_nodes.geo_nodes.utilities.import_microscopy_meshes import import_microscopy_meshes_node_group
 from ..min_nodes.shader_nodes import remap_oid_node, set_color_ramp_from_ch
 
 class LabelmaskObject(MeshChannelObject):
@@ -12,39 +10,6 @@ class LabelmaskObject(MeshChannelObject):
     def init_shader(self, mat):
         super().init_shader(mat)
         mat.blend_method = "BLEND"
-        return
-
-    def add_ch_to_gn(self, ch):
-        nodes = self.node_group.nodes
-        links = self.node_group.links
-
-        in_node = nodes.get('Group Input')
-        join_node = nodes.get("Join")
-        x, y = self.next_channel_location(in_node, join_node)
-        socket = new_socket(self.node_group, ch, 'NodeSocketBool', min_type="SWITCH")
-
-        import_node = nodes.new("GeometryNodeGroup")
-        import_node.node_tree = import_microscopy_meshes_node_group()
-        import_node.location = (x, y + 100)
-        import_node.name = f"IMPORT_{ch.identifier}"
-        import_node.label = ch.name
-        for input_field in import_node.inputs:
-            if input_field.name != "Include":
-                input_field.hide = True
-
-        affine_node = nodes.new("FunctionNodeCombineMatrix")
-        affine_node.name = f"channel_affine_{ch.identifier}"
-        affine_node.label = f"{ch.name} affine"
-        affine_node.location = (x - 180, y - 90)
-        for affine_socket in affine_node.inputs:
-            if not affine_socket.is_linked:
-                affine_socket.hide = True
-        links.new(affine_node.outputs["Matrix"], import_node.inputs["Channel Affine Matrix"])
-        links.new(group_input_output_for_socket(in_node, socket), import_node.inputs.get("Include"))
-
-        channel_geometry, mask_mesh = self.slice_cube_channel_output(ch, import_node)
-        self.add_channel_to_bundle(ch, channel_geometry, "GEOMETRY")
-        self.frame_gn_nodes([import_node, affine_node, mask_mesh])
         return
 
     def init_channel_shader(self, mat, ch):

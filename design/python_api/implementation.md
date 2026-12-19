@@ -36,11 +36,11 @@ The GUI and Python API use the same [Dataset](../../microscopynodes/blender_stat
 
 Do not serialize the model on the holder, maintain a Python registry of datasets, infer the original palette from a ramp or mirror the graph in Python. A copied style is an explicit user snapshot. User changes in Blender, bpy and nodebpy are equally authoritative. Leave unknown nodes and links alone. If a custom link controls a value that Python cannot evaluate, expose that link and report the limitation.
 
-**Before starting phase 4**, keep these three operations distinct.
+Keep these three operations distinct.
 
 - `ds.add_channel(model)` imports another source with its default representations. It currently needs a handle returned by `micn.open` or `micn.load`. Defer redesign of incremental source loading until the wider API is in place.
-- `volume.import_grid(source)` will bind a source in one active tree. Where preparation needs missing input data, require an explicit source. Never reconstruct a dataset model from an attached holder.
-- `volume.add_channel(name, grid=...)` will publish an existing socket, including derived results on attached holders. This needs only Blender resources. The same applies to reading or replacing a published output.
+- `volume.import_grid(source)` binds a source in one active tree. Where preparation needs missing input data, require an explicit source. Never reconstruct a dataset model from an attached holder.
+- `volume.add_channel(name, grid=...)` publishes an existing socket, including derived results on attached holders. This needs only Blender resources. The same applies to reading or replacing a published output.
 
 Use the [ten workflow examples](workflows.md) as design checks. Keep domain algorithms and independent graphs in NumPy, external libraries, nodebpy or bpy. Add a Microscopy Nodes hook only where a script needs knowledge of a managed object, transform, sample range, time or binding.
 
@@ -83,7 +83,7 @@ Keep the dataset returned by the import for incremental additions. The proposed 
 
 ### 2. Ship the first shared file workflow
 
-Implemented in [file options](../../microscopynodes/file_to_array/options.py) and the [public API](../../microscopynodes/api/). The [file API tests](../../tests/test_file_api.py) cover placement, level selection, cache locations and model edits. The [operator parity test](../../tests/test_import_pipeline.py) compares both operators with `micn.load`. Public bundles expose the existing default connections. Graph editing and `visualize=False` follow in phase 4.
+Implemented in [file options](../../microscopynodes/file_to_array/options.py) and the [public API](../../microscopynodes/api/). The [file API tests](../../tests/test_file_api.py) cover placement, level selection, cache locations and model edits. The [operator parity test](../../tests/test_import_pipeline.py) compares both operators with `micn.load`. Public bundles expose the existing default connections. Phase 4 adds editing and `visualize=False`.
 
 - Move file option discovery, default selection, calibration, naming and cache path resolution out of scene-dependent helpers. Pass preferences and overrides explicitly. Let the GUI adapter and `DatasetModel.from_file` consume the same reader results. Preserve existing reader affines unless calibration was explicitly changed.
 - Expose `micn.open`, `micn.load`, native model types and `Scene.current()`. Return a public dataset handle with read access to existing representations. Add editing in step 4. Keep reader and worker imports free of registration side effects. Preserve an explicit scene scale on the first load. Test auto placement, µm to Blender meters, static options, dynamic RAM and all file cache locations.
@@ -99,24 +99,23 @@ See the [channel wrappers](../../microscopynodes/blender_objects/channels.py) an
 - Resolve output names and upstream sockets through the bundle. Read visibility from the Include input or its modifier switch and shader slots from links into Add Shaders. Custom entries can have no source association.
 - Keep the existing holder properties for file reload, cache, scale, placement and streaming. The single-file GUI rejects mixed-file reloads. Data-only updates preserve styling. Update Settings reapplies panel values to managed controls.
 
-### 4. Implement lazy handles, geometry editing and default recipes
+### 4. Live geometry editing and default recipes
 
-**Acceptance check.** Attach a second wrapper to a GUI-created holder with no Python model. Rename a socket, reroute its input and move a shader link directly in Blender. Both handles must report the new graph on their next lookup. Publish a derived socket, undo, reattach and save/reopen. Verify that the graph survives, removed sockets fail clearly and attachment creates no objects or source reads. Repeat after a failed managed edit and verify that unrelated user nodes remain untouched.
+Implemented for files in [Dataset](../../microscopynodes/blender_state/dataset.py), [scoped editing](../../microscopynodes/blender_objects/editing.py) and the [shared builders](../../microscopynodes/blender_objects/base.py). See the [integration tests](../../tests/test_geometry_api.py) and [file example](examples/file_graph.py).
 
-- Implement empty-holder creation through `micn.Dataset()`, `visualize=False`, `add_source`, `volume.dataset` and callable volume, surface and labelmask handles. Defer bounds, scale resolution and streams for empty datasets. Entering an edit creates only the requested representation. Reopening it reuses its object and tree.
-- Split [channel construction](../../microscopynodes/blender_objects/base.py) into source binding, optional slicing, grid or mesh processing, bundle publication and material binding. Default volume, surface and labelmask builds invoke those exact operations. Reuse existing node groups, layout and socket names. Keep the actual nodebpy tree active without clearing or rearranging existing nodes.
-- For new trees use the import group's existing `Include` input directly, enabled on creation. Stop creating per-channel Boolean modifier inputs. Keep the surface threshold socket independent of the old switch index. Bind GUI source inclusion to the same input and preserve manually linked or animated inputs on reload. Retain existing modifier links and keyframes in legacy trees.
-- Currently `channel.visible` reads source inclusion. Expose that separately before changing its meaning. Keep output visibility independent. Implement `channel.visible` as a branch-local shading control that preserves published geometry for downstream consumers. Hiding one derived output must never disable a shared import. Excluding an import deliberately affects all branches using that instance.
-- Expose typed group outputs and implement `read_grid` with Object Info and Get Named Grid in holder space. Reject foreign sockets and dependency cycles. For managed edits, stage new nodes and record prior links and settings for rollback. Direct bpy edits remain caller-owned.
-- Give default slicing its own managed connection before custom processing. A settings refresh may update that connection only while it is still owned. Never overwrite an arbitrary link feeding a bundle or grid-to-mesh node. Test custom masking across slice toggles and failed edits.
+- Empty datasets create a holder and placeholder helpers. Registration resolves placement. Import data is prepared on successful edit exit. Default recipes and scripts use the same import creation, binding, publication and material builders.
+- The editor activates the live nodebpy tree without layout or clearing. Its temporary rollback callbacks cover managed graph additions, replaced links and style controls. They do not provide general undo for arbitrary bpy changes or external cache writes.
+- A managed reroute separates the default slicing connection from downstream custom processing. A derived output is identified by its representation and bundle socket. Shader slots follow the actual material links. `visible` controls one shader link and `included` reports a source control when available.
+- New imports use Include directly. RAM discovers current instances on refresh and consults a legacy modifier control only if the instance is actually linked to it. Keep custom computed links resident. Preserve keyed and driven values on settings reload.
+- Named grid retrieval uses Object Info in relative space and Get Named Grid. Reject foreign sockets and cycles between managed trees. Verify graph identity through a second attachment and save/reopen. Keep interactive undo/redo in the release checks.
 
 ### 5. Support arrays, independent sources and streaming
 
 - Implement the native array and channel factories, then thin image and label adapters. Share affine validation, XYZ pixel size conversion and axis mapping with the GUI. Preserve Dask chunks and laziness. Use the existing fixed-level and dynamic planners. Default labels to temporary mesh export and reject explicit RAM label imports.
 - Preserve per-source reader discovery in [RAM streaming](../../microscopynodes/blender_state/in_memory.py). Resolve runtime buffer bindings from managed import instances. Hold anonymous arrays in the session and perform their reads or exports in process. Keep existing worker paths for reopenable sources. Release session data when its final owner is removed.
-- Replace RAM switch scanning with discovery of bound Import Multiscale Grid instances in the holder's representation trees. Match by holder and managed source ID. Ignore removed, unloaded or excluded instances. Share one read and budget allocation across all included instances of a source. Release that allocation when the last one is excluded or deleted. Reconcile after edits, reloads, undo and frame changes.
+- Extend live RAM import discovery to anonymous array sources. Match by holder and managed source ID. Ignore removed, unloaded or excluded instances. Share one read and budget allocation across all included instances of a source. Release that allocation when the last one is excluded or deleted. Reconcile after edits, reloads, undo and frame changes.
 - Read unlinked `Include` values at the evaluated frame. Resolve legacy group inputs from the evaluated modifier. For arbitrary links whose value cannot be read in Python, keep the source resident and let Geometry Nodes evaluate inclusion. Preserve view and render culling while accounting for other objects reading a hidden volume. No traversal of arbitrary processing branches is needed to decide inclusion.
-- Adapt the RAM budget and node-link tests for default unlinked inputs. Retain legacy fixtures. Cover a present but disconnected import (still consumes budget), an excluded import, shared volume/surface use, removal, keyframed inclusion and cross-object reads.
+- Extend the RAM budget and node-link tests to arrays. Retain legacy fixtures. Cover a present but disconnected import (still consumes budget), an excluded import, shared volume/surface use, removal, keyframed inclusion and cross-object reads.
 - Test union bounds, units, timing and preservation of world placement on model-backed imports. Leave additions without a model for the later source API review. Test the calibration, multiple-source and masking examples, frame changes, RAM budget pressure, cancellation and RAM-to-file reload.
 
 ### 6. Share shader editing and finish GUI reload integration

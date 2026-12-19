@@ -2,9 +2,8 @@ import bpy
 import numpy as np
 
 from .base import ChannelObject
-from ..handle_blender_structs.node_handling import expand_node_ui, group_input_output_for_socket, new_socket
+from ..handle_blender_structs.node_handling import expand_node_ui
 from ..handle_blender_structs.min_keys import min_keys
-from ..min_nodes.geo_nodes.utilities.import_microscopy_volume import import_microscopy_volume_node_group
 from ..min_nodes.geo_nodes.utilities.nodeActiveGridPositions import active_grid_positions_node_group
 from ..min_nodes.shader_nodes.nodeMicroscopyShading import microscopy_shading_node
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch, volume_alpha_node
@@ -21,38 +20,6 @@ class VolumeObject(ChannelObject):
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
         links.new(nodes["Add Shaders"].outputs[0], nodes["Material Output"].inputs["Volume"])
-        return
-
-    def add_ch_to_gn(self, ch):
-        in_node = self.node_group.nodes.get('Group Input')
-        join_node = self.node_group.nodes.get("Join")
-        links = self.node_group.links
-        x, y = self.next_channel_location(in_node, join_node)
-        socket = new_socket(self.node_group, ch, 'NodeSocketBool', min_type="SWITCH")
-
-        import_node = self.node_group.nodes.new("GeometryNodeGroup")
-        import_node.node_tree = import_microscopy_volume_node_group()
-        import_node.location = (x, y + 100)
-        import_node.name = f"IMPORT_{ch.identifier}"
-        import_node.label = ch.name
-        for input_field in import_node.inputs:
-            if input_field.name not in ("Include", "Normalized"):
-                input_field.hide = True
-
-        affine_node = self.node_group.nodes.new("FunctionNodeCombineMatrix")
-        affine_node.name = f"channel_affine_{ch.identifier}"
-        affine_node.label = f"{ch.name} affine"
-        affine_node.location = (x - 180, y - 90)
-        for affine_socket in affine_node.inputs:
-            if not affine_socket.is_linked:
-                affine_socket.hide = True
-        links.new(affine_node.outputs["Matrix"], import_node.inputs["Channel Affine Matrix"])
-        links.new(group_input_output_for_socket(in_node, socket), import_node.inputs.get("Include"))
-
-        masked_grid, mask_grid = self.slice_cube_channel_output(ch, import_node)
-
-        self.add_channel_to_bundle(ch, masked_grid, "FLOAT")
-        self.frame_gn_nodes([import_node, affine_node, mask_grid])
         return
 
     def infer_visibility(self):
@@ -201,8 +168,10 @@ class VolumeObject(ChannelObject):
         alpha_limits.outputs[0].hide = True
         links.new(node_attr.outputs.get('Fac'), alpha_limits.inputs.get("Fac"))
 
-        histnode = self.draw_histogram(nodes, (-1200, y_offset + 300), 1000, metadata['histogram'])
-        histnode.name = f'[Histogram_{ch.identifier}]'
+        histnode = None
+        if "histogram" in metadata:
+            histnode = self.draw_histogram(nodes, (-1200, y_offset + 300), 1000, metadata["histogram"])
+            histnode.name = f'[Histogram_{ch.identifier}]'
 
         alphanode =  nodes.new('ShaderNodeGroup')
         alphanode.node_tree = volume_alpha_node()
@@ -233,7 +202,8 @@ class VolumeObject(ChannelObject):
 
         frame, _ = self.add_ch_to_shader(mat, ch, microscopy_shading.outputs["Shader"])
         for node in (node_attr, contrast_limits, alpha_limits, histnode, alphanode, color_lut, microscopy_shading):
-            node.parent = frame
+            if node is not None:
+                node.parent = frame
 
         links.new(color_lut.outputs[0], microscopy_shading.inputs["Color"])
         links.new(alphanode.outputs.get("Alpha"), microscopy_shading.inputs["Alpha"])

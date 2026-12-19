@@ -161,7 +161,7 @@ def _build_project_grid_to_mesh(tree):
     ).o.value
     average = g.FieldAverage.point.float(
         value=sampled_value,
-        group_index=source.node.outputs["Source Index"],
+        group_id=source.node.outputs["Source Index"],
     ).o.mean
     first_sample_index = g.IntegerMath.multiply(
         g.Index().o.index,

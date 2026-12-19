@@ -3,7 +3,6 @@ import bpy
 from .base import MeshChannelObject
 from ..handle_blender_structs.node_handling import get_socket, group_input_output_for_socket, new_socket, set_modifier_input_socket
 from ..handle_blender_structs.min_keys import min_keys
-from ..min_nodes.geo_nodes.utilities.import_microscopy_volume import import_microscopy_volume_node_group
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch
 
 
@@ -17,38 +16,10 @@ class SurfaceObject(MeshChannelObject):
         mat.blend_method = "HASHED"
         return
 
-    def add_ch_to_gn(self, ch):
+    def process_import(self, ch, masked_grid, x, y):
         nodes = self.node_group.nodes
         links = self.node_group.links
-
-        in_node = nodes.get('Group Input')
-        join_node = nodes.get("Join")
-        x, y = self.next_channel_location(in_node, join_node)
-        socket = new_socket(self.node_group, ch, 'NodeSocketBool', min_type="SWITCH")
-
-        import_node = nodes.new("GeometryNodeGroup")
-        import_node.node_tree = import_microscopy_volume_node_group()
-        import_node.location = (x, y + 100)
-        import_node.name = f"IMPORT_{ch.identifier}"
-        import_node.label = ch.name
-        for input_field in import_node.inputs:
-            if input_field.name not in ("Include", "Normalized"):
-                input_field.hide = True
-
-        affine_node = nodes.new("FunctionNodeCombineMatrix")
-        affine_node.name = f"channel_affine_{ch.identifier}"
-        affine_node.label = f"{ch.name} affine"
-        affine_node.location = (x - 180, y - 90)
-        for affine_socket in affine_node.inputs:
-            if not affine_socket.is_linked:
-                affine_socket.hide = True
-        links.new(affine_node.outputs["Matrix"], import_node.inputs["Channel Affine Matrix"])
-        links.new(group_input_output_for_socket(in_node, socket), import_node.inputs.get("Include"))
-
-        masked_grid, mask_grid = self.slice_cube_channel_output(ch, import_node)
-
-        socket_ix = get_socket(self.node_group, ch, return_ix=True, min_type="SWITCH")[1]
-        threshold_socket = new_socket(self.node_group, ch, 'NodeSocketFloat', min_type='THRESHOLD',  ix=socket_ix+1)
+        threshold_socket = new_socket(self.node_group, ch, 'NodeSocketFloat', min_type='THRESHOLD')
         threshold_socket.min_value = 0.0
         threshold_socket.max_value = 1.001
         threshold_socket.attribute_domain = 'POINT'
@@ -62,9 +33,8 @@ class SurfaceObject(MeshChannelObject):
         links.new(masked_grid, grid_to_mesh.inputs.get('Grid'))
         links.new(threshold, grid_to_mesh.inputs.get("Threshold"))
 
-        self.add_channel_to_bundle(ch, grid_to_mesh.outputs.get("Mesh"), "GEOMETRY")
-        self.frame_gn_nodes([import_node, affine_node, mask_grid, grid_to_mesh])
-        return
+        self.frame_gn_nodes([grid_to_mesh])
+        return grid_to_mesh.outputs["Mesh"]
 
     def update_gn(self, ch):
         for i in range(4):

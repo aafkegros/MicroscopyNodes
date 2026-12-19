@@ -6,7 +6,6 @@ import numpy as np
 import microscopynodes
 from microscopynodes.blender_state import Dataset, Scene
 from microscopynodes.handle_blender_structs.min_keys import min_keys
-from microscopynodes.handle_blender_structs.node_handling import get_modifier_input_socket, get_socket
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
 from ..utils import prep_load, do_load
@@ -157,9 +156,7 @@ def test_visibility_socket_matches_channel_visibility():
     for ch in dataset_model.channels:
         if not ch.viz.volume:
             continue
-        socket = get_socket(dataset.volume.node_group, ch, min_type="SWITCH")
-        assert socket is not None
-        assert get_modifier_input_socket(dataset.volume.gn_mod, socket) == True
+        assert dataset.volume.import_node(ch).inputs["Include"].default_value
 
 
 def test_volume_infer_visibility_returns_boolean_mask():

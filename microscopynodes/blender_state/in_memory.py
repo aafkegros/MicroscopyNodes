@@ -6,14 +6,14 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from ..blender_objects.channels import find_import_node
+from ..blender_objects.channels import inclusion_control
 from ..blender_objects.holder import Holder
 from ..blender_objects.base import apply_volume_metadata
 from ..file_to_array.options import read_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
 )
-from ..handle_blender_structs.node_handling import get_min_gn, get_modifier_input_socket, get_socket
+from ..handle_blender_structs.node_handling import get_min_gn
 from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
     Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
@@ -81,7 +81,6 @@ class ChannelStream:
         self.vertex_offset = 0
         self.values = None
         self.nodes = []
-        self.switches = []
         self.enabled = True  # Before attachment the import selection is authoritative.
         self.key = None
         self.scale_label = None
@@ -110,7 +109,6 @@ class ChannelStream:
         staged = copy(self)
         staged.channel = channel
         staged.nodes = []
-        staged.switches = []
         staged.pending = staged.last_view = staged.values = None
         return staged
 
@@ -179,8 +177,8 @@ class ChannelStream:
         if plan and "t" in self.channel.data.axes_order:
             self.next_label = f"t={key[0]} · {self.next_label}"
 
-    def apply_inputs(self):
-        for node in self.nodes:
+    def apply_inputs(self, nodes=None):
+        for node in self.nodes if nodes is None else nodes:
             node.inputs["Vertex Offset"].default_value = self.vertex_offset
             node.inputs["Grid Origin"].default_value = self.origin
             node.inputs["Voxel Size"].default_value = self.step
@@ -250,40 +248,80 @@ class StreamingDataset:
         self.volume = dataset.volume
         cube = dataset.slicecube
         self.slice_cube = cube.object if cube else None
-        representations = (("volume", self.volume), ("surface", dataset.surface))
-        for channel in self.channels:
-            channel.switches.clear()
-            for kind, obj in representations:
-                if obj.exists and getattr(channel.channel.viz, kind):
-                    socket = get_socket(obj.node_group, channel.channel, min_type="SWITCH")
-                    channel.switches.append((obj.object, socket))
-        self.sync_switches()
+        self.sync_imports()
 
-    def sync_switches(self, render_graph=None):
-        """A visible volume or surface with its GN switch on needs the channel."""
+    def sync_imports(self, render_graph=None):
+        """One buffer per source, shared by every live RAM import using it."""
+        sources = {c.channel.identifier: c for c in self.channels}
+        bound = set()
+        for channel in self.channels:
+            for node in channel.nodes:
+                try:
+                    bound.add(node.as_pointer())
+                except ReferenceError:
+                    pass  # The user removed this instance.
         for channel in self.channels:
             channel.enabled = False
             channel.nodes.clear()
-            for obj, socket in channel.switches:
-                try:
-                    mod = get_min_gn(obj)
-                except ReferenceError:
-                    continue  # The output object was deleted.
-                if mod is None or mod.node_group is None:
+
+        trees = {}
+        required = set()
+        for obj in self.holder.children:
+            mod = get_min_gn(obj)
+            if mod is None or mod.node_group is None:
+                continue
+            trees[obj] = mod
+            visible = (not obj.evaluated_get(render_graph).hide_render if render_graph is not None
+                       else not (obj.hide_viewport or obj.hide_get()))
+            if visible:
+                required.add(obj)
+        # A visible surface may read a grid from a hidden volume.
+        pending = list(required)
+        while pending:
+            for node in trees[pending.pop()].node_group.nodes:
+                if node.bl_idname == "GeometryNodeObjectInfo":
+                    other = node.inputs["Object"].default_value
+                    if other in trees and other not in required:
+                        required.add(other)
+                        pending.append(other)
+
+        for obj in required:
+            mod = trees[obj]
+            tree = mod.node_group
+            for node in tree.nodes:
+                if (node.bl_idname != "GeometryNodeGroup" or node.get("_MiN_unloaded")
+                        or "Vertex Offset" not in node.inputs or "Include" not in node.inputs
+                        or "Holder" not in node.inputs or node.inputs["Holder"].default_value != self.holder
+                        or "Source" not in node.inputs or node.inputs["Source"].default_value != "In RAM"):
                     continue
-                node = find_import_node(mod.node_group, channel.channel.identifier)
-                if node is None:
+                key = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
+                channel = sources.get(key)
+                if channel is None and "original_path" in node.inputs and "channel_ix" in node.inputs:
+                    # An independently created instance may have no managed ID.
+                    matches = [c for c in self.channels
+                               if c.channel.data.source == node.inputs["original_path"].default_value
+                               and c.channel.data.ix == node.inputs["channel_ix"].default_value]
+                    if len(matches) == 1:
+                        channel = matches[0]
+                if channel is None:
                     continue
-                channel.nodes.append(node)
-                if render_graph is not None:
-                    evaluated = obj.evaluated_get(render_graph)
-                    if evaluated.hide_render:
-                        continue
-                    mod = evaluated.modifiers[mod.name]
-                elif obj.hide_viewport or obj.hide_get():
-                    continue
-                if socket is None or get_modifier_input_socket(mod, socket):
+                # Check the instance itself, even when disconnected or duplicated.
+                # A computed Include stays resident because GN evaluates its field.
+                current = node
+                if tree.animation_data:
+                    deps = render_graph or bpy.context.evaluated_depsgraph_get()
+                    current = tree.evaluated_get(deps).nodes.get(node.name, node)
+                evaluated_mod = mod
+                if current.inputs["Include"].is_linked and (render_graph is not None or obj.animation_data):
+                    deps = render_graph or bpy.context.evaluated_depsgraph_get()
+                    evaluated_mod = obj.evaluated_get(deps).modifiers[mod.name]
+                control = inclusion_control(evaluated_mod, current)
+                if control is None or getattr(*control):
+                    channel.nodes.append(node)
                     channel.enabled = True
+                    # A second instance can join while the buffer stays unchanged.
+                    if node.as_pointer() not in bound and channel.key:
+                        channel.apply_inputs([node])
 
     def rebind(self):
         """Undo can replace every RNA reference, including the import nodes."""
@@ -349,7 +387,7 @@ class StreamingDataset:
         for kind in ("volume", "surface"):
             if getattr(ch.viz, kind):
                 getattr(ch.generated, kind).metadata = meta.copy()
-        if ch.viz.volume:
+        if ch.viz.volume and self.volume.exists and self.volume.object.data.materials:
             self.volume.update_histogram(ch, meta["histogram"])
 
     def _batch(self):
@@ -477,7 +515,7 @@ class StreamingDataset:
     def prepare_view(self, render_graph=None):
         """Determine visibility before dividing RAM or choosing a resolution."""
         if self.holder_uid is not None:
-            self.sync_switches(render_graph)
+            self.sync_imports(render_graph)
         prefs = addon_preferences()
         deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
         culling = prefs.ram_view

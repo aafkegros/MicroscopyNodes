@@ -591,7 +591,6 @@ def test_cached_frame_reversal(reload_scene, monkeypatch):
 
 def test_gn_switches_share_reads_and_budget(reload_scene, monkeypatch):
     from microscopynodes.blender_state.streams import _refresh_scene, pool
-    from microscopynodes.handle_blender_structs.node_handling import get_socket, set_modifier_input_socket
 
     scene, prefs = reload_scene
     monkeypatch.setattr(prefs, "ram_limit_mib", 64)
@@ -604,8 +603,7 @@ def test_gn_switches_share_reads_and_budget(reload_scene, monkeypatch):
     assert stream.last_budget == 32 << 20
 
     def switch(obj, channel, enabled):
-        socket = get_socket(obj.node_group, channel.channel, min_type="SWITCH")
-        set_modifier_input_socket(obj.gn_mod, socket, enabled)
+        obj.import_node(channel.channel).inputs["Include"].default_value = enabled
         obj.object.update_tag()
         _refresh_scene(scene)
 
@@ -700,7 +698,12 @@ def test_legacy_holder_reload_preserves_timing_and_links(reload_scene):
     current = nodes[0].node_tree
     legacy = current.copy()
     legacy.interface.remove(legacy.interface.items_tree["Vertex Offset"])
-    for node in nodes:
+    from microscopynodes.handle_blender_structs.node_handling import new_socket, group_input_output_for_socket
+    for node, obj in zip(nodes, (Dataset.from_holder(holder).volume, Dataset.from_holder(holder).surface)):
+        tree = node.id_data
+        switch = new_socket(tree, _streams[0].channels[0].channel, "NodeSocketBool", "SWITCH")
+        getattr(obj.gn_mod.properties.inputs, switch.identifier).value = True
+        tree.links.new(group_input_output_for_socket(tree.nodes["Group Input"], switch), node.inputs["Include"])
         node.node_tree = legacy
     scene.MiN_update_settings = False
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}

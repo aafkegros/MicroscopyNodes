@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import bpy
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
-from ..handle_blender_structs.node_handling import get_modifier_input_socket
+from ..handle_blender_structs.node_handling import modifier_input
 
 if TYPE_CHECKING:
     from ..data_model import ChannelModel
@@ -21,21 +21,68 @@ def find_import_node(tree, source_id: str) -> bpy.types.Node | None:
     return next((n for n in tree.nodes if n.get("_MiN_source_id") == source_id), None)
 
 
+def inclusion_control(modifier, node):
+    """Return the editable control or None for a computed field."""
+    socket = node.inputs["Include"]
+    if not socket.is_linked:
+        return socket, "default_value"
+    source = socket.links[0].from_socket
+    if source.node.type == "GROUP_INPUT":
+        interface = next((item for item in modifier.node_group.interface.items_tree
+                          if item.identifier == source.identifier), None)
+        if interface and getattr(interface, "default_attribute_name", "").endswith("_SWITCH_]"):
+            return modifier_input(modifier, interface), "value"
+    return None
+
+
+def set_included(obj, node, value):
+    """GUI updates leave arbitrary links, drivers and animated inputs alone."""
+    control = inclusion_control(obj.gn_mod, node)
+    if control is None:
+        return
+    owner, prop = control
+    animation = owner.id_data.animation_data
+    if animation:
+        from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
+
+        path = owner.path_from_id(prop)
+        bag = animdata_get_channelbag_for_assigned_slot(animation)
+        if animation.drivers.find(path) or (bag and bag.fcurves.find(path)):
+            return
+    setattr(owner, prop, value)
+
+
+class Editable:
+    def edit(self):
+        from .editing import edit_representation
+
+        return edit_representation(self.dataset, self.min_type)
+
+    __call__ = edit
+
+
 @dataclass(frozen=True)
-class MissingRepresentation:
+class MissingRepresentation(Editable):
     """Reading an absent representation must never create Blender resources."""
-    kind: str
-    exists = False
-    bundle = MappingProxyType({})
+    dataset: object
+    min_type: object
+    @property
+    def exists(self):
+        return self.dataset._child(self.min_type) is not None
 
     @property
-    def object(self):
-        raise RuntimeError(f"This dataset has no {self.kind} representation")
+    def bundle(self):
+        return self.dataset._representation(self.min_type).bundle if self.exists else MappingProxyType({})
 
-    node_tree = material = bundle_socket = object
+    def __getattr__(self, name):
+        if name not in ("object", "node_tree", "material", "bundle_socket"):
+            raise AttributeError(name)
+        if not self.exists:
+            raise RuntimeError(f"This dataset has no {self.min_type.name.lower()} representation")
+        return getattr(self.dataset._representation(self.min_type), name)
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Channel:
     _representation: "ChannelObject"
     _socket_id: str
@@ -68,6 +115,9 @@ class _Channel:
             if node.name.startswith("IMPORT_ch_id") and "_MiN_bundle_socket" not in node:
                 if bundle.get("channel_" + node.name.removeprefix("IMPORT_")) == self.name:
                     return node
+        branch = self._branch
+        if branch and (key := branch[2].get("_MiN_import_id")):
+            return find_import_node(tree, key)
         return None
 
     @property
@@ -88,25 +138,61 @@ class _Channel:
                      if ch.identifier == key), None)
 
     @property
+    def _branch(self):
+        # Resolve the current link rather than caching a slot or material.
+        self._input
+        materials = self._representation.object.data.materials
+        if not materials or not materials[0] or not materials[0].node_tree:
+            return None
+        add = materials[0].node_tree.nodes.get("Add Shaders")
+        if add is None:
+            return None
+        for index, socket in enumerate(add.inputs):
+            if not socket.is_linked:
+                continue
+            link = socket.links[0]
+            frame = link.from_node.parent
+            if frame is None:
+                continue
+            key = frame.get("_MiN_bundle_socket")
+            if key == self._socket_id:
+                return index, link, frame
+            if key is None:
+                # Legacy frames used the same channel suffix as the bundle mapping.
+                combine = self._input.node
+                suffix = frame.name.removeprefix("[frame_").removesuffix("]")
+                if combine.get("channel_" + suffix) == self.name:
+                    return index, link, frame
+        return None
+
+    @property
     def shader_slot(self) -> int | None:
-        key = self.source_id
-        return self._representation.shader_slot(key) if key else None
+        branch = self._branch
+        return branch[0] if branch else None
 
     @property
     def visible(self) -> bool:
+        branch = self._branch
+        return not branch or not branch[1].is_muted
+
+    @visible.setter
+    def visible(self, value: bool):
+        branch = self._branch
+        if not branch:
+            raise ValueError("This output has no managed shader connection")
+        undo = getattr(self._representation, "_edit_undo", None)
+        if undo is not None:
+            undo.callback(setattr, branch[1], "is_muted", branch[1].is_muted)
+        branch[1].is_muted = not value
+
+    @property
+    def included(self) -> bool | None:
+        """Source inclusion, unknown for derived outputs and computed links."""
         node = self.import_node
-        if node is None or "Include" not in node.inputs:
-            return True
-        include = node.inputs["Include"]
-        if not include.is_linked:
-            return bool(include.default_value)
-        socket = include.links[0].from_socket
-        if socket.node.type != "GROUP_INPUT":
-            raise ValueError("Visibility is controlled by a custom node link")
-        obj = self._representation
-        interface = next(s for s in obj.node_tree.interface.items_tree
-                         if getattr(s, "identifier", None) == socket.identifier)
-        return bool(get_modifier_input_socket(obj.gn_mod, interface))
+        if node is None:
+            return None
+        control = inclusion_control(self._representation.gn_mod, node)
+        return bool(getattr(*control)) if control else None
 
     @property
     def _upstream(self):

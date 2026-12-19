@@ -63,9 +63,36 @@ Multi-file progress and RAM status display separate lines for each source.
 
 **Update data** refreshes source data and sampling. Leave **Update settings** off to keep manual material edits on existing channels. With **Update settings** on, Reload reapplies the panel values to managed controls, even when those values have stayed the same. For example, reapplying Viridis replaces manual changes to the corresponding color ramp. Custom geometry links and shader slot connections stay in place.
 
+### Build a graph from a file
+
+```python
+import microscopynodes as micn
+from microscopynodes import geometry as mg
+
+ds = micn.open("image.tif", visualize=False)
+source = next(iter(ds.channels.values()))
+with ds.volume() as volume:
+    raw = volume.import_grid(source)
+    split = mg.MaskGrid(grid=raw.o.grid, with_="Box",
+                        object=ds.slicecube.object, holder=ds.holder.object)
+    volume.add_channel("Inside", grid=split.o.inside_mask, source=source)
+    volume.add_channel("Outside", grid=split.o.outside_mask)
+
+ds.volume.bundle["Outside"].visible = False
+```
+
+`visualize=False` reads file metadata and places the holder and helpers. An editor creates its representation on entry and prepares new imports when the block finishes successfully. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
+
+**Two independent controls** govern what is drawn and what is read.
+
+- `output.visible` mutes or unmutes the shader link for one managed output. Its geometry stays available.
+- `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. An included duplicate keeps the shared buffer active even if it is disconnected. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
+
+Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. A handle from `Dataset.from_holder` can publish and replace derived outputs or reuse an unambiguous existing file binding. Adding new file sources to an existing calibrated holder still requires its original input configuration.
+
 ## Prototype scope
 
-The remaining sections and `.pyi` files also describe planned features, including `visualize=False`, empty datasets, geometry editing, shader branches and array adapters. Use `stubs/` only as an editor type search path for the prototype.
+The remaining sections and `.pyi` files also describe planned features, including live shader branch editors, style copies and array adapters. File-based geometry editing and initial `VolumeShader` and `MeshShader` settings are implemented. Use `stubs/` only as an editor type search path for the prototype.
 
 See the [implementation plan](implementation.md) for the shared GUI and scripting hooks, migration sequence and acceptance tests.
 
@@ -191,7 +218,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 - `ds.add_source(ch)` registers a source without publishing it. `volume.import_grid(ch)` does this on demand. A channel from another model is copied into local ownership, retaining its lazy data and calibration but clearing generated imports and cache paths. Use `name=` to disambiguate a conflicting source label. Reusing the same source reuses its local binding.
 - A source's file index `data.ix` is local to its array. Use the source ID on managed import nodes for stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source.
-- Preserve the native same-unit constraint by converting later affines into the first source's unit, including translation. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
+- Supply sources in the same unit. Automatic conversion of later affines is future work. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
 - Validate and stage newly imported sources before changing existing bindings. A failed managed edit releases staged resources. Source names belong to the import inputs. Output names come from the live bundle.
 
 ## Geometry ownership
@@ -214,7 +241,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 **Source inclusion.** New graphs use the import node's own `Include` input. For example, `imported.node.inputs["Include"].default_value = False` excludes that instance for all its consumers. RAM streaming counts a source once while any eligible import instance is present and included, even if its output is disconnected. Exclude or remove unused imports to free their budget. Existing modifier switches remain connected in older files.
 
-## Shared material and editing
+## Shared material and planned branch editing
 
 The [shader contract](stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Identify each managed output by representation and socket identifier. Find its frame and read its current Add Shaders slot from the links. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Grow the shader group when full, preserving links. Never reuse an occupied slot.
 
