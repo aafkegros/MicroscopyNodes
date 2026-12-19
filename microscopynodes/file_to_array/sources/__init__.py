@@ -7,8 +7,9 @@ from .zarr import ZarrLoader
 
 
 def get_loader(path):
-    # OME-Zarr URLs may point to a group inside the store.
-    for part in reversed(str(path).lower().split("?", 1)[0].split("/")):
+    # Local paths and URLs may point to a group inside an OME-Zarr store.
+    parts = str(path).lower().partition("?")[0].replace("\\", "/").split("/")
+    for part in reversed(parts):
         for loader in (TifLoader, ZarrLoader, MrcLoader, Hdf5Loader, Nd2Loader):
             if part.endswith(loader.suffixes):
                 return loader()

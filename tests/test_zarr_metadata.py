@@ -285,6 +285,12 @@ def test_zarr_with_duplicate_axes_is_rejected(tmp_path):
     assert scene.MiN_progress_str.startswith("Found invalid or unsupported OME-Zarr")
 
 
+def test_windows_zarr_child_path():
+    from microscopynodes.file_to_array.sources import ZarrLoader, get_loader
+
+    assert isinstance(get_loader(r"C:\images\scene.zarr\tiles\t1"), ZarrLoader)
+
+
 def test_zarr_scene_group_points_to_its_images(tmp_path):
     import clearscale as cs
 

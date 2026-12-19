@@ -105,9 +105,11 @@ def test_mrc_stack_and_truncation(tmp_path):
     pixels = write_mrc(path, space_group=401)
     array = open_source_array(path)
     np.testing.assert_array_equal(array[1].compute(), pixels[2:])
-    path.write_bytes(path.read_bytes()[:-2])
+    # Windows prevents truncating the file backing a live memory map.
+    truncated = tmp_path / "truncated.mrc"
+    truncated.write_bytes(path.read_bytes()[:-2])
     with pytest.raises(ValueError, match="Truncated"):
-        open_source_array(path)
+        open_source_array(truncated)
 
 
 @pytest.mark.parametrize("suffix", [".mrc", ".hdf5", ".ims"])
