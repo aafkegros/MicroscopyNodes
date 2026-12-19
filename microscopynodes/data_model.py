@@ -1,4 +1,7 @@
+from collections.abc import Sequence
 from os import PathLike
+from uuid import uuid4
+from dask import array as da
 from typing import Annotated, Tuple, List, Dict, Any, Literal
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 import numpy as np
@@ -71,6 +74,9 @@ def _validate_axis_order(value, allowed, field_name):
 CacheOption = Literal["IN_RAM", "TEMPORARY", "PATH", "WITH_PROJECT"]
 Resolution = int | Literal["dynamic"]
 FilePath = str | PathLike[str]
+Image = np.ndarray | da.Array
+PixelSize = float | tuple[float, float] | tuple[float, float, float]
+Affine = Sequence[Sequence[float]] | np.ndarray
 
 
 class ChannelDataModel(BaseModel):
@@ -297,6 +303,46 @@ class SourceModel(BaseModel):
         model = DatasetModel.from_file(path, resolution=resolution, axes_order=axes_order)
         if not 0 <= channel < len(model.channels):
             raise ValueError(f"No channel {channel} in {path}")
+        result = model.channels[channel]
+        if name is not None:
+            result.viz.name = validate_channel_name(name)
+        return result
+
+    @classmethod
+    def from_array(
+        cls, data: Image, *, channel: int = 0, name: str | None = None,
+        axes_order: str | None = None, pixel_size: PixelSize | None = None,
+        affine: Affine | None = None, unit: str | float = "µm",
+    ) -> "SourceModel":
+        """Select one lazy array channel. Pixel sizes are in native XYZ order."""
+        if not isinstance(data, (np.ndarray, da.Array)):
+            raise TypeError("Expected a NumPy or Dask array")
+        if axes_order is None:
+            axes_order = {2: "yx", 3: "zyx"}.get(data.ndim)
+            if axes_order is None:
+                raise ValueError("Specify axes_order for arrays outside YX or ZYX")
+        axes = _validate_axis_order(axes_order.lower(), "tcxyz", "axes_order")
+        if len(axes) != data.ndim or not {"x", "y"} <= set(axes):
+            raise ValueError("axes_order must match the array rank and include X and Y")
+        count = data.shape[axes.index("c")] if "c" in axes else 1
+        if not 0 <= channel < count:
+            raise ValueError(f"No channel {channel} in array")
+        if pixel_size is not None and affine is not None:
+            raise ValueError("Supply either pixel_size or affine")
+        transform = np.eye(4) if affine is None else np.asarray(affine, dtype=float)
+        if pixel_size is not None:
+            ndim = 3 if "z" in axes else 2
+            sizes = np.asarray(pixel_size, dtype=float)
+            if sizes.ndim == 0:
+                sizes = np.full(ndim, sizes.item())
+            if sizes.shape != (ndim,) or not np.all(np.isfinite(sizes) & (sizes > 0)):
+                raise ValueError(f"Expected {ndim} positive pixel sizes in XYZ order")
+            transform[:ndim, :ndim] = np.diag(sizes)
+        array = data if isinstance(data, da.Array) else da.from_array(data, chunks="auto")
+        model = DatasetModel.from_array(
+            array, source=f"array://{uuid4().hex}", name=name or "Array",
+            axes_order=axes, affine=transform.tolist(), unit=unit,
+        )
         result = model.channels[channel]
         if name is not None:
             result.viz.name = validate_channel_name(name)

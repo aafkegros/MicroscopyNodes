@@ -16,7 +16,7 @@ from ..handle_blender_structs.keyframe_handling import (
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
-    Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
+    BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
 from ..io.volume import NR_HIST_BINS, HISTOGRAM_SAMPLE_SIZE, normalize_volume, ram_import, volume_metadata
 from ..ui.preferences import addon_preferences
@@ -94,7 +94,7 @@ class ChannelStream:
         """Resolve this channel's levels, sharing discovery only within one source."""
         data = channel.data
         key = (data.source, data.source_axes_order or data.axes_order)
-        choices = data._source_levels
+        choices = (data,) if data.source.startswith("array://") else data._source_levels
         if not choices:
             if key not in options_by_source:
                 options_by_source[key] = read_options(data.source, addon_preferences(), axes_order=key[1])
@@ -394,14 +394,22 @@ class StreamingDataset:
         # Culled channels participate in the commit but need no read.
         batch = [(c, c.pending) for c in self.channels if c.pending is not None]
         reads = [(plan, key[0], budget // 4)
-                 for _, (key, budget, plan) in batch if plan is not None]
+                 for _, (key, budget, plan) in batch
+                 if plan is not None and not plan.level.source["source"].startswith("array://")]
         return batch, reads
 
     @staticmethod
     def _apply_batch(batch, results):
         volumes = iter(results)
-        for channel, (key, _, plan) in batch:
-            channel.apply(key, plan, next(volumes) if plan is not None else None)
+        for channel, (key, budget, plan) in batch:
+            # Anonymous arrays exist only in this process. File reads still use the worker.
+            if plan is None:
+                values = None
+            elif plan.level.source["source"].startswith("array://"):
+                values = plan.read(key[0], BlockCache(), budget // 4)
+            else:
+                values = next(volumes)
+            channel.apply(key, plan, values)
             channel.pending = None
 
     def loading_status(self):
