@@ -1,15 +1,16 @@
 import bpy
 
-from .nodeMeshRegionprops import mesh_regionprops_node_group
-from .nodeProjectGridToMesh import project_grid_to_mesh_node_group
-from .nodeSampleGridOnMesh import sample_grid_on_mesh_node_group
+from ..ops import draw_groups
+from .nodeMeshRegionprops import MeshRegionprops
+from .nodeProjectGridToMesh import ProjectGridToMesh
+from .nodeSampleGridOnMesh import SampleGridOnMesh
 
 
-NODE_GROUPS = {
-    "Sample Grid on Mesh": sample_grid_on_mesh_node_group,
-    "Project Grid to Mesh": project_grid_to_mesh_node_group,
-    "Mesh Regionprops": mesh_regionprops_node_group,
-}
+MENU_GROUPS = (
+    SampleGridOnMesh,
+    ProjectGridToMesh,
+    MeshRegionprops,
+)
 
 
 class MIN_MT_MEASURE_ADD(bpy.types.Menu):
@@ -17,12 +18,7 @@ class MIN_MT_MEASURE_ADD(bpy.types.Menu):
     bl_label = "Measure / Project"
 
     def draw(self, context):
-        for node_name in NODE_GROUPS:
-            operator = self.layout.operator(
-                "microscopynodes.add_geometry_node_group",
-                text=node_name,
-            )
-            operator.node_name = node_name
+        draw_groups(self.layout, MENU_GROUPS)
         operator = self.layout.operator(
             "node.add_node",
             text="Attribute Statistic",

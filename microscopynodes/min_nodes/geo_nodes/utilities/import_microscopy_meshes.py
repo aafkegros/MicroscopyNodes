@@ -1,7 +1,6 @@
 from typing import TYPE_CHECKING
 
-import bpy
-from nodebpy import TreeBuilder, geometry as g
+from nodebpy import geometry as g
 from nodebpy.builder import (
     BooleanSocket, CustomGeometryGroup, GeometrySocket, IntegerSocket, MatrixSocket,
     ObjectSocket, SocketAccessor, StringSocket,
@@ -17,13 +16,10 @@ from nodebpy.types import (
 from ..nodeHolderBundleInputs import HolderBundleInputs
 
 
-GROUP_NAME = "Import Microscopy Meshes"
-
-
 class ImportMicroscopyMeshes(CustomGeometryGroup):
     """Load microscopy meshes using the holder and prepared file bindings."""
 
-    _name = GROUP_NAME
+    _name = "Import Microscopy Meshes"
 
     class _Inputs(SocketAccessor):
         holder: ObjectSocket
@@ -76,74 +72,59 @@ class ImportMicroscopyMeshes(CustomGeometryGroup):
         )
 
     def _build_group(self, tree):
-        _build_import_microscopy_meshes(tree)
+        tree._arrange = "simple"
 
+        tree.tree.is_modifier = True
+        tree.tree.show_modifier_manage_panel = True
 
-def _build_import_microscopy_meshes(tree):
-    tree._arrange = "simple"
+        holder = tree.inputs.object("Holder")
+        include = tree.inputs.boolean("Include")
+        template_str = tree.inputs.string("template_str")
+        cache_dir = tree.inputs.string("cache_dir")
+        dataset_hash = tree.inputs.string("dataset_hash")
+        scale = tree.inputs.integer("scale")
+        resolution = tree.inputs.integer("resolution")
+        channel_ix = tree.inputs.integer("channel_ix")
+        tree.inputs.string("original_path")
+        channel_affine_matrix = tree.inputs.matrix("Channel Affine Matrix")
+        geometry_output = tree.outputs.geometry("Geometry")
 
-    tree.tree.is_modifier = True
-    tree.tree.show_modifier_manage_panel = True
+        frame = HolderBundleInputs(holder=holder).o.frame
+        path = g.FormatString(
+            format=template_str,
+            items={
+                "cache_dir": cache_dir,
+                "dataset_hash": dataset_hash,
+                "scale": scale,
+                "resolution": resolution,
+                "channel_ix": channel_ix,
+                "t": frame,
+            },
+        ).o.string
+        obj_path = g.JoinStrings(strings=(path, ".obj"), delimiter="").o.string
+        csv_path = g.JoinStrings(strings=(path, ".csv"), delimiter="").o.string
 
-    holder = tree.inputs.object("Holder")
-    include = tree.inputs.boolean("Include")
-    template_str = tree.inputs.string("template_str")
-    cache_dir = tree.inputs.string("cache_dir")
-    dataset_hash = tree.inputs.string("dataset_hash")
-    scale = tree.inputs.integer("scale")
-    resolution = tree.inputs.integer("resolution")
-    channel_ix = tree.inputs.integer("channel_ix")
-    tree.inputs.string("original_path")
-    channel_affine_matrix = tree.inputs.matrix("Channel Affine Matrix")
-    geometry_output = tree.outputs.geometry("Geometry")
+        imported_instances = g.ImportOBJ(path=obj_path).o.instances
+        imported_ids = g.ImportCSV(path=csv_path, delimiter=",").o.point_cloud
 
-    frame = HolderBundleInputs(holder=holder).o.frame
-    path = g.FormatString(
-        format=template_str,
-        items={
-            "cache_dir": cache_dir,
-            "dataset_hash": dataset_hash,
-            "scale": scale,
-            "resolution": resolution,
-            "channel_ix": channel_ix,
-            "t": frame,
-        },
-    ).o.string
-    obj_path = g.JoinStrings(strings=(path, ".obj"), delimiter="").o.string
-    csv_path = g.JoinStrings(strings=(path, ".csv"), delimiter="").o.string
+        oid = g.SampleIndex.point.integer(
+            geometry=imported_ids,
+            value=g.NamedAttribute.integer(name="oid").o.attribute,
+            index=g.Index().o.index,
+            clamp=False,
+        ).o.value
+        geometry_with_oid = g.StoreNamedAttribute.instance.integer(
+            geometry=imported_instances,
+            name="oid",
+            value=oid,
+        ).o.geometry
 
-    imported_instances = g.ImportOBJ(path=obj_path).o.instances
-    imported_ids = g.ImportCSV(path=csv_path, delimiter=",").o.point_cloud
-
-    oid = g.SampleIndex.point.integer(
-        geometry=imported_ids,
-        value=g.NamedAttribute.integer(name="oid").o.attribute,
-        index=g.Index().o.index,
-        clamp=False,
-    ).o.value
-    geometry_with_oid = g.StoreNamedAttribute.instance.integer(
-        geometry=imported_instances,
-        name="oid",
-        value=oid,
-    ).o.geometry
-
-    transformed = g.TransformGeometry(
-        geometry=geometry_with_oid,
-        mode="Matrix",
-        transform=channel_affine_matrix,
-    ).o.geometry
-    g.Switch.geometry(
-        switch=include,
-        true=transformed,
-    ).o.output >> geometry_output
-
-
-def import_microscopy_meshes_node_group():
-    node_group = bpy.data.node_groups.get(GROUP_NAME)
-    if node_group is not None:
-        return node_group
-
-    with TreeBuilder.geometry(GROUP_NAME, arrange="simple") as tree:
-        _build_import_microscopy_meshes(tree)
-
-    return tree.tree
+        transformed = g.TransformGeometry(
+            geometry=geometry_with_oid,
+            mode="Matrix",
+            transform=channel_affine_matrix,
+        ).o.geometry
+        g.Switch.geometry(
+            switch=include,
+            true=transformed,
+        ).o.output >> geometry_output

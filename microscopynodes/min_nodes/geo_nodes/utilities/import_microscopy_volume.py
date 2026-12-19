@@ -1,7 +1,6 @@
 from typing import TYPE_CHECKING
 
-import bpy
-from nodebpy import TreeBuilder, geometry as g
+from nodebpy import geometry as g
 from nodebpy.builder import (
     BooleanSocket, CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket,
     IntegerSocket, MatrixSocket, MenuSocket, ObjectSocket, SocketAccessor, StringSocket,
@@ -22,13 +21,10 @@ from .packed_volume import PackedVolume
 from ..nodeHolderBundleInputs import HolderBundleInputs
 
 
-GROUP_NAME = "Import Microscopy Volume"
-
-
 class ImportMicroscopyVolume(CustomGeometryGroup):
     """Read a grid from VDB files or packed RAM data and apply its channel transform."""
 
-    _name = GROUP_NAME
+    _name = "Import Microscopy Volume"
 
     class _Inputs(SocketAccessor):
         source: MenuSocket
@@ -122,177 +118,162 @@ class ImportMicroscopyVolume(CustomGeometryGroup):
         )
 
     def _build_group(self, tree):
-        _build_import_microscopy_volume(tree)
+        tree._arrange = "simple"
 
+        tree.tree.is_modifier = True
+        tree.tree.show_modifier_manage_panel = True
 
-def _build_import_microscopy_volume(tree):
-    tree._arrange = "simple"
+        source = tree.inputs.menu("Source", default_value="VDB")
+        mode = tree.inputs.menu("Scale Mode", default_value="Static Scale")
+        # The menu defines the socket choices. The stream reads this setting
+        # before scheduling Dask work, outside Geometry Nodes evaluation.
+        selector = g.MenuSwitch.boolean(menu=mode, items={"Static Scale": False, "Multiscale": True})
+        selector.node.label = "Scale mode for the RAM reader"
+        holder = tree.inputs.object("Holder")
+        grid_name = tree.inputs.string("Grid Name", default_value="data")
+        normalized = tree.inputs.boolean("Normalized", default_value=True)
+        vdb_minimum = tree.inputs.float(
+            "VDB Minimum",
+            min_value=-10000.0,
+            max_value=10000.0,
+        )
+        vdb_maximum = tree.inputs.float(
+            "VDB Maximum",
+            default_value=1.0,
+            min_value=-10000.0,
+            max_value=10000.0,
+        )
+        original_maximum = tree.inputs.float("Original Maximum", default_value=1.0)
+        include = tree.inputs.boolean("Include")
+        template_str = tree.inputs.string("template_str")
+        cache_dir = tree.inputs.string("cache_dir")
+        dataset_hash = tree.inputs.string("dataset_hash")
+        scale = tree.inputs.integer("scale")
+        masked = tree.inputs.string("masked", default_value="False")
+        channel_ix = tree.inputs.integer("channel_ix")
+        tree.inputs.string("original_path")
+        channel_affine_matrix = tree.inputs.matrix("Channel Affine Matrix")
 
-    tree.tree.is_modifier = True
-    tree.tree.show_modifier_manage_panel = True
+        vertex_offset = tree.inputs.integer("Vertex Offset", 0, min_value=0)
+        size = [tree.inputs.integer("Size " + axis, 1, min_value=1) for axis in "XYZ"]
+        origin = tree.inputs.vector("Grid Origin", default_value=(0., 0., 0.))
+        step = tree.inputs.vector("Voxel Size", default_value=(1., 1., 1.))
 
-    source = tree.inputs.menu("Source", default_value="VDB")
-    mode = tree.inputs.menu("Scale Mode", default_value="Static Scale")
-    # The menu defines the socket choices. The stream reads this setting
-    # before scheduling Dask work, outside Geometry Nodes evaluation.
-    selector = g.MenuSwitch.boolean(menu=mode, items={"Static Scale": False, "Multiscale": True})
-    selector.node.label = "Scale mode for the RAM reader"
-    holder = tree.inputs.object("Holder")
-    grid_name = tree.inputs.string("Grid Name", default_value="data")
-    normalized = tree.inputs.boolean("Normalized", default_value=True)
-    vdb_minimum = tree.inputs.float(
-        "VDB Minimum",
-        min_value=-10000.0,
-        max_value=10000.0,
-    )
-    vdb_maximum = tree.inputs.float(
-        "VDB Maximum",
-        default_value=1.0,
-        min_value=-10000.0,
-        max_value=10000.0,
-    )
-    original_maximum = tree.inputs.float("Original Maximum", default_value=1.0)
-    include = tree.inputs.boolean("Include")
-    template_str = tree.inputs.string("template_str")
-    cache_dir = tree.inputs.string("cache_dir")
-    dataset_hash = tree.inputs.string("dataset_hash")
-    scale = tree.inputs.integer("scale")
-    masked = tree.inputs.string("masked", default_value="False")
-    channel_ix = tree.inputs.integer("channel_ix")
-    tree.inputs.string("original_path")
-    channel_affine_matrix = tree.inputs.matrix("Channel Affine Matrix")
+        volume_output = tree.outputs.geometry("Volume")
+        grid_output = tree.outputs.float("Grid", structure_type="GRID")
 
-    vertex_offset = tree.inputs.integer("Vertex Offset", 0, min_value=0)
-    size = [tree.inputs.integer("Size " + axis, 1, min_value=1) for axis in "XYZ"]
-    origin = tree.inputs.vector("Grid Origin", default_value=(0., 0., 0.))
-    step = tree.inputs.vector("Voxel Size", default_value=(1., 1., 1.))
+        frame = HolderBundleInputs(holder=holder).o.frame
+        path = g.FormatString(
+            format=template_str,
+            items={
+                "cache_dir": cache_dir,
+                "dataset_hash": dataset_hash,
+                "scale": scale,
+                "masked": masked,
+                "channel_ix": channel_ix,
+                "t": frame,
+            },
+        ).o.string
+        # Switch before reading the grid so the unused source stays unevaluated.
+        in_ram = g.MenuSwitch.boolean(menu=source, items={"VDB": False, "In RAM": True}).o.output
+        unpacked = PackedVolume(holder, vertex_offset, size, grid_name).o.volume
+        local = g.CombineTransform(translation=origin, scale=step).o.transform
+        imported_volume = g.Switch.geometry(
+            switch=in_ram, false=g.ImportVDB(path=path).o.volume, true=unpacked,
+        ).o.output
+        transform = g.Switch.matrix(
+            switch=in_ram, false=channel_affine_matrix,
+            true=g.MultiplyMatrices(channel_affine_matrix, local).o.matrix,
+        ).o.output
 
-    volume_output = tree.outputs.geometry("Volume")
-    grid_output = tree.outputs.float("Grid", structure_type="GRID")
+        source_grid = g.GetNamedGrid.float(
+            volume=imported_volume,
+            name=grid_name,
+            remove=True,
+        )
+        ranged_grid = g.MapRange(
+            value=source_grid.o.grid,
+            from_min=vdb_minimum,
+            from_max=vdb_maximum,
+            to_min=0.0,
+            to_max=1.0,
+            clamp=True,
+        ).o.result
+        original_grid = g.Math.multiply(
+            value=ranged_grid,
+            value_001=original_maximum,
+        ).o.value
 
-    frame = HolderBundleInputs(holder=holder).o.frame
-    path = g.FormatString(
-        format=template_str,
-        items={
-            "cache_dir": cache_dir,
-            "dataset_hash": dataset_hash,
-            "scale": scale,
-            "masked": masked,
-            "channel_ix": channel_ix,
-            "t": frame,
-        },
-    ).o.string
-    # Switch before reading the grid so the unused source stays unevaluated.
-    in_ram = g.MenuSwitch.boolean(menu=source, items={"VDB": False, "In RAM": True}).o.output
-    unpacked = PackedVolume(holder, vertex_offset, size, grid_name).o.volume
-    local = g.CombineTransform(translation=origin, scale=step).o.transform
-    imported_volume = g.Switch.geometry(
-        switch=in_ram, false=g.ImportVDB(path=path).o.volume, true=unpacked,
-    ).o.output
-    transform = g.Switch.matrix(
-        switch=in_ram, false=channel_affine_matrix,
-        true=g.MultiplyMatrices(channel_affine_matrix, local).o.matrix,
-    ).o.output
+        # Keep the normalized upper bound strictly below 1 so peak voxels are not
+        # clipped when the Alpha Limits ramp's upper handle is at 1.0.
+        normalized_grid = g.MapRange(
+            value=source_grid.o.grid,
+            from_min=vdb_minimum,
+            from_max=vdb_maximum,
+            to_min=0.0,
+            to_max=0.9999,
+            clamp=True,
+        ).o.result
 
-    source_grid = g.GetNamedGrid.float(
-        volume=imported_volume,
-        name=grid_name,
-        remove=True,
-    )
-    ranged_grid = g.MapRange(
-        value=source_grid.o.grid,
-        from_min=vdb_minimum,
-        from_max=vdb_maximum,
-        to_min=0.0,
-        to_max=1.0,
-        clamp=True,
-    ).o.result
-    original_grid = g.Math.multiply(
-        value=ranged_grid,
-        value_001=original_maximum,
-    ).o.value
+        normalized_volume = g.StoreNamedGrid.float(
+            volume=imported_volume,
+            name=grid_name,
+            grid=normalized_grid,
+        ).o.volume
+        original_volume = g.StoreNamedGrid.float(
+            volume=imported_volume,
+            name=grid_name,
+            grid=original_grid,
+        ).o.volume
+        selected_volume = g.Switch.geometry(
+            switch=normalized,
+            false=original_volume,
+            true=normalized_volume,
+        ).o.output
 
-    # Keep the normalized upper bound strictly below 1 so peak voxels are not
-    # clipped when the Alpha Limits ramp's upper handle is at 1.0.
-    normalized_grid = g.MapRange(
-        value=source_grid.o.grid,
-        from_min=vdb_minimum,
-        from_max=vdb_maximum,
-        to_min=0.0,
-        to_max=0.9999,
-        clamp=True,
-    ).o.result
+        output_grid = g.GetNamedGrid.float(
+            volume=selected_volume,
+            name=grid_name,
+            remove=False,
+        )
+        transformed_grid = g.SetGridTransform.float(
+            grid=output_grid.o.grid,
+            transform=transform,
+        ).o.grid
 
-    normalized_volume = g.StoreNamedGrid.float(
-        volume=imported_volume,
-        name=grid_name,
-        grid=normalized_grid,
-    ).o.volume
-    original_volume = g.StoreNamedGrid.float(
-        volume=imported_volume,
-        name=grid_name,
-        grid=original_grid,
-    ).o.volume
-    selected_volume = g.Switch.geometry(
-        switch=normalized,
-        false=original_volume,
-        true=normalized_volume,
-    ).o.output
+        fake_topology = g.CubeGridTopology(
+            bounds_min=(-1.0, -1.0, -1.0),
+            bounds_max=(1.0, 1.0, 1.0),
+            resolution_x=3,
+            resolution_y=3,
+            resolution_z=3,
+        ).o.topology
+        fake_grid = g.FieldToGrid.float(
+            topology=fake_topology,
+            items={"Grid": 0.0},
+        ).node.outputs["Grid"]
+        fake_transform = g.CombineMatrix(
+            column_1_row_1=1e-3,
+            column_2_row_2=1e-3,
+            column_3_row_3=1e-3,
+            column_4_row_1=1_000_000.0,
+            column_4_row_2=1_000_000.0,
+            column_4_row_3=1_000_000.0,
+        ).o.matrix
+        invalid_grid = g.SetGridTransform.float(
+            grid=fake_grid,
+            transform=fake_transform,
+        ).o.grid
+        selected_grid = g.Switch.float(
+            switch=include,
+            false=invalid_grid,
+            true=transformed_grid,
+        ).o.output
+        output_volume = g.StoreNamedGrid.float(
+            volume=output_grid.o.volume,
+            name=grid_name,
+            grid=selected_grid,
+        ).o.volume
 
-    output_grid = g.GetNamedGrid.float(
-        volume=selected_volume,
-        name=grid_name,
-        remove=False,
-    )
-    transformed_grid = g.SetGridTransform.float(
-        grid=output_grid.o.grid,
-        transform=transform,
-    ).o.grid
-
-    fake_topology = g.CubeGridTopology(
-        bounds_min=(-1.0, -1.0, -1.0),
-        bounds_max=(1.0, 1.0, 1.0),
-        resolution_x=3,
-        resolution_y=3,
-        resolution_z=3,
-    ).o.topology
-    fake_grid = g.FieldToGrid.float(
-        topology=fake_topology,
-        items={"Grid": 0.0},
-    ).node.outputs["Grid"]
-    fake_transform = g.CombineMatrix(
-        column_1_row_1=1e-3,
-        column_2_row_2=1e-3,
-        column_3_row_3=1e-3,
-        column_4_row_1=1_000_000.0,
-        column_4_row_2=1_000_000.0,
-        column_4_row_3=1_000_000.0,
-    ).o.matrix
-    invalid_grid = g.SetGridTransform.float(
-        grid=fake_grid,
-        transform=fake_transform,
-    ).o.grid
-    selected_grid = g.Switch.float(
-        switch=include,
-        false=invalid_grid,
-        true=transformed_grid,
-    ).o.output
-    output_volume = g.StoreNamedGrid.float(
-        volume=output_grid.o.volume,
-        name=grid_name,
-        grid=selected_grid,
-    ).o.volume
-
-    output_volume >> volume_output
-    selected_grid >> grid_output
-
-
-def import_microscopy_volume_node_group():
-    node_group = bpy.data.node_groups.get(GROUP_NAME)
-    if node_group is not None:
-        return node_group
-
-    with TreeBuilder.geometry(GROUP_NAME, arrange="simple") as tree:
-        _build_import_microscopy_volume(tree)
-
-    return tree.tree
+        output_volume >> volume_output
+        selected_grid >> grid_output

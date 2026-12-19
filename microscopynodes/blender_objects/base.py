@@ -15,9 +15,7 @@ from ..handle_blender_structs.node_handling import (
     set_name_socket,
 )
 from ..handle_blender_structs.min_keys import min_keys
-from ..min_nodes.geo_nodes.combine_channels import join_microscopy_grids_and_meshes_node_group
-from ..min_nodes.geo_nodes.masking.nodeMaskGrid import mask_grid_node_group
-from ..min_nodes.geo_nodes.masking.nodeMaskMesh import mask_mesh_node_group
+from ..nodes import geometry as mg
 from ..min_nodes.shader_nodes import add_shaders_node, filter_geometry_by_attribute_node
 from ..ui.preferences import addon_preferences
 from databpy import BlenderObject
@@ -318,10 +316,9 @@ class ChannelObject(MiNObject):
             if "Vertex Offset" not in importnode.inputs:
                 # v3.1.4 sockets have different identifiers. Reconnect this instance by name.
                 from nodebpy.live import GroupLinks
-                from ..min_nodes.geo_nodes.utilities.import_microscopy_volume import import_microscopy_volume_node_group
 
                 links = GroupLinks(importnode.node_tree)
-                importnode.node_tree = import_microscopy_volume_node_group()
+                importnode.node_tree = mg.ImportMicroscopyVolume.create_group()
                 links.restore(importnode.node_tree)
                 for socket in importnode.inputs:
                     socket.hide = socket.name not in ("Include", "Normalized")
@@ -467,7 +464,7 @@ class ChannelObject(MiNObject):
         channel_bundle.location = (650, -100)
 
         join_node = nodes.new("GeometryNodeGroup")
-        join_node.node_tree = join_microscopy_grids_and_meshes_node_group()
+        join_node.node_tree = mg.JoinMicroscopyGridsAndMeshes.create_group()
         join_node.name = "Join"
         join_node.location = (850, -100)
         if join_node.inputs.get("Holder") is not None:
@@ -485,14 +482,12 @@ class ChannelObject(MiNObject):
 
     def create_import(self, ch):
         """Create a source and its affine. Publication is a separate operation."""
-        from ..min_nodes.geo_nodes.utilities.import_microscopy_volume import import_microscopy_volume_node_group
-        from ..min_nodes.geo_nodes.utilities.import_microscopy_meshes import import_microscopy_meshes_node_group
 
         tree = self.node_group
         x, y = self.next_channel_location(tree.nodes["Group Input"], tree.nodes["Join"])
         node = tree.nodes.new("GeometryNodeGroup")
-        node.node_tree = (import_microscopy_meshes_node_group() if self.min_type == min_keys.LABELMASK
-                          else import_microscopy_volume_node_group())
+        group = mg.ImportMicroscopyMeshes if self.min_type == min_keys.LABELMASK else mg.ImportMicroscopyVolume
+        node.node_tree = group.create_group()
         node.name = f"IMPORT_{ch.identifier}"
         node["_MiN_source_id"] = ch.identifier
         node.label = ch.name
@@ -584,14 +579,14 @@ class ChannelObject(MiNObject):
         slicer.name = f"SLICE_CUBE_{ch.identifier}"
         slicer.show_options = False
         if self.min_type == min_keys.LABELMASK:
-            slicer.node_tree = mask_mesh_node_group()
+            slicer.node_tree = mg.MaskMesh.create_group()
             slicer.location = (
                 import_node.location[0] + 170,
                 import_node.location[1] - 100,
             )
             source_input = "Mesh"
         else:
-            slicer.node_tree = mask_grid_node_group()
+            slicer.node_tree = mg.MaskGrid.create_group()
             slicer.location = (
                 import_node.location[0] + 360,
                 import_node.location[1] - 20,

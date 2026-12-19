@@ -1,6 +1,10 @@
-from .nodeCrosshatch import crosshatch_node_group
-from .nodeHolderBundleInputs import holder_bundle_inputs_node_group
-from .annotation import grid_verts_node_group, scale_node_group, scalebox_node_group
+import bpy
+
+from .nodeCrosshatch import Crosshatch
+from .nodeHolderBundleInputs import HolderBundleInputs
+from .annotation.nodeGridVerts import GridVerts
+from .annotation.nodeScaleBox import ScaleBox
+from .utilities.nodeMicroscopyGridToPoints import MicroscopyGridToPoints
 from . import annotation
 from . import combine_channels
 from . import masking
@@ -8,7 +12,6 @@ from . import measure
 from . import ops
 from . import process
 from . import utilities
-import bpy
 
 
 class MIN_MT_GEOMETRY_NODES_ADD(bpy.types.Menu):
@@ -68,15 +71,18 @@ def MIN_add_geometry_node_menu(self, context):
         )
 
 
+# Retain programmatic lookup for helpers that do not appear in the Add menu.
 NODE_GROUPS = {
-    "crosshatch": crosshatch_node_group,
-    "Holder Bundle Inputs": holder_bundle_inputs_node_group,
-    **annotation.NODE_GROUPS,
-    **combine_channels.NODE_GROUPS,
-    **masking.NODE_GROUPS,
-    **measure.NODE_GROUPS,
-    **process.NODE_GROUPS,
-    **utilities.NODE_GROUPS,
+    group._name: group
+    for group in (
+        Crosshatch, HolderBundleInputs, GridVerts, ScaleBox, MicroscopyGridToPoints,
+        *annotation.MENU_GROUPS,
+        *combine_channels.MENU_GROUPS,
+        *masking.MENU_GROUPS,
+        *measure.MENU_GROUPS,
+        *process.MENU_GROUPS,
+        *utilities.MENU_GROUPS,
+    )
 }
 
 CLASSES = [
@@ -85,7 +91,5 @@ CLASSES = [
 
 
 def geometry_node_group(name):
-    builder = NODE_GROUPS.get(name)
-    if builder is None:
-        return None
-    return builder()
+    group = NODE_GROUPS.get(name)
+    return group.create_group() if group is not None else None

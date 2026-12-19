@@ -1,13 +1,10 @@
 from typing import TYPE_CHECKING
 
-import bpy
-from nodebpy import TreeBuilder, geometry as g
+from nodebpy import geometry as g
 from nodebpy.builder import (
     CustomGeometryGroup, FloatSocket, IntegerSocket, ObjectSocket, SocketAccessor, VectorSocket,
 )
 from nodebpy.types import InputObject
-
-GROUP_NAME = "Holder Bundle Inputs"
 
 HOLDER_BUNDLE_ITEMS = (
     ("INT", "Frame"),
@@ -25,7 +22,7 @@ HOLDER_BUNDLE_ITEMS = (
 class HolderBundleInputs(CustomGeometryGroup):
     """Read frame, bounds and spatial calibration from the microscopy holder."""
 
-    _name = GROUP_NAME
+    _name = "Holder Bundle Inputs"
 
     class _Inputs(SocketAccessor):
         holder: ObjectSocket
@@ -52,27 +49,23 @@ class HolderBundleInputs(CustomGeometryGroup):
         super().__init__(Holder=holder)
 
     def _build_group(self, tree):
-        _build_holder_bundle_inputs(tree)
+        tree._arrange = "simple"
 
+        tree.tree.show_modifier_manage_panel = True
 
-def _build_holder_bundle_inputs(tree):
-    tree._arrange = "simple"
+        holder = tree.inputs.object("Holder")
+        _new_bundle_outputs(tree)
 
-    tree.tree.show_modifier_manage_panel = True
+        object_info = g.ObjectInfo(object=holder)
+        bundle = g.GetGeometryBundle(geometry=object_info.o.geometry)
+        separate = g.SeparateBundle(bundle=bundle.o.bundle, define_signature=True)
 
-    holder = tree.inputs.object("Holder")
-    _new_bundle_outputs(tree)
+        for socket_type, name in HOLDER_BUNDLE_ITEMS:
+            separate.node.bundle_items.new(socket_type, name)
 
-    object_info = g.ObjectInfo(object=holder)
-    bundle = g.GetGeometryBundle(geometry=object_info.o.geometry)
-    separate = g.SeparateBundle(bundle=bundle.o.bundle, define_signature=True)
-
-    for socket_type, name in HOLDER_BUNDLE_ITEMS:
-        separate.node.bundle_items.new(socket_type, name)
-
-    group_output = tree._output_node()
-    for _, name in HOLDER_BUNDLE_ITEMS:
-        tree.tree.links.new(separate.node.outputs[name], group_output.inputs[name])
+        group_output = tree._output_node()
+        for _, name in HOLDER_BUNDLE_ITEMS:
+            tree.tree.links.new(separate.node.outputs[name], group_output.inputs[name])
 
 
 def _new_bundle_outputs(tree):
@@ -85,14 +78,3 @@ def _new_bundle_outputs(tree):
     tree.outputs.float("Scene Output Scale")
     tree.outputs.vector("Scene Import Offset")
     tree.outputs.vector("Scene Import Transform")
-
-
-def holder_bundle_inputs_node_group():
-    node_group = bpy.data.node_groups.get(GROUP_NAME)
-    if node_group is not None:
-        return node_group
-
-    with TreeBuilder.geometry(GROUP_NAME, arrange="simple") as tree:
-        _build_holder_bundle_inputs(tree)
-
-    return tree.tree

@@ -3,6 +3,12 @@ from bpy.props import StringProperty
 from bpy.types import Operator
 
 
+def draw_groups(layout, groups):
+    for group in groups:
+        operator = layout.operator("microscopynodes.add_geometry_node_group", text=group._name)
+        operator.node_name = group._name
+
+
 def _object_parent_holder(context):
     from ...handle_blender_structs.dependent_props import poll_holder
 
@@ -37,14 +43,16 @@ class MIN_OT_Add_Geometry_Node_Group(Operator):
     node_name: StringProperty(name="Node", default="", subtype="NONE")  # type: ignore
 
     def execute(self, context):
-        from . import geometry_node_group
+        from . import NODE_GROUPS
+        from .masking import MaskGrid
 
-        node_group = geometry_node_group(self.node_name)
-        if node_group is None:
+        group = NODE_GROUPS.get(self.node_name)
+        if group is None:
             self.report({"ERROR"}, message=f"Unknown Microscopy Nodes group: {self.node_name}")
             return {"CANCELLED"}
 
         try:
+            node_group = group.create_group()
             bpy.ops.node.add_node(
                 "INVOKE_DEFAULT", type="GeometryNodeGroup", use_transform=True
             )
@@ -55,7 +63,7 @@ class MIN_OT_Add_Geometry_Node_Group(Operator):
             holder_input = node.inputs.get("Holder")
             if holder_input is not None:
                 _set_holder_input(context, holder_input)
-            if node_group.name == "Mask Grid":
+            if group is MaskGrid:
                 node.width = node_group.default_group_node_width
             node.show_options = False
             node.name = node_group.name

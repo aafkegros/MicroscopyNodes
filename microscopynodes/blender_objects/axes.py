@@ -3,20 +3,9 @@ import numpy as np
 
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import set_modifier_input
-from ..min_nodes.geo_nodes import crosshatch_node_group
-from ..min_nodes.geo_nodes.annotation import scale_node_group
+from ..nodes.geometry import Crosshatch, ScaleGrid
+from ..min_nodes.geo_nodes.annotation.nodeScaleBox import AXIS_ITEM_NAMES, add_axis_items
 from .base import MiNObject
-
-
-AXIS_ITEM_NAMES = [
-    "frontface culling",
-    "xy bottom",
-    "yz bottom",
-    "zx bottom",
-    "xy top",
-    "yz top",
-    "zx top",
-]
 
 
 class Axes(MiNObject):
@@ -57,7 +46,7 @@ class Axes(MiNObject):
 
     def set_holder(self, holder):
         scale_node = self.node_group.nodes["Scale Grid"]
-        scale_node.node_tree = scale_node_group()
+        scale_node.node_tree = ScaleGrid.create_group()
         scale_node.inputs["Holder"].default_value = holder
         self.object.data.update()
         return
@@ -132,18 +121,17 @@ class Axes(MiNObject):
         combine_axes.label = "Axis Bundle"
         combine_axes.location = (-650, -250)
 
-        for name in AXIS_ITEM_NAMES:
-            combine_axes.bundle_items.new('BOOLEAN', name)
+        add_axis_items(combine_axes)
 
         for name in AXIS_ITEM_NAMES:
             links.new(inputnode.outputs[name], combine_axes.inputs[name])
 
         crosshatch = nodes.new("GeometryNodeGroup")
-        crosshatch.node_tree = crosshatch_node_group()
+        crosshatch.node_tree = Crosshatch.create_group()
         crosshatch.location = (-650, 150)
 
         scale_node = nodes.new("GeometryNodeGroup")
-        scale_node.node_tree = scale_node_group()
+        scale_node.node_tree = ScaleGrid.create_group()
         scale_node.name = "Scale Grid"
         scale_node.label = "Scale Grid"
         scale_node.width = 260

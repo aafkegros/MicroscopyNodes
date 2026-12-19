@@ -10,7 +10,7 @@ from ..data_model import SourceModel
 from .base import ChannelObject
 from ..handle_blender_structs.node_handling import expand_node_ui
 from ..handle_blender_structs.min_keys import min_keys
-from ..min_nodes.geo_nodes.utilities.nodeActiveGridPositions import active_grid_positions_node_group
+from ..nodes.geometry import ActiveGridPositions
 from ..min_nodes.shader_nodes.nodeMicroscopyShading import microscopy_shading_node
 from ..min_nodes.shader_nodes import set_color_ramp_from_ch, volume_alpha_node
 
@@ -45,7 +45,7 @@ class VolumeObject(_GridImport, ChannelObject):
         original_socket = output_socket.links[0].from_socket
         active_points = nodes.new("GeometryNodeGroup")
         active_points.name = "[visibility] Active Grid Positions"
-        active_points.node_tree = active_grid_positions_node_group()
+        active_points.node_tree = ActiveGridPositions.create_group()
         active_points.location = (1300, -100)
 
         links.new(

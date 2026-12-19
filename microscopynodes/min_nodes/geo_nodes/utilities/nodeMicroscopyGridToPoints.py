@@ -1,18 +1,14 @@
 from typing import TYPE_CHECKING
 
-import bpy
-from nodebpy import TreeBuilder, geometry as g
+from nodebpy import geometry as g
 from nodebpy.builder import CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket, SocketAccessor
 from nodebpy.types import InputFloat, InputFloatGrid
-
-
-GROUP_NAME = "Microscopy Grid to Points"
 
 
 class MicroscopyGridToPoints(CustomGeometryGroup):
     """Convert a microscopy grid to points."""
 
-    _name = GROUP_NAME
+    _name = "Microscopy Grid to Points"
 
     class _Inputs(SocketAccessor):
         grid: FloatSocket | FloatSocketGrid
@@ -31,35 +27,20 @@ class MicroscopyGridToPoints(CustomGeometryGroup):
         super().__init__(Grid=grid)
 
     def _build_group(self, tree):
-        _build_microscopy_grid_to_points(tree)
+        tree._arrange = "simple"
 
+        tree.tree.show_modifier_manage_panel = True
 
-def _build_microscopy_grid_to_points(tree):
-    tree._arrange = "simple"
+        grid = tree.inputs.float("Grid", hide_value=True)
+        geometry = tree.outputs.geometry("Geometry")
 
-    tree.tree.show_modifier_manage_panel = True
+        points = g.GridToPoints.float(grid)
+        delete = g.DeleteGeometry(
+            geometry=points.o.points,
+            selection=g.BooleanMath.l_or(
+                points.o.is_tile,
+                g.Math.less_than(points.o.value, 0.0001).o.value,
+            ).o.boolean,
+        )
 
-    grid = tree.inputs.float("Grid", hide_value=True)
-    geometry = tree.outputs.geometry("Geometry")
-
-    points = g.GridToPoints.float(grid)
-    delete = g.DeleteGeometry(
-        geometry=points.o.points,
-        selection=g.BooleanMath.l_or(
-            points.o.is_tile,
-            g.Math.less_than(points.o.value, 0.0001).o.value,
-        ).o.boolean,
-    )
-
-    delete.o.geometry >> geometry
-
-
-def microscopy_grid_to_points_node_group():
-    node_group = bpy.data.node_groups.get(GROUP_NAME)
-    if node_group:
-        return node_group
-
-    with TreeBuilder.geometry(GROUP_NAME, arrange="simple") as tree:
-        _build_microscopy_grid_to_points(tree)
-
-    return tree.tree
+        delete.o.geometry >> geometry
