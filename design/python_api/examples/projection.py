@@ -1,15 +1,15 @@
 """Read a volume grid in a separate surface tree and color its mesh."""
-import microscopynodes as min
+import microscopynodes as micn
 from microscopynodes import geometry as mg
 from sample import specimen
 
-model = min.DatasetModel.from_image(
+model = micn.DatasetModel.from_image(
     specimen(), channel_axis=0, channel_names=["Nucleus", "Signal"],
     scale=(0.4, 0.1, 0.1),
 )
 model.channels[0].viz.surface = True
 model.channels[0].viz.volume = False
-ds = min.load(model)
+ds = micn.load(model)
 assert ds.volume.exists and ds.surface.exists
 
 with ds.surface() as surface:
@@ -20,5 +20,5 @@ with ds.surface() as surface:
     )
     surface.replace_channel(
         "Nucleus", mesh=projected.o.mesh,
-        shader=min.MeshShader(attribute="signal_mean", colormap="magma"),
+        shader=micn.MeshShader(attribute="signal_mean", colormap="magma"),
     )

@@ -1,28 +1,30 @@
 # Microscopy Nodes Python API
 
+Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for what works now and which calls are proposals.
+
 ## File loading and live datasets
 
-Run these calls on Blender’s main thread with Microscopy Nodes registered. The examples use the package name in a source checkout. For an installed extension, import its Blender module (for example, `import bl_ext.user_default.microscopynodes as min` if that is the repository and extension ID). The alias shadows Python’s built-in `min()`.
+Run these calls on Blender’s main thread with Microscopy Nodes registered. The examples use the package name in a source checkout. For an installed extension, import its Blender module (for example, `import bl_ext.user_default.microscopynodes as micn` if that is the repository and extension ID). Use `micn` for Microscopy Nodes, keep `mn` available for Molecular Nodes and leave Python’s built-in `min()` accessible.
 
-Use `min.open(path)` for the default visualization. To inspect or change the configuration before creating Blender objects, use the two-step form below.
+Use `micn.open(path)` for the default visualization. To inspect or change the configuration before creating Blender objects, use the two-step form below.
 
 ```python
-import microscopynodes as min
+import microscopynodes as micn
 
-min.Scene.current().import_scale = "MICROMETER_SCALE"
-model = min.DatasetModel.from_file("experiment.ome.zarr", resolution=0)
+micn.Scene.current().import_scale = "MICROMETER_SCALE"
+model = micn.DatasetModel.from_file("experiment.ome.zarr", resolution=0)
 first = model.channels[0]
 first.viz.name = "DNA"
 first.viz.volume = True
 first.viz.surface = True
-ds = min.load(model)
+ds = micn.load(model)
 
 print(ds.channels["DNA"].data.affine)
 print(ds.volume.bundle["DNA"].grid, ds.surface.bundle["DNA"].mesh)
 print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
 ```
 
-`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `min.load` snapshots edits and returns a live dataset. Use `min.ChannelModel.from_file(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `ChannelModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
+`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` snapshots edits and returns a live dataset. Use `micn.ChannelModel.from_file(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `ChannelModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
 
 Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
 
@@ -30,25 +32,25 @@ Check `ds.labelmask.exists` before accessing its Blender resources. Missing repr
 
 ```python
 import bpy
-import microscopynodes as min
+import microscopynodes as micn
 
 # Select a microscopy holder in Blender first.
-ds = min.Dataset.from_holder(bpy.context.active_object)
+ds = micn.Dataset.from_holder(bpy.context.active_object)
 for name, output in ds.volume.bundle.items():
     print(name, output.source_id, output.identifier, output.shader_slot)
 ```
 
 Each attachment reads Blender’s current children, bundle inputs and shader links. It works without the source file and leaves streaming alone. Reattach after opening another Blender file.
 
-On an attached handle, `ds.model` is `None` and `ds.channels` is empty. Inspect `output.import_node` for the actual Blender inputs. A derived output can have no managed import node. Handles returned by `min.load` and `min.open` also retain the input snapshot for `ds.add_channel(channel)`. That snapshot stays local to the handle and does not track GUI edits.
+On an attached handle, `ds.model` is `None` and `ds.channels` is empty. Inspect `output.import_node` for the actual Blender inputs. A derived output can have no managed import node. Handles returned by `micn.load` and `micn.open` also retain the input snapshot for `ds.add_channel(channel)`. That snapshot stays local to the handle and does not track GUI edits.
 
 ### Combine files
 
 ```python
-dna = min.ChannelModel.from_file("dna.tif", channel=0, name="DNA")
-signal = min.ChannelModel.from_file("signal.tif", channel=0, name="Signal")
+dna = micn.ChannelModel.from_file("dna.tif", channel=0, name="DNA")
+signal = micn.ChannelModel.from_file("signal.tif", channel=0, name="Signal")
 signal.data.affine[0][3] = 2.25
-ds = min.load(min.DatasetModel(channels=[dna, signal]))
+ds = micn.load(micn.DatasetModel(channels=[dna, signal]))
 ```
 
 Both sources have `data.ix == 0`. Import assigns a distinct source ID to each. A source may feed multiple representations. Each output is identified by its representation and Blender bundle socket. Shader slots follow the actual links into Add Shaders.
@@ -70,15 +72,15 @@ See the [implementation plan](implementation.md) for the shared GUI and scriptin
 ## Start with the amount of control you need
 
 ```python
-import microscopynodes as min
+import microscopynodes as micn
 
-ds = min.open("experiment.ome.zarr")
+ds = micn.open("experiment.ome.zarr")
 ```
 
 For a CZYX NumPy or Dask array, start with the adapter when you know the voxel spacing.
 
 ```python
-ds = min.add_image(
+ds = micn.add_image(
     data, channel_axis=0, channel_names=["Nucleus", "Signal"],
     scale=(0.4, 0.1, 0.1), unit="µm",
 )
@@ -87,12 +89,12 @@ ds = min.add_image(
 To select representations before creating any Blender objects, stop at the model.
 
 ```python
-model = min.DatasetModel.from_image(
+model = micn.DatasetModel.from_image(
     data, channel_axis=0, channel_names=["Nucleus", "Signal"],
     scale=(0.4, 0.1, 0.1), unit="µm",
 )
 model.channels[0].viz.surface = True
-ds = min.load(model)  # Nucleus now has both volume and surface outputs.
+ds = micn.load(model)  # Nucleus now has both volume and surface outputs.
 ```
 
 | Read in order | What to look for |
@@ -130,23 +132,23 @@ Native `DatasetModel.from_array` and `ChannelModel.from_array` share one calibra
 
 ### Contrast curves
 
-Use the same `contrast_limits` values on a channel model, a detached volume style or a live branch. The adapter accepts one shared curve or `min.PerChannel([...])` in source order. The wrapper must contain exactly one specification per channel.
+Use the same `contrast_limits` values on a channel model, a detached volume style or a live branch. The adapter accepts one shared curve or `micn.PerChannel([...])` in source order. The wrapper must contain exactly one specification per channel.
 
 ```python
 linear = (0.1, 0.9)
 curve = [(0.0, 0.0), (0.2, 0.55), (0.7, 0.85), (1.0, 1.0)]
-ds = min.add_image(data, channel_axis=0, contrast_limits=min.PerChannel([linear, curve]))
+ds = micn.add_image(data, channel_axis=0, contrast_limits=micn.PerChannel([linear, curve]))
 ```
 
 A flat pair expands to stops `[(low, 0), (high, 1)]`. A list of pairs always describes one ramp, even with two channels. The first number is the input stop and the second is the LUT coordinate stored in the contrast ramp's Alpha output. Require at least two strictly increasing stop positions with stops and values in [0, 1]. Values may decrease. Use linear interpolation and preserve every point during copies and reloads. Leave the opacity ramp independent.
 
 ## Scene, resolution and storage
 
-**Physical placement.** Set `min.Scene.current().import_scale` before loading or change `ds.scene.import_scale` afterward. Both access the same Blender scene property. Changing it affects all holders. An explicit choice is preserved when the first holder is created.
+**Physical placement.** Set `micn.Scene.current().import_scale` before loading or change `ds.scene.import_scale` afterward. Both access the same Blender scene property. Changing it affects all holders. An explicit choice is preserved when the first holder is created.
 
 The affine maps voxel centers to physical coordinates in the channel unit. The holder applies `unit_in_meters / scene.output_scale` and scene placement. For 0.4 µm spacing, `"MICROMETER_SCALE"` (µm → m) produces 0.4 Blender meters, `"MICROMETER_DECIMETER_SCALE"` produces 0.04 and `"METER_SCALE"` produces 0.0000004. Auto uses the first nonempty physical bounds to target an extent of at most 10 Blender meters when a preset permits it. Adding data later keeps the resolved scale unless auto is explicitly selected again.
 
-**Sampling.** For files, pass `resolution` and `cache_option` together to `min.open` or `DatasetModel.from_file`. Numeric options are zero-based indices into the existing reader and rescaling choices. OME-Zarr option 0 is the finest native level. Set `model.dynamic_scale` for native models. Array factories and empty datasets start static at their supplied resolution. Dynamic sampling changes the voxel spacing of the displayed grid while preserving its physical registration.
+**Sampling.** For files, pass `resolution` and `cache_option` together to `micn.open` or `DatasetModel.from_file`. Numeric options are zero-based indices into the existing reader and rescaling choices. OME-Zarr option 0 is the finest native level. Set `model.dynamic_scale` for native models. Array factories and empty datasets start static at their supplied resolution. Dynamic sampling changes the voxel spacing of the displayed grid while preserving its physical registration.
 
 | Storage | Resolution | Behavior |
 | --- | --- | --- |
@@ -161,9 +163,9 @@ File caches default to the last GUI option and require static resolution. Reject
 ## Starting with no data
 
 ```python
-with min.Dataset().volume() as volume:
+with micn.Dataset().volume() as volume:
     ds = volume.dataset
-    ch = min.ChannelModel.from_file("second.ome.zarr", channel=1, name="GFP")
+    ch = micn.ChannelModel.from_file("second.ome.zarr", channel=1, name="GFP")
     imported = volume.import_grid(ch)
     volume.add_channel("GFP", grid=imported.o.grid, source=ds.channels["GFP"])
 ```
@@ -171,7 +173,7 @@ with min.Dataset().volume() as volume:
 Keep a named dataset when building several representations. Each call opens an editor for that handle. The first edit creates the Blender representation and later edits preserve its existing tree.
 
 ```python
-ds = min.Dataset("Overlay", cache_option="TEMPORARY")  # Supports label meshes too.
+ds = micn.Dataset("Overlay", cache_option="TEMPORARY")  # Supports label meshes too.
 assert not ds.volume.exists
 with ds.volume() as volume:
     assert volume.dataset is ds
@@ -188,17 +190,17 @@ with ds.labelmask() as labels:
 For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` directly. Only the managed import, bundle and material workflow needs a dataset. An empty dataset supplies that infrastructure before any pixels exist. Create an empty holder and placeholder axes and slicecube, delaying bounding-box calculations, automatic scale and stream creation until the first source. The current bounds code assumes nonempty channels.
 
 - `ds.add_source(ch)` registers a source without publishing it. `volume.import_grid(ch)` does this on demand. A channel from another model is copied into local ownership, retaining its lazy data and calibration but clearing generated imports and cache paths. Use `name=` to disambiguate a conflicting source label. Reusing the same source reuses its local binding.
-- A source's file index `data.ix` is local to its array. Persist a separate registration ID for import nodes and stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source, replacing the current assumption that the first channel's path supplies every level.
+- A source's file index `data.ix` is local to its array. Use the source ID on managed import nodes for stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source.
 - Preserve the native same-unit constraint by converting later affines into the first source's unit, including translation. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
-- Validate and stage newly imported sources before changing existing bindings. A failed edit discards its pending registrations. Published output names and registered source names belong to separate mappings.
+- Validate and stage newly imported sources before changing existing bindings. A failed managed edit releases staged resources. Source names belong to the import inputs. Output names come from the live bundle.
 
 ## Geometry ownership
 
-[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. The editor keeps its parent dataset alive and exposes it as `volume.dataset`. With `visualize=False`, prepare the holder, axes, slicecube and source descriptions, deferring representation creation and source work until requested.
+[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. The editor keeps its parent dataset alive and exposes it as `volume.dataset`. With `visualize=False`, prepare the holder, axes and slicecube and keep inputs on the calling handle, deferring representation creation and source work until requested.
 
 | Handle | Meaning |
 | --- | --- |
-| `ds.channels["Signal"]` | The source ChannelModel, including data, viz and generated artifacts |
+| `ds.channels["Signal"]` | The import ChannelModel on a handle with inputs. An attached handle has an empty source mapping |
 | `volume.import_grid(source).o.grid` | Transformed grid from Import Multiscale Grid, before slice masking |
 | `volume.bundle["Signal"].grid` | Socket currently feeding the named volume entry, after any processing |
 | `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |
@@ -214,7 +216,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 ## Shared material and editing
 
-The [shader contract](stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Each output gets a stable ID, a frame and an independent Add Shaders slot. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Grow the shader group when full, preserving links. Never reuse an occupied slot.
+The [shader contract](stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Identify each managed output by representation and socket identifier. Find its frame and read its current Add Shaders slot from the links. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Grow the shader group when full, preserving links. Never reuse an occupied slot.
 
 ```text
 Named grid → Attribute ┬→ contrast ramp → Color LUT ──┐

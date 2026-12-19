@@ -1,13 +1,13 @@
 """Edit two branches of one shader tree at different levels of control."""
-import microscopynodes as min
+import microscopynodes as micn
 from nodebpy import shader as s
 from sample import specimen
 
-contrast = min.PerChannel[min.Contrast]([
+contrast = micn.PerChannel[micn.Contrast]([
     (0.05, 0.95),
     [(0.0, 0.0), (0.25, 0.6), (1.0, 1.0)],
 ])
-ds = min.add_image(
+ds = micn.add_image(
     specimen(), channel_axis=0, channel_names=["Nucleus", "Signal"],
     contrast_limits=contrast,
 )

@@ -1,9 +1,9 @@
 """Two source nodes, two derived grids, one shared material."""
-import microscopynodes as min
+import microscopynodes as micn
 from microscopynodes import geometry as mg
 from sample import specimen
 
-ds = min.add_image(
+ds = micn.add_image(
     specimen(), channel_axis=0, channel_names=["Nucleus", "Signal"],
     scale=(0.4, 0.1, 0.1), visualize=False,
 )
@@ -16,7 +16,7 @@ with ds.volume() as volume:
     )
     inside = volume.add_channel(
         "Inside", grid=split.o.inside_mask,
-        shader=min.VolumeShader(colormap="inferno", contrast_limits=(0, 1)),
+        shader=micn.VolumeShader(colormap="inferno", contrast_limits=(0, 1)),
     )
     outside = volume.add_channel(
         "Outside", grid=split.o.outside_mask, shader=inside.shader.copy(),

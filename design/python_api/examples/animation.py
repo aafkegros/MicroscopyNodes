@@ -2,10 +2,10 @@
 from math import pi
 
 import bpy
-import microscopynodes as min
+import microscopynodes as micn
 from sample import specimen
 
-ds = min.add_image(specimen()[1])
+ds = micn.add_image(specimen()[1])
 assert ds.volume.exists
 holder = ds.holder.object
 scene = bpy.context.scene

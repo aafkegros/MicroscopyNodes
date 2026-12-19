@@ -2,15 +2,15 @@
 from typing import TYPE_CHECKING, assert_type
 
 if TYPE_CHECKING:
-    import microscopynodes as min
+    import microscopynodes as micn
 
-    ds = min.open("example.zarr")
+    ds = micn.open("example.zarr")
     from microscopynodes.scene import MeshEdit, SurfaceEdit, VolumeEdit
 
     assert_type(ds.volume.exists, bool)
-    with min.Dataset().volume() as volume:
+    with micn.Dataset().volume() as volume:
         assert_type(volume, VolumeEdit)
-        assert_type(volume.dataset, min.Dataset)
+        assert_type(volume.dataset, micn.Dataset)
     with ds.surface() as surface:
         assert_type(surface, SurfaceEdit)
     with ds.labelmask() as labels:
@@ -24,5 +24,5 @@ if TYPE_CHECKING:
         volume.import_grid(output)  # type: ignore[arg-type]
 
     output.shader.copy().edit()  # type: ignore[attr-defined]
-    min.add_image(source.data.data, channel_axis="first")  # type: ignore[arg-type]
-    min.load(ds)  # type: ignore[arg-type]
+    micn.add_image(source.data.data, channel_axis="first")  # type: ignore[arg-type]
+    micn.load(ds)  # type: ignore[arg-type]
