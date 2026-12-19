@@ -101,6 +101,8 @@ See the [channel wrappers](../../microscopynodes/blender_objects/channels.py) an
 
 ### 4. Live geometry editing and default recipes
 
+The [node rewrite subplan](node_rewrite.md) covers the geometry groups used here and the shader groups used in phase 6. Its four changes can be reviewed separately from the dataset API.
+
 Implemented for files in [Dataset](../../microscopynodes/blender_state/dataset.py), [scoped editing](../../microscopynodes/blender_objects/editing.py) and the [shared builders](../../microscopynodes/blender_objects/base.py). See the [integration tests](../../tests/test_geometry_api.py) and [file example](examples/file_graph.py).
 
 - Empty datasets create a holder and placeholder helpers. Registration resolves placement. Import data is prepared on successful edit exit. Default recipes and scripts use the same import creation, binding, publication and material builders.
@@ -119,6 +121,8 @@ Implemented for files in [Dataset](../../microscopynodes/blender_state/dataset.p
 - Test union bounds, units, timing and preservation of world placement on model-backed imports. Leave additions without a model for the later source API review. Test the calibration, multiple-source and masking examples, frame changes, RAM budget pressure, cancellation and RAM-to-file reload.
 
 ### 6. Share shader editing and finish GUI reload integration
+
+Use the [shared shader group classes](node_rewrite.md#3-convert-the-shader-groups) for individual nodes. Channel handles remain responsible for finding and editing branches in a shared material.
 
 - Build the GUI's default shader branches through the same live handles used by scripts. Keep a single material per representation. Associate a managed frame with its output socket. Follow the actual Add Shaders connection and allocate a free input only for new branches. Preserve mesh filtering when coloring from a projected attribute.
 - Implement managed style copies, contrast pairs, multi-stop curves, per-channel overrides, alpha controls and scoped nodebpy edits. Bind existing GUI controls to the same setters. Data-only updates leave styling alone. Update Settings explicitly reapplies managed panel values even when unchanged. Preserve custom links and controls outside that request. No previous-settings comparison is needed.

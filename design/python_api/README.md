@@ -2,6 +2,8 @@
 
 Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for what works now and which calls are proposals.
 
+The [node rewrite subplan](node_rewrite.md) describes the proposed `micn.nodes.geometry` and `micn.nodes.shader` namespaces and the migration of the GUI and Python builders to shared nodebpy classes.
+
 ## File loading and live datasets
 
 Run these calls on Blender’s main thread with Microscopy Nodes registered. The examples use the package name in a source checkout. For an installed extension, import its Blender module (for example, `import bl_ext.user_default.microscopynodes as micn` if that is the repository and extension ID). Use `micn` for Microscopy Nodes, keep `mn` available for Molecular Nodes and leave Python’s built-in `min()` accessible.
