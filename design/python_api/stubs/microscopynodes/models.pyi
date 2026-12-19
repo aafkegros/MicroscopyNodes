@@ -102,7 +102,7 @@ class SourceModel(BaseModel):
         ...
     @classmethod
     def from_array(
-        cls, data: Image, *, name: str, axes_order: str, channel: int = 0,
+        cls, data: Image, *, name: str | None = None, axes_order: str | None = None, channel: int = 0,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         unit: str | float = "µm",
     ) -> SourceModel:

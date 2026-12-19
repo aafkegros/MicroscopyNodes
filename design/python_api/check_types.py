@@ -15,6 +15,7 @@ if TYPE_CHECKING:
         assert_type(surface, SurfaceEdit)
     with ds.labelmask() as labels:
         assert_type(labels, MeshEdit)
+    assert_type(micn.Source("example.zarr", channel=2), micn.SourceModel)
     source = ds.sources["DNA"]
     output = ds.volume.bundle["DNA"]
 

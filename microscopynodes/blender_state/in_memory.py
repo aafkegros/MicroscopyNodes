@@ -94,7 +94,7 @@ class ChannelStream:
         """Resolve this channel's levels, sharing discovery only within one source."""
         data = channel.data
         key = (data.source, data.source_axes_order or data.axes_order)
-        choices = (data,) if data.source.startswith("array://") else data._source_levels
+        choices = (data,) if data.is_anonymous else data._source_levels
         if not choices:
             if key not in options_by_source:
                 options_by_source[key] = read_options(data.source, addon_preferences(), axes_order=key[1])
@@ -394,23 +394,26 @@ class StreamingDataset:
         # Culled channels participate in the commit but need no read.
         batch = [(c, c.pending) for c in self.channels if c.pending is not None]
         reads = [(plan, key[0], budget // 4)
-                 for _, (key, budget, plan) in batch
-                 if plan is not None and not plan.level.source["source"].startswith("array://")]
+                 for stream, (key, budget, plan) in batch
+                 if plan is not None and not stream.channel.data.is_anonymous]
         return batch, reads
 
     @staticmethod
     def _apply_batch(batch, results):
         volumes = iter(results)
-        for channel, (key, budget, plan) in batch:
-            # Anonymous arrays exist only in this process. File reads still use the worker.
+        # Finish local reads before committing any part of a mixed batch.
+        staged = []
+        for stream, (key, budget, plan) in batch:
             if plan is None:
                 values = None
-            elif plan.level.source["source"].startswith("array://"):
+            elif stream.channel.data.is_anonymous:
                 values = plan.read(key[0], BlockCache(), budget // 4)
             else:
                 values = next(volumes)
-            channel.apply(key, plan, values)
-            channel.pending = None
+            staged.append((stream, key, plan, values))
+        for stream, key, plan, values in staged:
+            stream.apply(key, plan, values)
+            stream.pending = None
 
     def loading_status(self):
         scale = streams._loaded_scale(self.channels)

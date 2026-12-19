@@ -109,6 +109,11 @@ class ChannelDataModel(BaseModel):
             self._source_chunk_bytes = int(np.prod(data.chunksize)) * data.dtype.itemsize
 
     @property
+    def is_anonymous(self) -> bool:
+        """Anonymous arrays can only be read in the Python session that owns them."""
+        return self.source.startswith("array://")
+
+    @property
     def mask(self):
         if self.mask_path is None:
             return None

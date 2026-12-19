@@ -24,7 +24,7 @@ print(ds.volume.bundle["DNA"].grid, ds.surface.bundle["DNA"].mesh)
 print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
 ```
 
-`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` snapshots edits and returns a live dataset. Use `micn.SourceModel.from_file(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `SourceModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
+`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` snapshots edits and returns a live dataset. Use `micn.Source(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `SourceModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
 
 Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
 
@@ -47,8 +47,8 @@ On an attached handle, `ds.model` is `None` and `ds.sources` is empty. Inspect `
 ### Combine files
 
 ```python
-dna = micn.SourceModel.from_file("dna.tif", channel=0, name="DNA")
-signal = micn.SourceModel.from_file("signal.tif", channel=0, name="Signal")
+dna = micn.Source("dna.tif", channel=0, name="DNA")
+signal = micn.Source("signal.tif", channel=0, name="Signal")
 signal.data.affine[0][3] = 2.25
 ds = micn.load(micn.DatasetModel(channels=[dna, signal]))
 ```
@@ -187,13 +187,28 @@ The affine maps voxel centers to physical coordinates in the channel unit. The h
 
 File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. The RAM level and buffer are shared by volume and surface imports for the same source. A single-level RAM source can still be strided in dynamic mode. The dataset owns storage and sampling mode, while each source retains its own reference level. Use separate datasets for different simultaneous storage policies.
 
+## Inline sources
+
+`micn.Source(...)` returns a `SourceModel` without creating Blender objects. Paths use `SourceModel.from_file` and preserve reader calibration. NumPy and Dask arrays use `SourceModel.from_array`. Two and three dimensions default to YX and ZYX. Specify `axes_order` for other layouts, such as `"czyx"` or `"tzyx"`. The channel index starts at zero.
+
+```python
+from microscopynodes import Source
+
+with ds.volume() as volume:
+    dna = volume.import_grid(Source(path, channel=2))
+    filtered = volume.import_grid(Source(processed, name="Filtered", pixel_size=(0.1, 0.1, 0.4)))
+    volume.add_channel("DNA", grid=dna.o.grid)
+    volume.add_channel("Filtered", grid=filtered.o.grid)
+```
+
+`import_grid` registers each source in `ds.sources`. Give independent arrays distinct names in the same dataset. Anonymous arrays stay in the Python session. RAM reads compute visible blocks in process, so expensive Dask operations can delay viewport updates. Reopening a saved scene requires the original array or an exported cache to recover those samples.
+
 ## Starting with no data
 
 ```python
 with micn.Dataset().volume() as volume:
     ds = volume.dataset
-    ch = micn.SourceModel.from_file("second.ome.zarr", channel=1, name="GFP")
-    imported = volume.import_grid(ch)
+    imported = volume.import_grid(micn.Source("second.ome.zarr", channel=1, name="GFP"))
     volume.add_channel("GFP", grid=imported.o.grid, source=ds.sources["GFP"])
 ```
 
