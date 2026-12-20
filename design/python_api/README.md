@@ -20,17 +20,17 @@ import bl_ext.blender_org.microscopynodes as micn
 micn.Scene.current().import_scale = "MICROMETER_SCALE"
 model = micn.DatasetModel.from_file("experiment.ome.zarr", resolution=0)
 first = model.channels[0]
-first.viz.name = "DNA"
+first.source.name = first.viz.name = "DNA"
 first.viz.volume = True
 first.viz.surface = True
 ds = micn.load(model)
 
-print(first.data.affine, ds.sources["DNA"].path)
+print(first.source.affine, ds.sources["DNA"].path)
 print(ds.volume.bundle["DNA"].grid, ds.surface.bundle["DNA"].mesh)
 print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
 ```
 
-`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` applies the configuration and returns a live dataset. Use `micn.Source(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `SourceModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
+`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` applies the configuration and returns a live dataset. Use `micn.Source(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `SourceModel`, `ChannelModel`, `ChannelVizModel` and `SceneModel`.
 
 Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
 
@@ -59,19 +59,28 @@ attached.add_channels([
 print(ds.sources["Signal"].channel_index)
 ```
 
-`ds.add_channel(source)` is the single-source form. Both return prepared input models, individually or as a list in input order. Appends use the holder’s storage, units, bounds and timing. Existing file imports can stay offline. Existing RAM bindings need their active stream, so reload those data first after reopening a scene.
+`ds.add_channel(source)` is the single-source form. Both return live `ImportedSource` handles, individually or as a list in input order. Appends use the holder’s storage, units, bounds and timing. Existing file imports can stay offline. Existing RAM bindings need their active stream, so reload those data first after reopening a scene.
 
+
+### Sources and default channels
+
+`micn.Source(...)` returns a `SourceModel`. Its `.data` is a lazy array, `.ix` selects the original channel and `.affine` maps voxels into physical space. A `ChannelModel` pairs a source with a `ChannelVizModel` for default construction. Supplying a bare source creates a default recipe. For a single append, `ds.add_channel(source, viz=micn.ChannelVizModel(surface=True))` also works.
+
+`model.sources` is a read-only mapping over the current `model.channels`. It reads each recipe’s `.source` by name, disambiguating duplicate keys with `_001`, `_002` and so on. Editing a source affects the next load. Changing a visualization label leaves the source key alone. The live `ds.sources` mapping reads Blender instead.
 
 ### Combine files
 
 ```python
 dna = micn.Source("dna.tif", channel=0, name="DNA")
 signal = micn.Source("signal.tif", channel=0, name="Signal")
-signal.data.affine[0][3] = 2.25
-ds = micn.load(micn.DatasetModel(channels=[dna, signal]))
+signal.affine[0][3] = 2.25
+nuclei = micn.ChannelModel(source=dna, viz=micn.ChannelVizModel(surface=True))
+model = micn.DatasetModel(channels=[nuclei, signal])
+assert model.sources["DNA"] is dna
+ds = micn.load(model)
 ```
 
-Both sources have `data.ix == 0`. Import assigns a distinct source ID to each. A source may feed multiple representations. Each output is identified by its representation and Blender bundle socket. Shader slots follow the actual links into Add Shaders.
+Both sources have `ix == 0`. Import assigns a distinct source ID to each. A source may feed multiple representations. Each output is identified by its representation and Blender bundle socket. Shader slots follow the actual links into Add Shaders.
 
 The reload panel works with one file. Keep the Python model for multi-file imports. To reapply it to an existing holder, use `ds.set_state(model)` with the complete configuration.
 
@@ -95,7 +104,7 @@ with ds.volume() as volume:
     raw = volume.import_grid(source)
     split = mg.MaskGrid(grid=raw.o.grid, with_="Box",
                         object=ds.slicecube.object, holder=ds.holder.object)
-    volume.add_channel("Inside", grid=split.o.inside_mask, source=source)
+    volume.add_channel("Inside", grid=split.o.inside_mask)
     volume.add_channel("Outside", grid=split.o.outside_mask)
 
 ds.volume.bundle["Outside"].visible = False
@@ -273,7 +282,7 @@ with micn.Dataset().volume() as volume:
     ds = volume.dataset
     gfp = micn.Source("second.ome.zarr", channel=1, name="GFP")
     imported = volume.import_grid(gfp)
-    volume.add_channel("GFP", grid=imported.o.grid, source=gfp)
+    volume.add_channel("GFP", grid=imported.o.grid)
 
 print(ds.sources["GFP"].path)
 ```
@@ -299,8 +308,8 @@ with ds.labelmask() as labels:
 
 For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` directly. Only the managed import, bundle and material workflow needs a dataset. An empty dataset supplies that infrastructure before any pixels exist. Create an empty holder and placeholder axes and slicecube, delaying bounding-box calculations, automatic scale and stream creation until the first source. The current bounds code assumes nonempty channels.
 
-- Pass a `SourceModel` directly to `volume.import_grid` or `surface.import_grid`. Keep that model in a variable to supply visualization defaults with `source=` during the same edit. Only successfully bound imports appear in `ds.sources`, including on a second handle attached to the holder.
-- A source's file index `data.ix` is local to its array. Use the source ID on managed import nodes for stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source.
+- Pass a `SourceModel` directly to `volume.import_grid` or `surface.import_grid`. Pass `shader=model.channels[0].viz.volume_shader` or `shader=model.channels[0].viz.mesh_shader` to apply its styling to any output. Only successfully bound imports appear in `ds.sources`, including on a second handle attached to the holder.
+- A source's file index `source.ix` is local to its array. Use the source ID on managed import nodes for stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source.
 - Supply sources in the same unit. Automatic conversion of later affines is future work. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
 - Edits take effect immediately. If an edit raises, Blender keeps the objects, nodes, links and shader changes made so far. The editor restores selection and releases temporary import resources. To retry an unfinished import, pass the original `SourceModel` to `import_grid` in a new edit.
 
@@ -316,15 +325,23 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 | `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |
 | `ds.surface.bundle["Nucleus"].mesh` | Geometry feeding the named surface entry |
 
-**Import.** Resolve the channel's representation-specific generated artifact via `import_for`. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The returned [`ImportMicroscopyVolume`](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) exposes the Blender instance through `.node`, its group definition through `.node_tree` and nodebpy sockets through `.i` and `.o`. For example, `raw.o.grid` and `raw.o["Grid"]` refer to the same output. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
+**Import.** Request a grid for volume or surface construction and a label mesh for label masks. Volume and surface share one prepared grid per source. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The returned [`ImportMicroscopyVolume`](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) exposes the Blender instance through `.node`, its group definition through `.node_tree` and nodebpy sockets through `.i` and `.o`. For example, `raw.o.grid` and `raw.o["Grid"]` refer to the same output. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
 
-**Publish.** Open nodebpy on the existing tree without clearing it. Default construction applies the configured slice mode before publishing or converting to a surface. A custom build publishes exactly the supplied socket. Adding an entry connects it to Channel Bundle and creates its shader branch. Derived outputs require no dummy source, cache or histogram. An optional source supplies defaults. Without one use a native palette and 0–1 ramps and omit the histogram until measured. Explicit style values override defaults.
+**Publish.** Open nodebpy on the existing tree without clearing it. Default construction applies the configured slice mode before publishing or converting to a surface. A custom build publishes exactly the supplied socket. Adding an entry connects it to Channel Bundle and creates its shader branch. Derived outputs require no dummy source, cache or histogram. A custom output starts with 0–1 ramps and the native color for its zero-based position in the bundle. Free shader slots and source indices do not affect that color. Pass `shader=` to override those settings. For script-created outputs, direct links and reroutes to a managed import identify the source. A processing node such as a mask can have several inputs, so its output has no inferred source.
 
 **Edit.** On add, append `_001`, `_002` and so on to resolve name collisions. Replacement requires an existing entry. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Use `channel.visible` to hide a shader contribution while keeping its grid or mesh available.
 
 **Source inclusion.** New graphs use the import node's own `Include` input. For example, `imported.node.inputs["Include"].default_value = False` excludes that instance for all its consumers. RAM streaming counts a source once while any eligible import instance is present and included, even if its output is disconnected. Exclude or remove unused imports to free their budget. Existing modifier switches remain connected in older files.
 
 ## Shared materials and live branch editing
+
+Use `model.channels[0].viz.volume_shader` for colormap, contrast stops, opacity and emission. Use `model.channels[0].viz.mesh_shader` for colormap and emission on surfaces and label masks. Each property creates a fresh configuration. Neither selects geometry or changes representation flags. In the [projection example](examples/projection.py), the surface can take its palette from a different channel once the mesh has a `signal_mean` attribute.
+
+```python
+style = model.channels[1].viz.mesh_shader
+style.attribute = "signal_mean"
+ds.surface.bundle["Nucleus"].shader.apply(style)
+```
 
 Each channel exposes a live `.shader` handle. For example, copy the current settings to another branch, then adjust only that branch.
 

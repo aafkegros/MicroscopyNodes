@@ -12,9 +12,12 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ..data_model import SourceModel, ChannelVizModel, DatasetModel, unique_channel_name
+from ..data_model import (
+    ChannelModel, ChannelVizModel, DatasetModel, ImportBatch, SourceImport, SourceModel,
+    unique_channel_name,
+)
+from ..io.artifacts import ChannelImportModel
 from ..handle_blender_structs.dependent_props import valid_reload_object
-from ..io.artifacts import GeneratedImportsModel
 from ..file_to_array.options import resolve_cache
 from ..io.generate import generate_local_files
 from ..io.local_file_process import LocalFileProcess
@@ -27,7 +30,9 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class ImportRequest:
-    model: DatasetModel
+    model: ImportBatch
+    visualization: tuple[ChannelVizModel, ...]
+    slice_cube_mode: str
     scene: bpy.types.Scene
     holder: bpy.types.Object | None
     update_data: bool
@@ -44,7 +49,7 @@ class ImportRequest:
 
 
 def build_request(
-    model: DatasetModel, *, context=None, holder=None, update_data=True, update_settings=True,
+    model: DatasetModel | ImportBatch, *, context=None, holder=None, update_data=True, update_settings=True,
     overwrite_background_color=False, overwrite_render_settings=False, append=False, reserved_slots=(),
 ) -> ImportRequest:
     """Freeze caller options and editable fields without copying lazy arrays or reading data."""
@@ -53,23 +58,39 @@ def build_request(
         raise ValueError("Import requires at least one source channel")
     if holder is None and update_settings and not update_data:
         raise ValueError("A settings-only update requires a reload holder")
-    channels = [ch.model_copy(update={
-        "data": ch.data.model_copy(update={"affine": [row[:] for row in ch.data.affine]}),
-        # Revalidate script edits. Deep-copying a Colormap loses categorical interpolation.
-        "viz": ChannelVizModel.model_validate(dict(ch.viz)),
-        "generated": ch.generated.model_copy(deep=True),
-    }) for ch in model.channels]
-    # File indices are local to the array. Reserve explicit holder IDs first.
-    used = {ch.dataset_ix for ch in channels if ch.dataset_ix is not None}
-    if len(used) != sum(ch.dataset_ix is not None for ch in channels):
-        raise ValueError("Duplicate dataset source ID")
-    used.update(reserved_slots)
-    for ch in channels:
-        if ch.dataset_ix is None:
-            ch.dataset_ix = ch.data.ix if ch.data.ix not in used else max(used) + 1
-            used.add(ch.dataset_ix)
+    visualization = ()
+    slice_cube_mode = "SHADER"
+    if isinstance(model, DatasetModel):
+        # Snapshot visualization independently. RAM and file workers only
+        # receive the data batch, including explicit requested artifacts.
+        channels = [ch.model_copy(update={"viz": ChannelVizModel.model_validate(dict(ch.viz))})
+                    for ch in model.channels]
+        config = DatasetModel(**{**dict(model), "channels": channels})
+        visualization = tuple(ch.viz for ch in config.channels)
+        slice_cube_mode = config.slice_cube_mode
+        used = set(reserved_slots)
+        imports = []
+        for name, ch in zip(config.sources, config.channels):
+            source = ch.source
+            slot = source.ix if source.ix not in used else max(used) + 1
+            used.add(slot)
+            products = {}
+            if ch.viz.volume or ch.viz.surface:
+                products["grid"] = ChannelImportModel()
+            if ch.viz.labelmask:
+                products["label_mesh"] = ChannelImportModel()
+            imports.append(SourceImport(
+                data=source, slot=slot, name=name, products=products,
+                mesh_resolution=ch.viz.surf_resolution if ch.viz.labelmask else 0,
+                force_remaking_files=ch.force_remaking_files,
+            ))
+        model = ImportBatch(name=config.name, channels=imports, cache_option=config.cache_option,
+                            cache_path=config.cache_path, dynamic_scale=config.dynamic_scale)
+    for item in model.channels:
+        item.data = item.data.model_copy(update={"affine": [row[:] for row in item.data.affine]})
     request = ImportRequest(
-        model=DatasetModel(**{**dict(model), "channels": channels}), scene=context.scene, holder=holder,
+        model=model, visualization=visualization, slice_cube_mode=slice_cube_mode,
+        scene=context.scene, holder=holder,
         update_data=update_data, update_settings=update_settings,
         overwrite_background_color=overwrite_background_color,
         overwrite_render_settings=overwrite_render_settings, append=append or holder is None,
@@ -100,35 +121,46 @@ def _reserved_slots(dataset: Dataset) -> set[int]:
     return {int(key[5:]) for key in keys if key.startswith("ch_id") and key[5:].isdigit()}
 
 
-def new_source_input(dataset: Dataset, source: SourceModel, name: str, *, slot=None) -> SourceModel:
-    """Prepare a local input for either a default channel or a custom import node."""
+def check_units(dataset: Dataset, source: SourceModel):
     holder = dataset.holder.object
-    if dataset.holder.DATASET_INPUT_SCALE in holder and source.data.unit != holder[dataset.holder.DATASET_INPUT_SCALE]:
+    if dataset.holder.DATASET_INPUT_SCALE in holder and source.unit != holder[dataset.holder.DATASET_INPUT_SCALE]:
         raise ValueError("All sources must use the same spatial units as the holder")
-    return source.model_copy(update={
-        "dataset_ix": slot, "generated": GeneratedImportsModel(),
-        "viz": source.viz.model_copy(update={"name": name}),
-    })
 
 
-def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel]) -> ImportRequest:
-    """Allocate dataset IDs from Blender, leaving file indices and old bindings alone."""
+def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | ChannelModel]) -> ImportRequest:
+    """Append default recipes without changing the source or its file index."""
     holder = dataset.holder.object
     names = set(dataset.sources)
     representations = (dataset.volume, dataset.surface, dataset.labelmask)
     geometry = any(node.name.startswith("SLICE_CUBE_ch_id")
                    for obj in representations if obj.exists for node in obj.node_tree.nodes)
     incoming = []
-    for ch in channels:
-        if not (ch.viz.volume or ch.viz.surface or ch.viz.labelmask):
+    output_names = set()
+    for channel in channels:
+        if isinstance(channel, SourceModel):
+            channel = ChannelModel(source=channel)
+        check_units(dataset, channel.source)
+        if not (channel.viz.volume or channel.viz.surface or channel.viz.labelmask):
             raise ValueError("Select a representation for the new channel")
-        used = names.copy()
+        primary = next(obj for obj in representations if getattr(channel.viz, obj.min_type.name.lower()))
+        kind = primary.min_type.name.lower()
+        ix = (len(primary.bundle) if primary.exists else 0) + sum(getattr(ch.viz, kind) for ch in incoming)
+        channel = channel.model_copy(update={"viz": channel.viz.for_channel(ix, channel.source.name)})
+        used = output_names.copy()
         for obj in representations:
-            if obj.exists and getattr(ch.viz, obj.min_type.name.lower()):
+            if obj.exists and getattr(channel.viz, obj.min_type.name.lower()):
                 used.update(obj.bundle)
-        name = unique_channel_name(ch.name, used)
-        names.add(name)
-        incoming.append(new_source_input(dataset, ch, name))
+        # Keep equal source and output labels aligned when both need a suffix.
+        if channel.name == channel.source.name:
+            used.update(names)
+        name = unique_channel_name(channel.name, used)
+        source_name = name if channel.name == channel.source.name else unique_channel_name(channel.source.name, names)
+        names.add(source_name)
+        output_names.add(name)
+        incoming.append(channel.model_copy(update={
+            "source": channel.source.model_copy(update={"name": source_name}),
+            "viz": channel.viz.model_copy(update={"name": name}),
+        }))
     model = DatasetModel(
         channels=incoming, name=holder.name, cache_option=holder["_MiN_cache_option"],
         cache_path=holder["_MiN_cache_path"], dynamic_scale=holder["_MiN_scale"] == "DYNAMIC",
@@ -148,7 +180,7 @@ class ImportJob:
     """
 
     request: ImportRequest
-    model: DatasetModel
+    model: ImportBatch
     stream: "StreamingDataset | None" = None
     worker: LocalFileProcess | None = None
     ready: bool = False
@@ -166,10 +198,10 @@ class ImportJob:
                 result = self.worker.result()
                 # A worker only sees reopenable sources. Merge its artifacts without
                 # losing anonymous arrays or lazy reader state on the original request.
-                generated = {ch.identifier: ch.generated for ch in result.channels}
+                products = {ch.identifier: ch.products for ch in result.channels}
                 for ch in self.model.channels:
-                    if ch.identifier in generated:
-                        ch.generated = generated[ch.identifier]
+                    if ch.identifier in products:
+                        ch.products = products[ch.identifier]
                 self.ready = True
         return self.ready
 
@@ -299,14 +331,17 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         occupied = _reserved_slots(dataset)
         if any(ch.slot in occupied or ch.name in dataset.sources for ch in job.model.channels):
             raise ValueError("The dataset changed during import. Retry adding these channels.")
+    if not request.visualization:
+        raise ValueError("An editor must bind its own import nodes")
     if request.update_settings:
         if request.overwrite_background_color:
-            set_background_color([ch.viz for ch in job.model.channels])
+            set_background_color(request.visualization)
         if request.overwrite_render_settings:
             set_render_settings()
     with _preserve_selection(context):
-        dataset.update_dataset(job.model, request.update_data, request.update_settings, job.stream,
-                               append=request.append)
+        dataset.update_dataset(job.model, request.visualization, slice_cube_mode=request.slice_cube_mode,
+                               update_data=request.update_data, update_settings=request.update_settings,
+                               stream=job.stream, append=request.append)
         job.stream = None  # The scene now owns the attached stream.
     job.close()
     return dataset

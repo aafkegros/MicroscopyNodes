@@ -1,18 +1,14 @@
-import bpy
 from nodebpy import TreeBuilder, shader as s
 import numpy as np
 
 from nodebpy.builder import FloatSocketGrid
 
 from .channels import VolumeChannel
-from ..blender_state.sources import ImportedSource
 from .editing import _GridImport
-from .styles import VolumeShader
-from ..data_model import SourceModel
+from ..data_model import VolumeShader
 from .base import ChannelObject
 from ..handle_blender_structs.node_handling import expand_node_ui
 from ..handle_blender_structs.min_keys import min_keys
-from ..nodes.geometry import ActiveGridPositions
 from ..nodes import shader as ms
 
 
@@ -23,58 +19,13 @@ class VolumeObject(_GridImport, ChannelObject[VolumeChannel]):
     gn_frame_label = "Volume"
     frame_color = (0.506, 0.537, 0.663)
 
-    def add_channel(self, name: str, *, grid: FloatSocketGrid, source: SourceModel | ImportedSource | None = None,
+    def add_channel(self, name: str, *, grid: FloatSocketGrid,
                     shader: VolumeShader | None = None) -> VolumeChannel:
-        return self._editing.add(name, grid, source, shader)
+        return self._editing.add(name, grid, shader)
 
     def replace_channel(self, name: str, *, grid: FloatSocketGrid,
                         shader: VolumeShader | None = None) -> VolumeChannel:
         return self._editing.replace(name, grid, shader)
-
-    def infer_visibility(self):
-        nodes = self.node_group.nodes
-        links = self.node_group.links
-        output = nodes.get("Group Output")
-        output_socket = output.inputs["Geometry"]
-
-        original_socket = output_socket.links[0].from_socket
-        with TreeBuilder.geometry(self.node_group, arrange=None, split_inputs=False) as tree:
-            active_points = ActiveGridPositions(grid_bundle=self.bundle_socket)
-            active_points.node.name = "[visibility] Active Grid Positions"
-            active_points.node.location = (1300, -100)
-            tree.link(active_points.o.points, output_socket)
-
-        try:
-            bpy.context.view_layer.update()
-            depsgraph = bpy.context.evaluated_depsgraph_get()
-            evaluated_object = depsgraph.id_eval_get(self.object)
-            evaluated_geometry = evaluated_object.evaluated_geometry()
-            point_cloud = evaluated_geometry.pointcloud
-            indices = self._read_vector_attribute(point_cloud, "ix").astype(int)
-            if len(indices) == 0:
-                return np.empty((0, 0, 0), dtype=bool)
-
-            values = self._read_boolean_attribute(point_cloud, "value")
-            mask = np.zeros(tuple(indices.max(axis=0) + 1), dtype=bool)
-            mask[tuple(indices.T)] = values
-            return mask
-        finally:
-            links.new(original_socket, output_socket)
-            nodes.remove(active_points.node)
-
-    def _read_vector_attribute(self, point_cloud, name):
-        point_count = len(point_cloud.attributes["position"].data)
-        if point_count == 0:
-            return np.empty((0, 3), dtype=float)
-
-        values = np.empty(point_count * 3, dtype=float)
-        point_cloud.attributes[name].data.foreach_get("vector", values)
-        return values.reshape((-1, 3))
-
-    def _read_boolean_attribute(self, point_cloud, name):
-        values = np.empty(len(point_cloud.attributes["position"].data), dtype=bool)
-        point_cloud.attributes[name].data.foreach_get("value", values)
-        return values
 
     def draw_histogram(self, tree, loc, width, hist):
         hist = np.asarray(hist)
@@ -116,15 +67,17 @@ class VolumeObject(_GridImport, ChannelObject[VolumeChannel]):
             nodes.remove(old)
             new.name = name
 
-    def update_material(self, branch, ch):
-        super().update_material(branch, ch)
-        metadata = ch.import_for(self.min_type).metadata
+    def update_material(self, branch, ch, viz):
+        super().update_material(branch, ch, viz)
+        if "grid" not in ch.products:
+            return
+        metadata = ch.products["grid"].metadata
         if "histogram" in metadata:
             self.update_histogram(ch, metadata["histogram"])
 
     def init_channel_shader(self, mat, ch):
         mat.use_nodes = True
-        metadata = ch.import_for(self.min_type).metadata
+        metadata = ch.metadata
         y = -self.shader_y_step * ch.slot
         low = metadata["threshold"]
         high = metadata.get("threshold_upper", 1.0)

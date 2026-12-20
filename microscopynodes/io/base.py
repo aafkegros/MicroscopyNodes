@@ -2,7 +2,6 @@ from pathlib import Path
 
 
 class DataIO:
-    min_type = None
     TEMPLATE = Path("{cache_dir}") / "{dataset_hash}" / "res{resolution}_c{channel_ix}_t{t}"
 
     def base_constructor(self, ch):

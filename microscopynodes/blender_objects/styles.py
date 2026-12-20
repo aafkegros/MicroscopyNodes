@@ -2,35 +2,14 @@
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, fields
 from math import isfinite
-from typing import Literal
 
 import bpy
 from cmap import Colormap
 from nodebpy import TreeBuilder, shader as s
 
-from ..data_model import ChannelVizModel, Contrast, contrast_stops
-from ..io.artifacts import ChannelImportModel
+from ..data_model import AlphaMode, Contrast, MeshShader, VolumeShader, contrast_stops
 from .shader_edit import ShaderEdit, VolumeShaderEdit, edit_shader
 from .colormap import colormap_to_lut, get_colormap, set_color_ramp
-
-
-AlphaMode = Literal["Linear Alpha", "Constant Alpha"]
-
-
-@dataclass
-class VolumeShader:
-    colormap: str | Colormap | None = None
-    contrast_limits: Contrast | None = None
-    alpha_limits: tuple[float, float] | None = None
-    opacity: float | None = None
-    emission: bool | None = None
-    alpha_mode: AlphaMode | None = None
-
-
-@dataclass
-class MeshShader:
-    attribute: str | None = None
-    colormap: str | Colormap | None = None
 
 
 @dataclass
@@ -39,11 +18,8 @@ class Output:
     name: str
     identifier: str
     slot: int
-    viz: ChannelVizModel
+    shader: VolumeShader | MeshShader
     metadata: dict
-
-    def import_for(self, kind):
-        return ChannelImportModel(metadata=self.metadata)
 
 
 def _set_stops(ramp, points, interpolation):
@@ -79,13 +55,13 @@ class _Branch:
     def __init__(self, channel):
         self._channel = channel
 
-    def apply_defaults(self, viz: ChannelVizModel):
+    def apply_defaults(self, shader: MeshShader | VolumeShader):
         """Reapply panel settings, skipping controls removed from a custom graph."""
         with suppress(KeyError):
             self.attribute.attribute_name = self.attribute.label = self._channel.name
-        if viz.cmap is not None:
+        if shader.colormap is not None:
             with suppress(KeyError):
-                self.colormap = viz.cmap
+                self.colormap = shader.colormap
 
     @property
     def material(self) -> bpy.types.Material:
@@ -147,10 +123,10 @@ class _Branch:
 
 
 class VolumeBranch(_Branch):
-    def apply_defaults(self, viz: ChannelVizModel):
-        super().apply_defaults(viz)
+    def apply_defaults(self, shader: VolumeShader):
+        super().apply_defaults(shader)
         for name in ("contrast_limits", "opacity", "emission"):
-            value = getattr(viz, name)
+            value = getattr(shader, name)
             if value is not None:
                 with suppress(KeyError):
                     setattr(self, name, value)
@@ -237,12 +213,12 @@ class VolumeBranch(_Branch):
 
 
 class MeshBranch(_Branch):
-    def apply_defaults(self, viz: ChannelVizModel):
-        super().apply_defaults(viz)
+    def apply_defaults(self, shader: MeshShader):
+        super().apply_defaults(shader)
         with suppress(KeyError):
             strength = self.principled.inputs["Emission Strength"]
             if strength.default_value in (0., .5):
-                strength.default_value = .5 if viz.emission else 0.
+                strength.default_value = .5 if shader.emission else 0.
 
     def _update_palette_inputs(self):
         with suppress(KeyError):
@@ -268,13 +244,21 @@ class MeshBranch(_Branch):
 
     def copy(self) -> MeshShader:
         signal = self.signal_attribute
-        return MeshShader(attribute=signal.attribute_name if signal else None, colormap=self.colormap)
+        style = MeshShader(attribute=signal.attribute_name if signal else None, colormap=self.colormap)
+        # Custom strengths and removed Principled nodes have no boolean equivalent.
+        with suppress(KeyError):
+            strength = self.principled.inputs["Emission Strength"].default_value
+            if strength in (0., .5):
+                style.emission = bool(strength)
+        return style
 
     def apply(self, style: MeshShader):
         if not isinstance(style, MeshShader):
             raise TypeError("Expected MeshShader")
         if style.colormap is not None:
             self.colormap = style.colormap
+        if style.emission is not None:
+            self.principled.inputs["Emission Strength"].default_value = .5 if style.emission else 0.
         if style.attribute is None:
             return
         signal = self.signal_attribute

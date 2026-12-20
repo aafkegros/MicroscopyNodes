@@ -65,10 +65,10 @@ class MrcLoader:
         return da.from_array(volume, chunks=chunks, name=False, asarray=False)
 
     def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
-        from ...data_model import DatasetModel
+        from ..arrays import SourceLevel
 
         info = metadata or self.metadata(input_file)
-        return [DatasetModel.from_array(
+        return [SourceLevel.from_array(
             self.open_array(input_file, metadata=info),
             name=Path(input_file).name, source=input_file,
             axes_order=axes_order or info["axes_order"], affine=info["affine"],

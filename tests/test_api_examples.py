@@ -15,6 +15,8 @@ def test_public_api():
     for name in micn.api.__all__:
         assert name in micn.__all__
         assert getattr(micn, name) is getattr(micn.api, name)
+    for rep in (micn.Volume, micn.Surface, micn.Labelmask):
+        assert "source" not in inspect.signature(rep.add_channel).parameters
     for shortcut, factory in [
         (micn.open, micn.DatasetModel.from_file),
         (micn.add_image, micn.DatasetModel.from_image),

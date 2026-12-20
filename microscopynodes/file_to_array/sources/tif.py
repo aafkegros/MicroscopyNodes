@@ -12,11 +12,11 @@ class TifLoader:
         return da.from_zarr(tifffile.imread(source, aszarr=True))
 
     def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
-        from ...data_model import DatasetModel
+        from ..arrays import SourceLevel
 
         metadata = metadata or self.metadata(input_file)
         sizes = [metadata[key] for key in ("x_size", "y_size", "z_size")]
-        return [DatasetModel.from_array(
+        return [SourceLevel.from_array(
             self.open_array(input_file),
             name=Path(input_file).name,
             source=input_file,

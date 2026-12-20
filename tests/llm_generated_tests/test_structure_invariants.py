@@ -105,14 +105,15 @@ def test_volume_load_builds_expected_geometry_and_shader_structure():
 
     visible_channels = [ch for ch in dataset_model.channels if ch.viz.volume]
     for ch in visible_channels:
-        assert gn_nodes.get(f"IMPORT_{ch.identifier}") is not None
-        slicer = gn_nodes.get(f"SLICE_CUBE_{ch.identifier}")
+        source = dataset.volume.bundle[ch.name].source
+        assert gn_nodes.get(f"IMPORT_{source.identifier}") is not None
+        slicer = gn_nodes.get(f"SLICE_CUBE_{source.identifier}")
         if dataset_model.slice_cube_mode == "GEOMETRY":
             assert slicer is not None
         else:
             assert slicer is None
-        assert shader_nodes.get(f"[frame_{ch.identifier}]") is not None
-        assert shader_nodes.get(f"[microscopy_shading_{ch.identifier}]") is not None
+        assert shader_nodes.get(f"[frame_{source.identifier}]") is not None
+        assert shader_nodes.get(f"[microscopy_shading_{source.identifier}]") is not None
 
 
 def test_surface_reload_does_not_reconnect_removed_shader_link():
@@ -156,7 +157,7 @@ def test_visibility_socket_matches_channel_visibility():
     for ch in dataset_model.channels:
         if not ch.viz.volume:
             continue
-        assert dataset.volume.import_node(ch).inputs["Include"].default_value
+        assert dataset.volume.bundle[ch.name].import_node.inputs["Include"].default_value
 
 
 def test_volume_infer_visibility_returns_boolean_mask():
@@ -168,7 +169,8 @@ def test_volume_infer_visibility_returns_boolean_mask():
 
     do_load()
     dataset = _dataset_from_reload()
-    mask = dataset.volume.infer_visibility()
+    from microscopynodes.ui.gui_to_data_model import infer_visibility
+    mask = infer_visibility(dataset.volume)
 
     assert mask.dtype == bool
     assert mask.ndim == 3

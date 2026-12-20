@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from typing import overload
 from . import nodes as nodes
 from .models import (
-    ChannelDataModel as ChannelDataModel, SourceModel as SourceModel,
+    ChannelModel as ChannelModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,
     SceneModel as SceneModel, Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path, PixelSize, Resolution,
 )

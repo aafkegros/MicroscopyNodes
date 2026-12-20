@@ -50,7 +50,7 @@ class ImportedSource:
         return self._first_node().inputs["channel_ix"].default_value
 
     def matches(self, model: SourceModel) -> bool:
-        return (self.path, self.channel_index) == (model.data.source, model.data.ix)
+        return (self.path, self.channel_index) == (model.source, model.ix)
 
 
 class Sources(Mapping[str, ImportedSource]):

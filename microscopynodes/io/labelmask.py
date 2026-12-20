@@ -5,7 +5,6 @@ from pathlib import Path
 from .base import DataIO
 from ..handle_blender_structs.array_handling import len_axis, take_index, to_xyz
 from ..handle_blender_structs.progress_handling import log
-from ..handle_blender_structs.min_keys import min_keys
 
 
 def labelmask_ids_array(arr):
@@ -25,7 +24,6 @@ def labelmask_ids_array(arr):
 
 
 class LabelmaskIO(DataIO):
-    min_type = min_keys.LABELMASK
     MASK_TEMPLATE = Path("{cache_dir}") / "{dataset_hash}" / "{scale}" / "mask_{resolution}" / "c{channel_ix}_t{t}"
 
     def generate_file_constructors(self, ch):
@@ -36,7 +34,7 @@ class LabelmaskIO(DataIO):
             file_constructors.append({
                 **self.base_constructor(ch),
                 "scale": ch.data.dataset_resolution,
-                "resolution": ch.viz.surf_resolution,
+                "resolution": ch.mesh_resolution,
                 "t": t,
                 "channel_ix": ch.data.ix,
                 "template_str": str(self.MASK_TEMPLATE),
@@ -76,8 +74,8 @@ class LabelmaskIO(DataIO):
                 zmeshed = mesher.get(
                     obj_id,
                     normals=False,
-                    reduction_factor=ch.viz.surf_resolution * 30,
-                    max_error=ch.viz.surf_resolution * 3,
+                    reduction_factor=ch.mesh_resolution * 30,
+                    max_error=ch.mesh_resolution * 3,
                     voxel_centered=False,
                 )
 

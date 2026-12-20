@@ -3,7 +3,7 @@ import os
 os.environ["MIN_TEST"] = "1"
 
 from microscopynodes.data_model import (
-    ChannelDataModel,
+    ChannelModel,
     SourceModel,
     ChannelVizModel,
     DatasetModel,
@@ -12,10 +12,9 @@ from microscopynodes.ui import preferences
 
 
 def _channel(ix, source_name=None):
-    return SourceModel(
-        cache_path="",
-        source_name=source_name,
-        data=ChannelDataModel(
+    return ChannelModel(
+        source=SourceModel(
+            source_name=source_name,
             dataset_resolution=0,
             ix=ix,
             axes_order="zyx",
@@ -84,12 +83,12 @@ def test_categorical_colormap_survives_resolution_switch(monkeypatch):
     import bpy
     from cmap import Colormap
     from microscopynodes.file_to_array import gui_adapter
-    from microscopynodes.file_to_array.rescaling import _rescale_channel
+    from microscopynodes.file_to_array.rescaling import rescale_dataset
 
     scene = bpy.context.scene
     dataset = DatasetModel(channels=[_channel(0)])
     dataset.apply_viz_defaults([ChannelVizModel(ix=0, cmap=Colormap("tableau:tab10"))])
-    scaled = DatasetModel(channels=[_rescale_channel(dataset.channels[0], (2, 2, 2), 1)])
+    scaled = rescale_dataset(dataset, (2, 2, 2), 1)
     gui_adapter._fill_channel_list(dataset, scene)
     scene.MiN_enable_ui = True
 

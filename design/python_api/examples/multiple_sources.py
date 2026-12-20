@@ -49,7 +49,5 @@ assert ds.sources["Signal"].identifier != ds.sources["Nucleus"].identifier
 
 def overlay_file(path: str) -> None:
     """Add a spatially registered file later. Its metadata must align with the data."""
-    with ds.volume() as volume:
-        reference = micn.Source(path, name="Reference")
-        imported = volume.import_grid(reference)
-        volume.add_channel("Reference", grid=imported.o.grid, source=reference)
+    reference = micn.Source(path, name="Reference")
+    ds.add_channel(reference, viz=micn.ChannelVizModel(surface=True))

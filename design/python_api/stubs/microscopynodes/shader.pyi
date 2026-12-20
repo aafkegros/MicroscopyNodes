@@ -11,7 +11,7 @@ from .models import Contrast, Limits, Palette
 AlphaMode = Literal["Linear Alpha", "Constant Alpha"]
 
 class VolumeShader:
-    """Detached settings. Unspecified fields inherit the source or native defaults."""
+    """Detached settings. Unspecified fields leave the current settings unchanged."""
     colormap: Palette | None
     contrast_limits: Contrast | None
     alpha_limits: Limits | None
@@ -28,7 +28,9 @@ class MeshShader:
     """Use attribute to shade a projected signal instead of the default mesh value."""
     attribute: str | None
     colormap: Palette | None
-    def __init__(self, *, attribute: str | None = None, colormap: Palette | None = None) -> None: ...
+    emission: bool | None
+    def __init__(self, *, attribute: str | None = None, colormap: Palette | None = None,
+                 emission: bool | None = None) -> None: ...
 
 class _Branch:
     material: Material

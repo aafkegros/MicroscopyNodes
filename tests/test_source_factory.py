@@ -19,8 +19,8 @@ def test_source_file(sources):
     source = micn.Source(path, channel=2, name="DNA")
     explicit = micn.SourceModel.from_file(str(path), channel=2, name="DNA")
     assert type(source) is micn.SourceModel
-    assert source.name == explicit.name and source.data.ix == 2
-    assert source.data.affine == explicit.data.affine
+    assert source.name == explicit.name and source.ix == 2
+    assert source.affine == explicit.affine
     assert len(bpy.data.objects) == before
     with pytest.raises(ValueError, match="No channel"):
         micn.Source(path, channel=3)
@@ -31,13 +31,13 @@ def test_source_file(sources):
 def test_source_array():
     data = da.arange(120, chunks=20).reshape(2, 3, 4, 5)
     source = micn.Source(data, axes_order="CZYX", channel=1, pixel_size=(1, 2, 3), unit="nm")
-    assert source.data._source_array is data
-    assert source.data.unit == pytest.approx(1e-9)
-    np.testing.assert_array_equal(source.data.affine, np.diag([1, 2, 3, 1]))
-    np.testing.assert_array_equal(source.data.data.compute(), data[1].compute())
+    assert source._source_array is data
+    assert source.unit == pytest.approx(1e-9)
+    np.testing.assert_array_equal(source.affine, np.diag([1, 2, 3, 1]))
+    np.testing.assert_array_equal(source.data.compute(), data[1].compute())
     image = micn.Source(np.zeros((4, 5)), pixel_size=.25)
-    assert image.data.axes_order == "yx"
-    np.testing.assert_array_equal(image.data.affine, np.diag([.25, .25, 1, 1]))
+    assert image.axes_order == "yx"
+    np.testing.assert_array_equal(image.affine, np.diag([.25, .25, 1, 1]))
     with pytest.raises(ValueError, match="axes_order"):
         micn.Source(data)
     with pytest.raises(ValueError, match="No channel"):
@@ -56,7 +56,7 @@ def test_inline_sources(sources, storage):
         source = micn.Source(image, name="Filtered")
         filtered = volume.import_grid(source)
         raw = volume.import_grid(micn.Source(sources[0], name="Raw"))
-        volume.add_channel("Processed", grid=filtered.o.grid, source=source)
+        volume.add_channel("Processed", grid=filtered.o.grid)
         volume.add_channel("Original", grid=raw.o.grid)
     assert ds.volume.bundle["Processed"].source == ds.sources["Filtered"]
     assert ds.sources["Filtered"].channel_index == 0
@@ -78,3 +78,58 @@ def test_inline_dask_frames(sources):
     bpy.context.scene.frame_set(1)
     packed = db.named_attribute(volume.dataset.holder.object, "position").ravel()
     np.testing.assert_allclose(packed[:image.size], image[::-1].ravel() / image.max())
+
+
+def test_sources_view_tracks_recipes_without_storing_display_settings():
+    data = np.ones((4, 4, 4))
+    a, b = [micn.Source(data, name="Raw") for _ in range(2)]
+    model = micn.DatasetModel(channels=[a, micn.ChannelModel(source=b, viz=micn.ChannelVizModel(surface=True))])
+    view = model.sources
+    assert list(view) == ["Raw", "Raw_001"]
+    assert view["Raw"] is a and view["Raw_001"] is b
+    assert model.channels[1].viz.cmap == micn.ChannelVizModel(ix=1).cmap
+    assert not hasattr(a, "viz") and not hasattr(a, "generated")
+    model.channels[0].viz.name = "Display"
+    assert view["Raw"] is a
+    model.channels.pop(0)
+    assert list(view) == ["Raw"] and view["Raw"] is b
+    b.name = "Edited"
+    assert list(view) == ["Edited"]
+    with pytest.raises(TypeError):
+        view["Edited"] = a
+
+
+def test_separate_source_and_channel_names_and_palette(sources):
+    ds = micn.Dataset()
+    raw = micn.Source(sources[0], name="Raw")
+    viz = micn.ChannelVizModel(name="DNA", surface=True, emission=False)
+    added = ds.add_channel(raw, viz=viz)
+    assert added == ds.sources["Raw"]
+    assert ds.surface.bundle["DNA"].source == ds.volume.bundle["DNA"].source == added
+    assert not ds.volume.bundle["DNA"].shader.emission
+    reader, = streams.stream_for_holder(ds.holder.object).channels
+    assert not hasattr(reader.channel, "viz")
+    assert set(reader.channel.products) == {"grid"}
+    assert len(added.import_nodes) == 2
+    ds.add_channel(micn.Source(sources[1], name="Signal"), viz=micn.ChannelVizModel(opacity=.4))
+    assert ds.volume.bundle["Signal"].shader.opacity == pytest.approx(.4)
+    for i, channel in enumerate(ds.volume.bundle.values()):
+        np.testing.assert_allclose(channel.shader.colormap.lut(2), micn.ChannelVizModel(ix=i).cmap.lut(2), atol=1e-5)
+
+
+def test_published_index_sets_color_after_shader_rewire(sources):
+    ds = micn.Dataset()
+    source = micn.Source(np.ones((3, 4, 4, 4)), axes_order="czyx", channel=2)
+    with ds.volume() as volume:
+        grid = volume.import_grid(source).o.grid
+        a = volume.add_channel("A", grid=grid)
+        tree = a.shader.node_tree
+        inputs = tree.nodes["Add Shaders"].inputs
+        link = inputs[0].links[0]
+        output = link.from_socket
+        tree.links.remove(link)
+        tree.links.new(output, inputs[-1])
+        b = volume.add_channel("B", grid=grid)
+    assert b.shader.slot == 0
+    for i, channel in enumerate([a, b]):
+        np.testing.assert_allclose(channel.shader.colormap.lut(2), micn.ChannelVizModel(ix=i).cmap.lut(2), atol=1e-5)

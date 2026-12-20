@@ -73,10 +73,10 @@ class Nd2Loader:
         return self.metadata(source)["array"]
 
     def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
-        from ...data_model import DatasetModel
+        from ..arrays import SourceLevel
 
         info = metadata or self.metadata(input_file)
-        return [DatasetModel.from_array(
+        return [SourceLevel.from_array(
             info["array"], name=Path(input_file).name, source=input_file,
             axes_order=axes_order or info["axes_order"], affine=info["affine"],
             unit=unit if unit is not None else info["unit"], channel_names=info["ch_names"],

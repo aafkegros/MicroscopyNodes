@@ -1,6 +1,6 @@
 import numpy as np
 
-from ..data_model import SourceModel
+from .arrays import SourceLevel
 
 DEFAULT_RESCALE_VECTORS = (
     (2, 2, 1),
@@ -28,14 +28,16 @@ def with_default_rescalings(dataset_models, *, trigger_gib=1.0):
 
 def rescale_dataset(dataset_model, rescale_xyz, dataset_resolution=None):
     rescale_xyz = normalize_rescale_xyz(rescale_xyz)
-    channels = [
-        _rescale_channel(channel, rescale_xyz, dataset_resolution)
-        for channel in dataset_model.channels
-    ]
-    return dataset_model.model_copy(update={
-        "name": _rescaled_name(dataset_model.name, rescale_xyz),
-        "channels": channels,
-    })
+    name = _rescaled_name(dataset_model.name, rescale_xyz)
+    if isinstance(dataset_model, SourceLevel):
+        return SourceLevel(name=name, sources=[
+            _rescale_source(source, rescale_xyz, dataset_resolution) for source in dataset_model.sources
+        ])
+    channels = [ch.model_copy(update={
+        "source": _rescale_source(ch.source, rescale_xyz, dataset_resolution),
+        "viz": ch.viz.model_copy(),
+    }) for ch in dataset_model.channels]
+    return dataset_model.model_copy(update={"name": name, "channels": channels})
 
 
 def rescale_dataset_to_target_shape(dataset_model, target_shape_xyz, dataset_resolution=None):
@@ -50,8 +52,8 @@ def normalize_rescale_xyz(rescale_xyz):
     return normalized
 
 
-def _rescale_channel(channel_model, rescale_xyz, dataset_resolution):
-    data = channel_model.data.model_copy(deep=False)
+def _rescale_source(source, rescale_xyz, dataset_resolution):
+    data = source.model_copy(deep=False)
     data.min_rescale_xyz = tuple(
         float(existing) * float(new)
         for existing, new in zip(data.min_rescale_xyz, rescale_xyz)
@@ -63,13 +65,7 @@ def _rescale_channel(channel_model, rescale_xyz, dataset_resolution):
     if dataset_resolution is not None:
         data.dataset_resolution = dataset_resolution
 
-    return SourceModel(
-        data=data,
-        viz=channel_model.viz.model_copy(),
-        source_name=channel_model.source_name,
-        cache_path=channel_model.cache_path,
-        force_remaking_files=channel_model.force_remaking_files,
-    )
+    return data
 
 
 def _rescale_affine(affine, rescale_xyz):
@@ -80,7 +76,7 @@ def _rescale_affine(affine, rescale_xyz):
 
 def _rescale_from_target_shape(dataset_model, target_shape_xyz):
     target_shape_xyz = normalize_rescale_xyz(target_shape_xyz)
-    channel_data = dataset_model.channels[0].data
+    channel_data = next(iter(_sources(dataset_model)))
     shape_xyz = [
         channel_data.data_shape[channel_data.axes_order.find(axis)]
         if axis in channel_data.axes_order else 1
@@ -99,13 +95,17 @@ def _rescaled_name(name, rescale_xyz):
     return suffix
 
 
+def _sources(model):
+    return model.sources if isinstance(model, SourceLevel) else model.sources.values()
+
+
 def _dataset_size_gib(dataset_model):
-    return sum(_channel_size_bytes(channel) for channel in dataset_model.channels) / 2**30
+    return sum(source_size_bytes(source) for source in _sources(dataset_model)) / 2**30
 
 
-def _channel_size_bytes(channel_model):
-    dtype_size = getattr(channel_model.data.data_dtype, "itemsize", 4)
+def source_size_bytes(source):
+    dtype_size = getattr(source.data_dtype, "itemsize", 4)
     size = dtype_size
-    for dim in channel_model.data.data_shape:
+    for dim in source.data_shape:
         size *= dim
     return size

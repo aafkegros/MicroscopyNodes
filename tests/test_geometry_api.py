@@ -54,7 +54,7 @@ def test_lazy_projection(sources):
     source = micn.Source(sources[0])
     with ds.volume() as volume:
         imported = volume.import_grid(source)
-        result = volume.add_channel("Source", grid=imported.o.grid, source=source)
+        result = volume.add_channel("Source", grid=imported.o.grid)
     assert handle.exists and handle.bundle["Source"].included
     with ds.surface() as surface:
         grid = surface.read_grid(result)
@@ -189,7 +189,7 @@ def test_scoped_source_reuse(sources, storage):
     assert not ds.volume.exists and not streams.stream_for_holder(ds.holder.object)
     with ds.volume() as volume:
         dna = volume.import_grid(first)
-        a = volume.add_channel("DNA", grid=dna.o.grid, source=first)
+        a = volume.add_channel("DNA", grid=dna.o.grid)
     assert a.import_node == dna.node and a.included
     with ds.surface() as surface:
         more = surface.import_grid(ds.sources["DNA"])
@@ -197,7 +197,7 @@ def test_scoped_source_reuse(sources, storage):
     with ds.volume() as volume:
         extra = volume.import_grid(micn.SourceModel.from_file(sources[1], name="Signal"))
         volume.add_channel("Signal", grid=extra.o.grid)
-    assert ds.sources["Signal"].identifier != first.identifier
+    assert ds.sources["Signal"].identifier != ds.sources["DNA"].identifier
     if storage == "IN_RAM":
         stream = streams.stream_for_holder(ds.holder.object)
         assert [len(c.nodes) for c in stream.channels] == [2, 1]

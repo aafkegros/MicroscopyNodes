@@ -176,11 +176,11 @@ class Hdf5Loader:
         return self.metadata(source, internal_path)["options"][0]["array"]
 
     def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
-        from ...data_model import DatasetModel
+        from ..arrays import SourceLevel
 
         info = metadata or self.metadata(input_file)
         return [
-            DatasetModel.from_array(
+            SourceLevel.from_array(
                 option["array"], name=f"{Path(input_file).name}:{option['path']}",
                 source=input_file, axes_order=axes_order or info["axes_order"],
                 affine=option["affine"], unit=unit if unit is not None else info["unit"],

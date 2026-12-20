@@ -9,7 +9,7 @@ from mathutils import Matrix
 from ..blender_objects.channels import inclusion_control
 from ..blender_objects.holder import Holder
 from ..blender_objects.base import apply_volume_metadata
-from ..file_to_array.options import read_options
+from ..file_to_array.options import read_source_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
 )
@@ -99,8 +99,8 @@ class ChannelStream:
         choices = (data,) if data.is_anonymous else data._source_levels
         if not choices:
             if key not in options_by_source:
-                options_by_source[key] = read_options(data.source, addon_preferences(), axes_order=key[1])
-            choices = [option.channels[data.ix].data for option in options_by_source[key]]
+                options_by_source[key] = read_source_options(data.source, addon_preferences(), axes_order=key[1])
+            choices = [option.sources[data.ix] for option in options_by_source[key]]
         stream = cls(channel, choices, dynamic)
         for level in [stream.static_level, *stream.levels]:
             level.source["slot"] = channel.slot
@@ -165,9 +165,7 @@ class ChannelStream:
         sample = not bpy.app.background and values.size > HISTOGRAM_SAMPLE_SIZE
         self.scale, metadata = normalize_volume(values, self.scale, sample=sample)
         if metadata is not None:
-            for kind in ("volume", "surface"):
-                if getattr(self.channel.viz, kind):
-                    setattr(self.channel.generated, kind, ram_import(self.channel.data, self.mode, metadata))
+            self.channel.products["grid"] = ram_import(self.channel.data, self.mode, metadata)
             for node in self.nodes:
                 apply_volume_metadata(node, metadata)
         self.values = values.ravel(order="F")
@@ -200,7 +198,7 @@ class StreamingDataset:
         self.last_budget = None
         self.fast_until = 0.
         self.channels = []
-        if any(ch.viz.labelmask for ch in model.channels):
+        if any("label_mesh" in ch.products for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
         if previous is not None:
             # Retain readers and packed offsets only for live bindings. A staged
@@ -213,11 +211,12 @@ class StreamingDataset:
             self.dataset_origin = previous.dataset_origin
             for old in previous.channels:
                 if old.channel.identifier in live:
-                    ch = old.channel.model_copy(update={"generated": old.channel.generated.model_copy(deep=True)})
+                    products = {"grid": old.channel.products["grid"].model_copy(deep=True)}
+                    ch = old.channel.model_copy(update={"products": products})
                     self.channels.append(old.for_replacement(ch))
         options_by_source = {}
         for ch in model.channels:
-            if ch.viz.volume or ch.viz.surface:
+            if "grid" in ch.products:
                 self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source))
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
@@ -413,15 +412,12 @@ class StreamingDataset:
         channel.refine = None
         meta = volume_metadata(hist, lower, 1., channel.scale)
         ch = channel.channel
-        for kind in ("volume", "surface"):
-            if getattr(ch.viz, kind):
-                getattr(ch.generated, kind).metadata = meta.copy()
-        if ch.viz.volume:
-            # Resolve the current child without retaining the caller's source model.
-            from .dataset import Dataset
-            volume = Dataset.from_holder(self.holder, self.scene).volume
-            if volume.exists and volume.object.data.materials:
-                volume.update_histogram(ch, meta["histogram"])
+        ch.products["grid"].metadata = meta
+        # The same grid can feed a surface, a volume or both.
+        from .dataset import Dataset
+        volume = Dataset.from_holder(self.holder, self.scene).volume
+        if volume.exists and volume.object.data.materials and volume.import_node(ch) is not None:
+            volume.update_histogram(ch, meta["histogram"])
 
     def _batch(self):
         # Culled channels participate in the commit but need no read.

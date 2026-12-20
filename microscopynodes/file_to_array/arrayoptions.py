@@ -1,6 +1,7 @@
 import bpy
 
 from .options import default_resolution
+from .rescaling import source_size_bytes
 
 
 class ArrayOption(bpy.types.PropertyGroup):
@@ -30,7 +31,7 @@ class ArrayOption(bpy.types.PropertyGroup):
         self.shape_str = "|".join([str(int(dim)) for dim in shape])
 
     def from_dataset(self, dataset_model, identifier=0, axes_order=None):
-        channel_data = dataset_model.channels[0].data
+        channel_data = dataset_model.channels[0].source
         axes_order = axes_order or channel_data.axes_order
         data_shape = dict(zip(channel_data.axes_order, channel_data.data_shape))
         shape = []
@@ -103,16 +104,7 @@ def get_array_options(scene, context):
 
 
 def _human_dataset_size(dataset_model):
-    return _human_size(sum(_channel_size_bytes(channel) for channel in dataset_model.channels))
-
-
-
-def _channel_size_bytes(channel_model):
-    dtype_size = getattr(channel_model.data.data_dtype, "itemsize", 4)
-    size = dtype_size
-    for dim in channel_model.data.data_shape:
-        size *= dim
-    return size
+    return _human_size(sum(source_size_bytes(ch.source) for ch in dataset_model.channels))
 
 
 def _human_size(size_bytes, units=('bytes', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB')):

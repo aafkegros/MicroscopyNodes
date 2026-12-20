@@ -68,21 +68,23 @@ def test_hdf5_levels_and_reopen(tmp_path, suffix):
     path = tmp_path / ("image" + suffix)
     pixels = write_pyramid(path.with_suffix(".h5") if suffix == ".xml" else path)
     fine, coarse = get_loader(path).native_options(path)
-    assert [ch.source_name for ch in fine.channels] == ["Ch 0", "Ch 1"]
+    assert [ch.source_name for ch in fine.sources] == ["Ch 0", "Ch 1"]
     for index, model in enumerate((fine, coarse)):
-        data = model.channels[1].data
+        data = model.sources[1]
         assert data.unit == 1e-9
         assert data.frame_end == 1
         assert data.dataset_resolution == index
         np.testing.assert_allclose(data.affine_matrix.diagonal(), [2*(index+1), 3*(index+1), 4, 1])
         if suffix == ".ims":
             np.testing.assert_allclose(data.affine_matrix[:3, 3], [1 + index, 2.5 + 1.5 * index, 4])
-            np.testing.assert_allclose(model.intermediate_bbox[0], [0, 1, 2])
-            np.testing.assert_allclose(model.intermediate_bbox[1], [16, 19, 18])
+            from microscopynodes.data_model import DatasetModel
+            bounds = DatasetModel(channels=model.sources).intermediate_bbox
+            np.testing.assert_allclose(bounds[0], [0, 1, 2])
+            np.testing.assert_allclose(bounds[1], [16, 19, 18])
         expected = pixels[:, 1, :, ::index+1, ::index+1]
         np.testing.assert_array_equal(data.data.compute(), expected)
         restored = type(data).model_validate_json(data.model_dump_json())
-        level = Level.from_channel(restored, fine.channels[1].data)
+        level = Level.from_channel(restored, fine.sources[1])
         np.testing.assert_array_equal(level.frame(1).compute(), expected[1].T)
 
 
@@ -91,7 +93,7 @@ def test_mrc_metadata_and_reopen(tmp_path, endian):
     path = tmp_path / "image.MRC"
     pixels = write_mrc(path, endian, (2, 1, 3))
     [model] = get_loader(path).native_options(path)
-    data = model.channels[0].data
+    data = model.sources[0]
     assert data.unit == 1e-10
     assert data.axes_order == "zxy"
     np.testing.assert_allclose(data.affine_matrix.diagonal(), [2, 3, 4, 1])
@@ -176,7 +178,7 @@ def test_ram_worker_reads_hdf5_pyramid(tmp_path, suffix):
     path = tmp_path / ("preview" + suffix)
     pixels = write_pyramid(path)
     fine, coarse = get_loader(path).native_options(path)
-    level = Level.from_channel(coarse.channels[1].data, fine.channels[1].data)
+    level = Level.from_channel(coarse.sources[1], fine.sources[1])
     plan = plan_view([level], None, 1 << 20)
     pool = ReaderPool()
     try:
@@ -283,7 +285,7 @@ def test_translated_ims_fits_axes_and_slice_cube(tmp_path, storage):
                 obj = part.object.evaluated_get(deps)
                 corners = np.array([obj.matrix_world @ Vector(v) for v in obj.bound_box])
                 # Axes include the width of the lines around the image.
-                tolerance = size.max() * .005 if part is dataset.axes else 2e-5
+                tolerance = size.max() * .005 if part.object == dataset.axes.object else 2e-5
                 np.testing.assert_allclose(corners.min(0), lower, atol=tolerance)
                 np.testing.assert_allclose(corners.max(0), lower + size, atol=tolerance)
     finally:

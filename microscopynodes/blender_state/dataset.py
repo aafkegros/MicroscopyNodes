@@ -8,12 +8,12 @@ from ..blender_objects.labelmask import LabelmaskObject
 from ..blender_objects.surface import SurfaceObject
 from ..blender_objects.volume import VolumeObject
 from ..blender_objects.factories import MinObjectFactory
-from ..data_model import CacheOption, SourceModel, DatasetModel, FilePath
+from ..data_model import CacheOption, ChannelModel, ChannelVizModel, SourceModel, FilePath
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from .scene import Scene
-from .sources import Sources
+from .sources import ImportedSource, Sources
 
 
 class Dataset:
@@ -160,19 +160,24 @@ class Dataset:
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self, pending_stream=pending_stream)
 
-    def add_channel(self, channel: SourceModel) -> SourceModel:
+    def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportedSource:
         """Prepare and bind a single source using the batch import path."""
+        if viz is not None:
+            if isinstance(channel, ChannelModel):
+                raise TypeError("Pass viz with a SourceModel or configure the ChannelModel directly")
+            channel = ChannelModel(source=channel, viz=viz)
         return self.add_channels([channel])[0]
 
-    def add_channels(self, channels: Iterable[SourceModel]) -> list[SourceModel]:
-        """Append channels in one import job and return the prepared inputs in order."""
+    def add_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[ImportedSource]:
+        """Append channels in one import job and return the live bindings in order."""
         from .import_pipeline import build_channels_request, run_import
 
         request = build_channels_request(self, channels)
         run_import(request, dataset=self)
-        return request.model.channels
+        return [ImportedSource(self, item.identifier) for item in request.model.channels]
 
-    def update_dataset(self, dataset_model, update_data, update_settings, stream, *, append=False):
+    def update_dataset(self, dataset_model, visualization, *, slice_cube_mode, update_data,
+                       update_settings, stream, append=False):
         """Create or update this dataset's Blender objects and their node links.
 
         For a data update, prepare_data has already supplied file paths and
@@ -184,13 +189,15 @@ class Dataset:
         update preserves existing styling and initializes new representations.
         """
         kinds = (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK)
+        # Keep the display recipe on the Blender side, including settings-only reloads.
+        channels = list(zip(dataset_model.channels, visualization, strict=True))
         if not update_data:
             if update_settings:
                 objects = {key: self._child(key) for key in min_keys if key != min_keys.HOLDER}
                 for kind in kinds:
                     if objects[kind] is not None:
-                        objects[kind].set_settings(dataset_model)
-                self._ensure_links(dataset_model, objects)
+                        objects[kind].set_settings(dataset_model, channels, slice_cube_mode)
+                self._ensure_links(channels, objects)
                 self.holder.set_scene(self.scene.scene_model)
             return
 
@@ -213,12 +220,13 @@ class Dataset:
         for kind in kinds:
             obj = self._child(kind)
             initialize = obj is None
-            if not any(getattr(ch.viz, kind.name.lower()) for ch in dataset_model.channels):
-                if append or initialize:
-                    continue
+            selected = [(item, viz) for item, viz in channels if getattr(viz, kind.name.lower())]
+            if not selected and (append or initialize):
+                continue
             if initialize:
                 obj = MinObjectFactory(kind)
-            obj._add_channels(dataset_model, self.holder, cube.object if cube else None,
+            obj._add_channels(dataset_model, selected, slice_cube_mode, self.holder,
+                              cube.object if cube else None,
                               append=append, update_settings=update_settings, initialize=initialize)
 
         if stream is not None:
@@ -256,7 +264,7 @@ class Dataset:
                 obj.location += Vector(shift)
         return shift
 
-    def _ensure_links(self, dataset_model, objects):
+    def _ensure_links(self, channels, objects):
         if self.holder is None:
             return
 
@@ -277,8 +285,8 @@ class Dataset:
                 min_obj = objects[kind]
                 if min_obj is None:
                     continue
-                for ch in dataset_model.channels:
-                    if getattr(ch.viz, min_obj.min_type.name.lower(), False):
+                for ch, viz in channels:
+                    if getattr(viz, min_obj.min_type.name.lower(), False):
                         min_obj.set_parent_and_slicer(self.holder.object, slicecube.object, ch)
 
         return

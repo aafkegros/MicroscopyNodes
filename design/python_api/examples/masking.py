@@ -24,8 +24,8 @@ model = micn.DatasetModel.from_image(
 ds = micn.Dataset()
 assert not ds.volume.exists
 with ds.volume() as volume:
-    nucleus = volume.import_grid(model.channels[0])
-    signal = volume.import_grid(model.channels[1])
+    nucleus = volume.import_grid(model.sources["Nucleus"])
+    signal = volume.import_grid(model.sources["Signal"])
     assert ds.holder is not None
     split = mg.MaskGrid(
         grid=signal.o.grid, with_="Grid", mask=nucleus.o.grid, holder=ds.holder.object,

@@ -1,7 +1,6 @@
 from pathlib import Path
 import tempfile
 
-from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.progress_handling import source_progress
 from .factories import DataIOFactory
 
@@ -27,11 +26,8 @@ def channel_cache_path(storage, root, source):
 
 def prepare_channel_files(channel, *, cached_only=False):
     """Populate one channel's enabled imports. Return None on a cache miss."""
-    for output_type in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-        if not getattr(channel.viz, output_type.name.lower(), False):
-            continue
-        data_io = DataIOFactory(output_type)
-        generated = channel.import_for(output_type)
+    for product, generated in channel.products.items():
+        data_io = DataIOFactory(product)
         if cached_only:
             if channel.force_remaking_files:
                 return None

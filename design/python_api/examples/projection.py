@@ -19,7 +19,7 @@ def specimen() -> np.ndarray:
 
 model = micn.DatasetModel.from_image(
     specimen(), channel_axis=0, channel_names=["Nucleus", "Signal"],
-    scale=(0.4, 0.1, 0.1),
+    scale=(0.4, 0.1, 0.1), colormap=["cyan", "magma"],
 )
 model.channels[0].viz.surface = True
 model.channels[0].viz.volume = False
@@ -33,7 +33,10 @@ with ds.surface() as surface:
         grid=signal, mesh=surface.bundle["Nucleus"].mesh, holder=ds.holder.object,
         distance=0.5, samples=12, direction="Both", name="signal_mean",
     )
+    # Reuse the signal palette on the projected mesh.
+    style = model.channels[1].viz.mesh_shader
+    style.attribute = "signal_mean"
     surface.replace_channel(
         "Nucleus", mesh=projected.o.mesh,
-        shader=micn.MeshShader(attribute="signal_mean", colormap="magma"),
+        shader=style,
     )

@@ -58,7 +58,7 @@ def test_grouped_zarr_preview(tmp_path, version):
     else:
         group.attrs["multiscales"] = [dict(scale, version="0.4")]
     [model] = get_loader(path).native_options(path)
-    data = model.channels[1].data
+    data = model.sources[1]
     source = data._source_array
     assert source.npartitions == TARGET_BLOCKS
     assert source.chunksize[:2] == (1, 1)

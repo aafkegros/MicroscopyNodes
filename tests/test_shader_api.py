@@ -209,3 +209,39 @@ def test_em_preset(sources, example):
     stops = shader.color_lut.color_ramp.elements
     np.testing.assert_allclose(stops[0].color[:3], (0., 0., 0.))
     np.testing.assert_allclose(stops[-1].color[:3], (1., 1., 1.))
+
+
+def test_explicit_viz_shaders(sources):
+    viz = micn.ChannelVizModel(cmap="magma", opacity=.35, emission=False,
+                               contrast_limits=[(0., 0.), (.25, .6), (1., 1.)])
+    volume_style = viz.volume_shader
+    assert isinstance(volume_style, micn.VolumeShader)
+    assert volume_style.colormap == viz.cmap and volume_style.alpha_mode is None
+    volume_style.contrast_limits[1] = (.5, .8)
+    assert viz.volume_shader.contrast_limits[1] == (.25, .6)
+    mesh_style = viz.mesh_shader
+    assert isinstance(mesh_style, micn.MeshShader)
+    assert mesh_style.colormap == viz.cmap and mesh_style.attribute is None
+    mesh_style.attribute = "mean"
+    assert viz.mesh_shader.attribute is None
+
+    ds = micn.Dataset()
+    with ds.volume() as volume:
+        first = volume.import_grid(micn.Source(sources[0], name="DNA"))
+        second = volume.import_grid(micn.Source(sources[1], name="Signal"))
+        output = volume.add_channel("Custom", grid=first.o.grid, shader=volume_style)
+    assert output.source == ds.sources["DNA"]
+    assert output.shader.opacity == pytest.approx(.35) and not output.shader.emission
+    np.testing.assert_allclose(output.shader.contrast_limits, volume_style.contrast_limits)
+    with ds.volume() as volume:
+        volume.replace_channel("Custom", grid=second.o.grid)
+    assert output.source == ds.sources["Signal"]
+    assert output.shader.opacity == pytest.approx(.35)
+    for rep in (ds.surface, ds.labelmask):
+        with rep() as obj:
+            mesh = obj.add_channel("Mesh", mesh=g.Cube().o.mesh, shader=viz.mesh_shader)
+        assert mesh.shader.principled.inputs["Emission Strength"].default_value == 0
+        assert mesh.shader.copy().emission is False
+        mesh.shader.principled.inputs["Emission Strength"].default_value = 2.
+        assert mesh.shader.copy().emission is None
+        assert mesh.source is None

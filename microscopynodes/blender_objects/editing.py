@@ -6,12 +6,15 @@ from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
 from ..blender_state.sources import ImportedSource
-from ..data_model import DatasetModel, SourceModel, unique_channel_name, validate_channel_name
+from ..io.artifacts import ChannelImportModel
+from ..data_model import (
+    ImportBatch, MeshShader, SourceImport, SourceModel, VolumeShader, unique_channel_name,
+    validate_channel_name,
+)
 from ..nodes.geometry import ImportMicroscopyVolume
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel
-from .styles import MeshShader, VolumeShader
 
 
 def _wrap_import(node: bpy.types.Node) -> ImportMicroscopyVolume:
@@ -56,7 +59,7 @@ class _EditSession:
         self.dataset = obj.dataset
         self.obj = obj
         self.node_tree = obj.node_tree
-        self._pending: dict[str, SourceModel] = {}
+        self._pending: dict[str, SourceImport] = {}
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         if not isinstance(channel, VolumeChannel):
@@ -92,24 +95,12 @@ class _EditSession:
             upstream.extend(link.from_node for inp in node.inputs for link in inp.links)
         return socket
 
-    def add(self, name, value, source, shader):
+    def add(self, name, value, shader):
         socket = self._validate(value, shader)
         if not name or not name.strip():
             raise ValueError("A channel needs a name")
         name = unique_channel_name(validate_channel_name(name), self.obj.bundle)
-        if source is not None and not isinstance(source, (SourceModel, ImportedSource)):
-            raise TypeError("Expected a SourceModel or ImportedSource")
-        local = None
-        if isinstance(source, ImportedSource):
-            if source.dataset.holder.object != self.dataset.holder.object:
-                raise ValueError("Source belongs to another dataset")
-            local = source
-            source = None
-        elif source is not None:
-            local = self._find_source(source, source.name)
-        entry = self.obj.publish_output(name, socket, source)
-        if local is not None:
-            entry._branch[2]["_MiN_import_id"] = local.identifier
+        entry = self.obj.publish_output(name, socket)
         if shader is not None:
             entry.shader.apply(shader)
         return entry
@@ -138,16 +129,8 @@ class _EditSession:
                 streams._refresh_scene(ds.scene.scene)
             return
 
-        channels = []
-        for key in pending:
-            source = self._pending[key]
-            viz = source.viz.model_copy(update={
-                "volume": self.obj.min_type == min_keys.VOLUME,
-                "surface": self.obj.min_type == min_keys.SURFACE,
-                "labelmask": False,
-            })
-            channels.append(source.model_copy(update={"viz": viz}))
-        model = DatasetModel(channels=channels, name=holder.name, cache_option=holder["_MiN_cache_option"],
+        channels = [self._pending[key] for key in pending]
+        model = ImportBatch(channels=channels, name=holder.name, cache_option=holder["_MiN_cache_option"],
                              cache_path=holder["_MiN_cache_path"], dynamic_scale=holder["_MiN_scale"] == "DYNAMIC")
         request = build_request(model, holder=holder, append=True)
         job = prepare_data(request, pending_imports=set(pending.values()))
@@ -155,7 +138,7 @@ class _EditSession:
             ds._place_imports(job.model)
             origin = -ds.holder.dataset_intermediate_bbox[0]
             for ch in job.model.channels:
-                self.obj.update_ch_data(ch, origin, preserve_include=True)
+                self.obj.update_ch_data(ch, ch.products["grid"], origin, preserve_include=True)
             if job.stream:
                 ds.holder.enable_packed_volume_data(True)
                 job.stream.holder = holder
@@ -171,11 +154,11 @@ class _EditSession:
         if existing and existing.matches(source):
             return existing
         return next((ch for ch in self._pending.values()
-                     if ch.data is source.data or (ch.name == name and ch.data.source == source.data.source
-                                                  and ch.data.ix == source.data.ix)), None)
+                     if ch.data is source or (ch.name == name and ch.data.source == source.source
+                                                  and ch.data.ix == source.ix)), None)
 
     def _new_import(self, source, name):
-        from ..blender_state.import_pipeline import _reserved_slots, new_source_input
+        from ..blender_state.import_pipeline import _reserved_slots, check_units
 
         ds = self.dataset
         holder = ds.holder.object
@@ -186,19 +169,20 @@ class _EditSession:
         # input configuration survives on the handle after the block.
         node = next((n for n in self.obj.import_nodes
                      if n.get("_MiN_unloaded") and "_MiN_bundle_socket" not in n
-                     and n.label == name and n.inputs["original_path"].default_value == source.data.source
-                     and n.inputs["channel_ix"].default_value == source.data.ix), None)
+                     and n.label == name and n.inputs["original_path"].default_value == source.source
+                     and n.inputs["channel_ix"].default_value == source.ix), None)
         if node is None:
             used = _reserved_slots(ds)
-            slot = source.data.ix if source.data.ix not in used else max(used) + 1
+            slot = source.ix if source.ix not in used else max(used) + 1
         else:
             slot = int(node["_MiN_source_id"].removeprefix("ch_id"))
-        local = new_source_input(ds, source, name, slot=slot)
+        check_units(ds, source)
+        local = SourceImport(data=source, name=name, slot=slot, products={"grid": ChannelImportModel()})
         if node is None:
             node = self.obj.create_import(local)
             node.inputs["Holder"].default_value = holder
-            node.inputs["original_path"].default_value = source.data.source
-            node.inputs["channel_ix"].default_value = source.data.ix
+            node.inputs["original_path"].default_value = source.source
+            node.inputs["channel_ix"].default_value = source.ix
         self._pending[local.identifier] = local
         return node
 
@@ -215,8 +199,8 @@ class _EditSession:
         else:
             raise TypeError("import_grid takes a SourceModel or ImportedSource")
         node = self.obj.import_node(local)
-        if node is None and isinstance(local, SourceModel):
-            return _wrap_import(self._new_import(local, local.name))
+        if node is None and isinstance(local, SourceImport):
+            return _wrap_import(self._new_import(local.data, local.name))
         if node is None and local.import_nodes:
             original = next((n for n in local.import_nodes if "Grid" in n.outputs), None)
             if original is None:

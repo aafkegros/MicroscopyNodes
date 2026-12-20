@@ -30,8 +30,8 @@ def sources(tmp_path):
 
 def mixed(sources, storage="PATH"):
     channels = [min.SourceModel.from_file(path, name=path.stem) for path in sources]
-    channels[1].data.affine[0][3] = 2.25
-    channels[0].viz.surface = True
+    channels[1].affine[0][3] = 2.25
+    channels[0] = min.ChannelModel(source=channels[0], viz=min.ChannelVizModel(surface=True))
     return min.load(min.DatasetModel(channels=channels, cache_option=storage,
                                      cache_path=str(sources[0].parent)))
 
@@ -83,7 +83,7 @@ def test_live_views(sources, storage):
     bundle.bundle_items.new("FLOAT", "Derived")
     tree.links.new(bundle.inputs[0].links[0].from_socket, bundle.inputs["Derived"])
     derived = attached.volume.bundle["Derived"]
-    assert derived.import_node is None and derived.source is None
+    assert derived.import_node == entry.import_node and derived.source == attached.sources["DNA"]
     assert derived.grid is not None and derived.shader_slot is None
 
     surface = ds.surface.object
@@ -210,10 +210,10 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     live = attached.sources
     assert not live
     inputs = [min.Source(path, name=path.stem) for path in sources]
-    inputs[0].viz.surface = True
-    prepared = ds.add_channels(iter(inputs))
-    assert [ch.slot for ch in prepared] == [0, 1]
-    assert [ch.slot for ch in inputs] == [0, 0]
+    recipe = min.ChannelModel(source=inputs[0], viz=min.ChannelVizModel(surface=True))
+    prepared = ds.add_channels(iter([recipe, inputs[1]]))
+    assert [ch.identifier for ch in prepared] == ["ch_id0", "ch_id1"]
+    assert [ch.ix for ch in inputs] == [0, 0]
     assert list(live) == ["DNA", "Signal"]
     assert len(live["DNA"].import_nodes) == 2
     signal = live["Signal"]
@@ -226,7 +226,7 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     with pytest.raises(ValueError, match="units"):
         attached.add_channels([extra[0], min.Source(np.ones((4, 4, 4)), unit="nm")])
     assert "X" not in live
-    assert [ch.slot for ch in attached.add_channels(extra)] == [2, 3]
+    assert [ch.identifier for ch in attached.add_channels(extra)] == ["ch_id2", "ch_id3"]
     assert set(ds.sources) == {"DNA", "Edited", "X", "Y"}
     assert not node.inputs["Include"].default_value
     if storage == "IN_RAM":
@@ -236,7 +236,7 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     assert "Edited" not in live
     # The orphaned shader frame and affine still own ch_id1.
     another = min.Source(np.ones((2, 4, 4, 4)), axes_order="czyx", channel=1, name="Z")
-    assert attached.add_channel(another).slot == 4
+    assert attached.add_channel(another).identifier == "ch_id4"
     assert ds.volume.bundle["Signal"].source is None
     assert ds.volume.bundle["Z"].source == ds.sources["Z"]
 

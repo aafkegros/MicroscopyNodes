@@ -7,7 +7,7 @@ from bpy.types import Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
 from .nodes.geometry import ImportMicroscopyVolume
-from .models import Cache, SourceModel, DatasetModel, Path
+from .models import Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 class Scene:
@@ -100,7 +100,7 @@ class Volume(_Representation, _GridImport):
     bundle: Mapping[str, VolumeChannel]
     def add_channel(
         self, name: str, *, grid: FloatSocketGrid,
-        source: SourceModel | ImportedSource | None = None, shader: VolumeShader | None = None,
+        shader: VolumeShader | None = None,
     ) -> VolumeChannel: ...
     def replace_channel(
         self, name: str, *, grid: FloatSocketGrid, shader: VolumeShader | None = None,
@@ -112,7 +112,7 @@ class MeshRepresentation(_Representation):
     bundle: Mapping[str, MeshChannel]
     def add_channel(
         self, name: str, *, mesh: GeometrySocket,
-        source: SourceModel | ImportedSource | None = None, shader: MeshShader | None = None,
+        shader: MeshShader | None = None,
     ) -> MeshChannel: ...
     def replace_channel(
         self, name: str, *, mesh: GeometrySocket, shader: MeshShader | None = None,
@@ -160,6 +160,6 @@ class Dataset:
     ) -> None:
         """Create an editable holder without computing bounds or reading data."""
         ...
-    def add_channel(self, channel: SourceModel) -> SourceModel: ...
-    def add_channels(self, channels: Iterable[SourceModel]) -> list[SourceModel]: ...
+    def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportedSource: ...
+    def add_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[ImportedSource]: ...
     def set_state(self, dataset_model: DatasetModel, update_data: bool = True, update_settings: bool = True) -> None: ...

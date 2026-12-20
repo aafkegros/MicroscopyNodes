@@ -31,7 +31,7 @@ def main():
     )
     progress.set_progress_path(job_dir / "progress.txt")
 
-    dataset = data_model.DatasetModel.model_validate_json(
+    dataset = data_model.ImportBatch.model_validate_json(
         (job_dir / "request.json").read_text(encoding="utf-8")
     )
     generator.generate_local_files(dataset)

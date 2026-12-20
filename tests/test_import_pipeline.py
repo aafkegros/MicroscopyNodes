@@ -94,10 +94,10 @@ def test_gui_background_and_direct_parity(scene):
     scene.MiN_channelList.clear()
     model = min.DatasetModel.from_file(path, cache_option="PATH", cache_path=scene.MiN_cache_path)
     for channel in model.channels:
-        channel.viz.volume = channel.viz.surface = channel.data.ix == 0
-        channel.viz.labelmask = channel.data.ix == 1
+        channel.viz.volume = channel.viz.surface = channel.source.ix == 0
+        channel.viz.labelmask = channel.source.ix == 1
     ds = min.load(model)
-    assert signature(ds, model) == expected
+    assert signature(ds, request.model) == expected
     assert scene.MiN_reload is None and not scene.MiN_channelList
     assert not hasattr(ds, "model")
     first, second = ds.sources
@@ -249,7 +249,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
 
     scene.MiN_cache_option = storage
     scene.MiN_selected_array_option = "0"
-    model = ops.gui_request(bpy.context).model
+    model = ops.parse_blender_ui()
     model.channels = model.channels[:1]
     dataset = pipeline.run_import(pipeline.build_request(model))
     holder = dataset.holder.object
@@ -271,8 +271,8 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
     scene.MiN_channelList[0].name = "Second"
     scene.MiN_channelList[0].volume = True
     scene.MiN_channelList[0].surface = scene.MiN_channelList[0].labelmask = False
-    source = ops.gui_request(bpy.context).model.channels[0]
-    source.data.affine[0][3] -= 2
+    source = ops.parse_blender_ui().channels[0]
+    source.source.affine[0][3] -= 2
     old_location = holder.location.x
     old_translation = tree.nodes["channel_affine_ch_id0"].inputs[12].default_value
     reads = []
@@ -291,8 +291,8 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
     monkeypatch.setattr(generate, "prepare_channel_files", track_files)
     added = min.Dataset.from_holder(holder).add_channel(source)
     assert reads and set(reads) == {str(other)}
-    assert added.data.ix == source.data.ix == 0
-    assert added.identifier == "ch_id1" and source.identifier == "ch_id0"
+    assert added.channel_index == source.source.ix == 0
+    assert added.identifier == "ch_id1"
     assert dataset.holder.object == holder
     assert holder.location.x == pytest.approx(old_location - 2 * holder.scale.x)
     assert tree.nodes["channel_affine_ch_id0"].inputs[12].default_value == pytest.approx(old_translation + 2)
@@ -312,7 +312,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
         scene.frame_set(1)
         assert all(ch.key[0] == 1 for ch in stream.channels)
     else:
-        assert Path(added.cache_path).is_dir()
+        assert Path(added.import_nodes[0].inputs["cache_dir"].default_value).is_dir()
     duplicate = dataset.add_channel(source)
     assert duplicate.name == "Second_001" and source.name == "Second"
     assert dataset.sources[duplicate.name].identifier == duplicate.identifier
@@ -325,7 +325,7 @@ def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
     scene.MiN_channelList[1].labelmask = False
     dataset = pipeline.run_import(ops.gui_request(bpy.context))
     first = dataset.volume.node_group.nodes["IMPORT_ch_id0"]
-    source = ops.gui_request(bpy.context).model.channels[1].model_copy(deep=False)
+    source = ops.parse_blender_ui().channels[1].model_copy(deep=False)
     source.viz = source.viz.model_copy(update={"labelmask": True})
     request = pipeline.build_channels_request(dataset, [source])
 
@@ -354,4 +354,46 @@ def test_duplicate_gui_names(scene):
     first.name = second.name = "DNA"
     update_channel_name(second, bpy.context)
     assert second.name == "DNA_001"
-    assert [ch.name for ch in ops.gui_request(bpy.context).model.channels] == ["DNA", "DNA_001"]
+    assert [ch.name for ch in ops.gui_request(bpy.context).visualization] == ["DNA", "DNA_001"]
+
+
+def test_data_products_shared_by_default_builders(scene, monkeypatch):
+    from microscopynodes.io.volume import VolumeIO
+
+    request = ops.gui_request(bpy.context)
+    grid, labels = request.model.channels
+    assert set(grid.products) == {"grid"}
+    assert set(labels.products) == {"label_mesh"}
+    assert request.visualization[0].volume and request.visualization[0].surface
+    payload = request.model.model_dump_json()
+    for key in ("viz", "volume", "surface", "labelmask", "cmap", "emission"):
+        assert f'"{key}"' not in payload
+
+    exported = []
+    original = VolumeIO.make_local_files
+
+    def track_export(self, item):
+        exported.append(item.identifier)
+        return original(self, item)
+
+    monkeypatch.setattr(VolumeIO, "make_local_files", track_export)
+    ds = pipeline.run_import(request)
+    assert exported == [grid.identifier]
+    name = request.visualization[0].name
+    assert ds.volume.bundle[name].source == ds.surface.bundle[name].source
+    assert len(ds.sources[grid.name].import_nodes) == 2
+
+
+def test_surface_and_volume_request_same_grid(scene):
+    model = ops.parse_blender_ui()
+    channel = model.channels[0]
+    channel.viz.surface, channel.viz.volume = True, False
+    surface = pipeline.build_request(model)
+    channel.viz.surface, channel.viz.volume = False, True
+    channel.viz.emission = False
+    channel.viz.surf_resolution = 2
+    volume = pipeline.build_request(model)
+    assert surface.model.model_dump_json() == volume.model.model_dump_json()
+    assert surface.visualization[0].surface and not volume.visualization[0].surface
+    channel.viz.labelmask = True
+    assert set(pipeline.build_request(model).model.channels[0].products) == {"grid", "label_mesh"}

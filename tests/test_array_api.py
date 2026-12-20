@@ -17,7 +17,7 @@ from .test_dataset_state import sources
 
 
 def test_channel_affine_from_pixel_size():
-    build = micn.ChannelDataModel.affine_from_pixel_size
+    build = micn.SourceModel.affine_from_pixel_size
     np.testing.assert_array_equal(build(2, axes_order="TYXC"), np.diag([2, 2, 1, 1]))
     np.testing.assert_array_equal(build((1, 2, 3), axes_order="zyx"), np.diag([1, 2, 3, 1]))
     for sizes in ((1, 2), (1, 0, 3), (1, 2, np.inf)):
@@ -144,8 +144,12 @@ def test_empty_label_frame_is_cached(sources, tmp_path):
     data = np.zeros((2, 8, 8), dtype=bool)
     data[1, 2:6, 2:6] = True
     model = micn.DatasetModel.from_labels(data, axes_order="tyx", cache_option="PATH", cache_path=tmp_path)
-    ds = micn.Dataset(cache_option="PATH", cache_path=tmp_path)
-    artifact = ds.add_channel(model.channels[0]).generated.labelmask
+    from microscopynodes.blender_state import import_pipeline
+    job = import_pipeline.prepare_data(import_pipeline.build_request(model))
+    try:
+        artifact = job.model.channels[0].products["label_mesh"]
+    finally:
+        job.close()
     assert len(artifact.constructors) == 2
     assert all(map(LabelmaskIO().cached, artifact.constructors))
     assert artifact.metadata["max"] == 1
@@ -229,7 +233,7 @@ def test_array_cache_switch_and_cancellation(sources, tmp_path):
     model = model.model_copy(update={"cache_option": "PATH", "cache_path": str(tmp_path)})
     ds.set_state(model, update_settings=False)
     assert streams.stream_for_holder(holder) is None
-    ch = model.channels[0]
+    ch = next(iter(ds.sources.values()))
     assert Path(ds.volume.import_node(ch).inputs["cache_dir"].default_value) == tmp_path
     assert ds.volume.import_node(ch).inputs["Source"].default_value == "VDB"
 
@@ -325,7 +329,7 @@ def test_incremental_array_bounds_and_timing(sources):
         ds.add_channel(micn.Source(np.ones((5, 6)), unit="nm", name="Other"))
     added = ds.add_channel(extra)
     bpy.context.view_layer.update()
-    assert added.data.ix == 0 and added.slot == 1
+    assert added.channel_index == 0 and added.identifier == "ch_id1"
     np.testing.assert_allclose(first_voxel(), original, atol=1e-5)
     np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[0], [-1.5, -2.5, -4.5])
     np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[1], [5.5, 9, 10.5])

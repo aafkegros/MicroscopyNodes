@@ -7,10 +7,9 @@ from uuid import uuid4
 import bpy
 from nodebpy import TreeBuilder, geometry as g, shader as s
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
-from ..blender_state.sources import ImportedSource
 from .editing import _EditSession, _edit_representation
-from .styles import MeshShader, Output
-from ..data_model import ChannelVizModel, SourceModel
+from .styles import Output
+from ..data_model import MeshShader, VolumeShader, default_colormap
 from .channels import MeshChannel, VolumeChannel, find_import_node, set_included
 from ..handle_blender_structs.node_handling import (
     expand_node_ui,
@@ -271,14 +270,13 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         return mat
 
 
-    def _add_channels(self, model, holder, slice_cube, *, append, update_settings, initialize):
+    def _add_channels(self, model, channels, slice_cube_mode, holder, slice_cube, *, append, update_settings, initialize):
         """Bind one prepared batch. Only a reload can unload omitted sources."""
         self.dataset_name = model.name
-        self.slice_cube_mode = model.slice_cube_mode
+        self.slice_cube_mode = slice_cube_mode
         self.set_channel_capacity(model)
-        channels = [ch for ch in model.channels if getattr(ch.viz, self.min_type.name.lower())]
         if not append:
-            enabled = {ch.identifier for ch in channels}
+            enabled = {ch.identifier for ch, _ in channels}
             # Omitted imports must never sample a recycled RAM offset.
             for node in self.import_nodes:
                 if node.get("_MiN_source_id", node.name.removeprefix("IMPORT_")) not in enabled:
@@ -290,14 +288,17 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
             self.object.parent = holder.object
             self.object.matrix_parent_inverse.identity()
             self.set_holder(holder.object)
-        for ch in channels:
-            self.update_ch_data(ch, origin)
+        for ch, viz in channels:
+            artifact = ch.products["label_mesh" if self.min_type == min_keys.LABELMASK else "grid"]
+            if artifact.constructors and not self.ch_present(ch):
+                self.add_ch_to_gn(ch, viz, artifact.metadata)
+            self.update_ch_data(ch, artifact, origin)
             node = self.import_node(ch)
             if node is None:
                 continue
             node.inputs["Holder"].default_value = holder.object
             if update_settings or initialize or append:
-                self.update_ch_settings(ch)
+                self.update_ch_settings(ch, viz)
                 if initialize or update_settings:
                     self.set_parent_and_slicer(holder.object, slice_cube, ch)
                 else:
@@ -322,13 +323,10 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
                 for axis, delta in enumerate(shift):
                     node.inputs[12 + axis].default_value += delta
 
-    def update_ch_data(self, ch, origin, *, preserve_include=False):
-        artifact = ch.import_for(self.min_type)
+    def update_ch_data(self, ch, artifact, origin, *, preserve_include=False):
+        """Bind prepared data to an existing import, including script-created nodes."""
         if not artifact.constructors:
             return
-        new = not self.ch_present(ch)
-        if new:
-            self.add_ch_to_gn(ch)
         importnode = self.import_node(ch)
         inputs = artifact.constructors[0]
         if self.min_type in (min_keys.VOLUME, min_keys.SURFACE):
@@ -347,29 +345,28 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
             apply_volume_metadata(importnode, artifact.metadata)
         self.update_import_node(importnode, inputs, ch)
         self.update_import_affine(ch, origin)
-        if new or importnode.get("_MiN_unloaded"):
+        if importnode.get("_MiN_unloaded"):
             if not preserve_include:
                 set_included(self, importnode, True)
             importnode.pop("_MiN_unloaded", None)
 
-    def set_settings(self, dataset_model):
+    def set_settings(self, dataset_model, channels, slice_cube_mode):
         self.dataset_name = dataset_model.name
-        self.slice_cube_mode = dataset_model.slice_cube_mode
+        self.slice_cube_mode = slice_cube_mode
         self.set_channel_capacity(dataset_model)
-        for ch in dataset_model.channels:
-            self.update_ch_settings(ch)
-        ch = next((ch for ch in dataset_model.channels if getattr(ch.viz, self.min_type.name.lower(), False)), None)
-        if ch is not None:
+        for ch, viz in channels:
+            self.update_ch_settings(ch, viz)
+        if any(getattr(viz, self.min_type.name.lower()) for _, viz in channels):
             self.object.rotation_euler = (0.0, 0.0, 0.0)
             self.object.scale = (1.0, 1.0, 1.0)
 
 
-    def update_ch_settings(self, ch):
+    def update_ch_settings(self, ch, viz):
         node = self.import_node(ch)
         if node is None or node.get("_MiN_unloaded"):
             return
         node.label = ch.name
-        set_included(self, node, getattr(ch.viz, self.min_type.name.lower()))
+        set_included(self, node, getattr(viz, self.min_type.name.lower()))
         if "_MiN_source_id" in node and "_MiN_bundle_socket" not in node:
             # A script owns publication and styling downstream of this import.
             return
@@ -379,17 +376,17 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         entry = self.bundle[socket.name]
         if entry._branch:
             entry.shader.frame["_MiN_bundle_socket"] = socket.identifier
-        self.update_channel_bundle_name(ch)
+        self.update_channel_bundle_name(ch, viz.name)
         for socket in self.node_group.interface.items_tree:
             if (isinstance(socket, bpy.types.NodeTreeInterfaceSocket)
                     and f"[{ch.identifier}_" in socket.default_attribute_name):
-                set_name_socket(socket, ch.name.replace("-", "_"))
+                set_name_socket(socket, viz.name.replace("-", "_"))
 
         self.update_gn(ch)
         if entry._branch:
             branch = entry.shader
             branch.frame.label = entry.name
-            self.update_material(branch, ch)
+            self.update_material(branch, ch, viz)
 
 
     def update_import_node(self, import_node, inputs, ch):
@@ -436,8 +433,11 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
     def ch_present(self, ch):
         return self.import_node(ch) is not None
 
-    def update_material(self, branch, ch):
-        branch.apply_defaults(ch.viz)
+    def update_material(self, branch, ch, viz):
+        branch.apply_defaults(self._default_shader(viz))
+
+    def _default_shader(self, viz):
+        return viz.volume_shader if self.min_type == min_keys.VOLUME else viz.mesh_shader
 
     def update_gn(self, ch):
         return
@@ -518,7 +518,7 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
     def process_import(self, ch, socket, x, y):
         return socket
 
-    def add_ch_to_gn(self, ch):
+    def add_ch_to_gn(self, ch, viz, metadata):
         node = self.create_import(ch)
         source, slicer = self.slice_cube_channel_output(ch, node)
         if slicer is not None:
@@ -531,7 +531,8 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         anchor.location = (node.location.x + 660, node.location.y)
         self.node_tree.links.new(source, anchor.inputs[0])
         result = self.process_import(ch, anchor.outputs[0], node.location.x, node.location.y - 100)
-        self.publish(ch, result, node)
+        output = Output(viz.name, ch.identifier, ch.slot, self._default_shader(viz), metadata)
+        self.publish(output, result, node)
 
     def next_channel_location(self, in_node, join_node):
         min_y_loc = in_node.location[1] + 300
@@ -548,16 +549,15 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
                 min_y_loc = min(min_y_loc, node.location[1])
         return in_node.location[0] + 400, min_y_loc - 300
 
-    def publish_output(self, name, socket=None, source=None):
+    def publish_output(self, name, socket=None):
         """Create a derived output, optionally leaving its bundle input open for the GUI."""
         mat = self.add_material(None)
         inputs = mat.node_tree.nodes["Add Shaders"].inputs
         slot = next((i for i, inp in enumerate(inputs) if not inp.is_linked), len(inputs))
-        viz = source.viz if source else ChannelVizModel(ix=slot, name=name)
+        shader_type = VolumeShader if self.min_type == min_keys.VOLUME else MeshShader
+        shader = shader_type(colormap=default_colormap(len(self.bundle)), emission=True)
         metadata = {"threshold": 0.0, "max": 1}
-        if source is not None:
-            metadata.update(source.import_for(self.min_type).metadata)
-        output = Output(name, "out_" + uuid4().hex[:12], slot, viz, metadata)
+        output = Output(name, "out_" + uuid4().hex[:12], slot, shader, metadata)
         return self.publish(output, socket)
 
     def publish(self, ch, socket, node=None):
@@ -575,16 +575,16 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         frame = mat.node_tree.nodes[f"[frame_{ch.identifier}]"]
         frame["_MiN_bundle_socket"] = target.identifier
         entry = self.bundle[item.name]
-        entry.shader.apply_defaults(ch.viz)
+        entry.shader.apply_defaults(ch.shader)
         return entry
 
-    def update_channel_bundle_name(self, ch):
+    def update_channel_bundle_name(self, ch, name):
         combine = self.node_group.nodes["Channel Bundle"]
         socket = self.channel_bundle_input(ch)
         if socket is None:
             return
         item = next(item for item in combine.bundle_items if item.name == socket.name)
-        item.name = ch.name.replace("-", "_")
+        item.name = name.replace("-", "_")
         # Migrate legacy name-based bindings on the first successful rename.
         node = self.import_node(ch)
         node["_MiN_source_id"] = ch.identifier
@@ -707,9 +707,9 @@ class MeshChannelObject(ChannelObject[MeshChannel]):
     _channel_type = MeshChannel
     shader_y_step = 500
 
-    def add_channel(self, name: str, *, mesh: GeometrySocket, source: SourceModel | ImportedSource | None = None,
+    def add_channel(self, name: str, *, mesh: GeometrySocket,
                     shader: MeshShader | None = None) -> MeshChannel:
-        return self._editing.add(name, mesh, source, shader)
+        return self._editing.add(name, mesh, shader)
 
     def replace_channel(self, name: str, *, mesh: GeometrySocket,
                         shader: MeshShader | None = None) -> MeshChannel:

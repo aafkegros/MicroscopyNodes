@@ -59,14 +59,19 @@ if ds.volume.exists and ds.volume.bundle:
 Blender owns placement, import nodes, channel names, links, material slots and keyframes. After reopening a project, attach again with `micn.Dataset.from_holder(holder)`. The live `ds.sources` mapping groups import nodes by source ID and uses the first import label as the name. Inspect `source.path`, `source.channel_index` and `source.import_nodes`. Keep your input model separately for the original arrays and defaults.
 
 ```python
-ds.add_channel(micn.Source("reference.tif", name="Reference"))
+reference = micn.Source("reference.tif", name="Reference")
+bound = ds.add_channel(reference, viz=micn.ChannelVizModel(surface=True))
 ds.add_channels([
     micn.Source("nuclei.tif", name="Nuclei"),
     micn.Source("signal.tif", name="Signal"),
 ])
 ```
 
-These calls work on empty, loaded and attached holders. Duplicate names become `Signal_001`, `Signal_002` and so on because Blender bundle keys use underscores. Read the returned channel’s `.name` for its assigned label. They prepare the new sources together, keep existing custom paths and extend the holder’s spatial and time bounds. Existing file-backed sources can stay offline. For RAM datasets, reload any missing stream before appending. Anonymous arrays need a live Python session or a persistent export for future reads.
+These calls work on empty, loaded and attached holders. Duplicate names become `Signal_001`, `Signal_002` and so on because Blender bundle keys use underscores.
+
+Volume is enabled by default, so `surface=True` adds a surface alongside the volume. Both use the same prepared grid. For only a surface, use `micn.ChannelVizModel(volume=False, surface=True)`.
+
+The return value is a live `ImportedSource` or a list of these handles in input order. Read `bound.name` for the assigned source label. Batch appends prepare the new sources together, keep existing custom paths and extend the holder’s spatial and time bounds. Existing file-backed sources can stay offline. For RAM datasets, reload any missing stream before appending. Anonymous arrays need a live Python session or a persistent export for future reads.
 
 ## Prepare an array
 
@@ -79,7 +84,20 @@ native = micn.DatasetModel.from_array(data, axes_order="czyx", pixel_size=(.1, .
 adapted = micn.DatasetModel.from_image(data, channel_axis=0, scale=(.4, .1, .1))
 ```
 
-Use `micn.load(model)` to build the configured channels. To choose the graph yourself, start with `micn.Dataset()` and pass a `micn.Source(...)` or a channel from the input model directly to `import_grid`. The [complete examples](python_examples.md) cover both workflows.
+Use `micn.load(model)` to build the configured channels. To choose the graph yourself, start with `micn.Dataset()` and pass a `micn.Source(...)` or a source from `model.sources` directly to `import_grid`. The [complete examples](python_examples.md) cover both workflows.
+
+## Separate sources and visualization
+
+`micn.Source` selects one channel from a file or array. Its `.data` is a lazy Dask array. A `ChannelModel` pairs that source with the settings to use when you call `micn.load(model)`.
+
+```python
+signal = micn.Source("signal.tif", name="Signal")
+recipe = micn.ChannelModel(source=signal, viz=micn.ChannelVizModel(surface=True))
+model = micn.DatasetModel(channels=[recipe])
+assert model.sources["Signal"] is model.channels[0].source
+```
+
+`model.sources` is a read-only view over the current recipes. You can edit the source’s affine or replace a recipe before loading. A change to `recipe.viz.name` only renames the output. To import the same data with a custom graph, use the source directly.
 
 ## Build a custom graph
 
@@ -88,15 +106,16 @@ A source supplies data. A channel publishes a grid or mesh in a representation�
 ```python
 ds = micn.Dataset("Overlay")
 with ds.volume() as volume:
-    source = micn.Source("signal.tif", name="Signal")
-    imported = volume.import_grid(source)
-    channel = volume.add_channel("Signal", grid=imported.o.grid, source=source)
+    imported = volume.import_grid(model.sources["Signal"])
+    channel = volume.add_channel("Signal", grid=imported.o.grid)
 
 print(ds.sources["Signal"].path)
 channel.shader.opacity = .7
 with channel.shader.edit() as branch:
     branch.contrast_input = branch.intensity ** 2
 ```
+
+The default shader uses the native color for the new channel’s position in the bundle. You can reuse a grid for several outputs and each gets its own color, even if you have rewired the material. The optional `shader=` argument sets appearance independently of the grid or mesh. Each access to `model.channels[0].viz.volume_shader` returns a new volume configuration with the colormap, contrast limits, opacity and emission. Use `model.channels[0].viz.mesh_shader` for a surface or label mask. It carries the colormap and emission. You can set its `attribute` to color a mesh by a projected signal. See the [projection example](python_examples.md#project-onto-a-surface).
 
 The editor prepares new imports together on successful exit. Only bound import nodes appear in `ds.sources`. To reuse a binding later, pass `ds.sources["Signal"]` to `surface.import_grid` or `volume.import_grid`.
 

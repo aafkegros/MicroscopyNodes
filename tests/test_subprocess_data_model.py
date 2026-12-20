@@ -5,14 +5,14 @@ import numpy as np
 import pytest
 
 from microscopynodes.data_model import (
-    ChannelDataModel,
+    SourceImport,
     SourceModel,
     ChannelVizModel,
-    DatasetModel,
+    ImportBatch,
     FORBIDDEN_CHANNEL_NAME_CHARACTERS,
     sanitize_channel_name,
 )
-from microscopynodes.handle_blender_structs.min_keys import min_keys
+from microscopynodes.io.artifacts import ChannelImportModel, write_mask
 from microscopynodes.handle_blender_structs.progress_handling import set_progress_path
 from microscopynodes.io.local_file_process import LocalFileProcess
 from microscopynodes.io.local_file_worker import main as run_local_file_worker
@@ -30,7 +30,7 @@ from microscopynodes.io.local_file_worker import main as run_local_file_worker
 )
 def test_channel_data_rejects_invalid_axis_orders(axes_order, source_axes_order):
     with pytest.raises(ValueError):
-        ChannelDataModel(
+        SourceModel(
             dataset_resolution=0,
             ix=0,
             axes_order=axes_order,
@@ -41,7 +41,7 @@ def test_channel_data_rejects_invalid_axis_orders(axes_order, source_axes_order)
 
 
 def test_source_axis_channel_is_removed_from_data_axes():
-    channel_data = ChannelDataModel(
+    channel_data = SourceModel(
         dataset_resolution=0,
         ix=0,
         axes_order="zyx",
@@ -67,10 +67,11 @@ def test_channel_name_sanitizer_replaces_invalid_blender_bundle_keys():
     )
 
 
-def test_dataset_model_round_trips_generated_files_and_file_backed_mask(tmp_path):
-    channel = SourceModel(
+def test_import_batch_round_trips_generated_files_and_file_backed_mask(tmp_path):
+    channel = SourceImport(
+        slot=0, name="Test",
         cache_path=str(tmp_path),
-        data=ChannelDataModel(
+        data=SourceModel(
             dataset_resolution=0,
             ix=0,
             axes_order="xyz",
@@ -78,37 +79,37 @@ def test_dataset_model_round_trips_generated_files_and_file_backed_mask(tmp_path
             source="input.tif",
             unit="MICROMETER",
         ),
-        viz=ChannelVizModel(ix=0, volume=True),
+        products={"grid": ChannelImportModel()},
     )
     mask = np.zeros((2, 3, 4), dtype=bool)
     mask[1, 2, 3] = True
-    channel.store_mask(mask)
+    channel.data.mask_path, channel.data._mask_cache = write_mask(channel.cache_path, mask)
 
-    volume_files = channel.import_for(min_keys.VOLUME)
+    volume_files = channel.products["grid"]
     volume_files.constructors = [{"template_str": "cache/{t}.vdb", "t": 0}]
     volume_files.metadata = {
         "histogram": np.array([0, 2, 1]),
         "threshold": np.float64(0.25),
     }
-    dataset = DatasetModel(name="round trip", channels=[channel])
+    dataset = ImportBatch(name="round trip", channels=[channel])
 
-    restored = DatasetModel.model_validate_json(dataset.model_dump_json())
+    restored = ImportBatch.model_validate_json(dataset.model_dump_json())
 
     assert restored.local_files_exist
-    assert restored.channels[0].import_for(min_keys.VOLUME).constructors == volume_files.constructors
-    assert restored.channels[0].import_for(min_keys.VOLUME).metadata == {
+    assert restored.channels[0].products["grid"].constructors == volume_files.constructors
+    assert restored.channels[0].products["grid"].metadata == {
         "histogram": [0, 2, 1],
         "threshold": 0.25,
     }
-    assert restored.channels[0].viz.cmap.name == channel.viz.cmap.name
-    assert restored.channels[0].viz.cmap.color_stops == channel.viz.cmap.color_stops
+    assert "viz" not in restored.channels[0].model_dump()
     assert np.array_equal(restored.channels[0].data.mask, mask)
 
 
 def test_local_file_worker_round_trips_a_json_job(tmp_path, monkeypatch):
-    channel = SourceModel(
+    channel = SourceImport(
+        slot=0, name="Test",
         cache_path=str(tmp_path / "cache"),
-        data=ChannelDataModel(
+        data=SourceModel(
             dataset_resolution=0,
             ix=0,
             axes_order="xyz",
@@ -116,14 +117,9 @@ def test_local_file_worker_round_trips_a_json_job(tmp_path, monkeypatch):
             source="unused.tif",
             unit="MICROMETER",
         ),
-        viz=ChannelVizModel(
-            ix=0,
-            volume=False,
-            surface=False,
-            labelmask=False,
-        ),
+        products={},
     )
-    dataset = DatasetModel(name="worker round trip", channels=[channel])
+    dataset = ImportBatch(name="worker round trip", channels=[channel])
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     (job_dir / "request.json").write_text(dataset.model_dump_json(), encoding="utf-8")
@@ -143,7 +139,7 @@ def test_local_file_worker_round_trips_a_json_job(tmp_path, monkeypatch):
     run_local_file_worker()
     set_progress_path(None)
 
-    restored = DatasetModel.model_validate_json(
+    restored = ImportBatch.model_validate_json(
         (job_dir / "result.json").read_text(encoding="utf-8")
     )
     assert restored.name == dataset.name
@@ -151,9 +147,10 @@ def test_local_file_worker_round_trips_a_json_job(tmp_path, monkeypatch):
 
 
 def test_local_file_process_owns_command_protocol_and_cleanup(tmp_path, monkeypatch):
-    channel = SourceModel(
+    channel = SourceImport(
+        slot=0, name="Test",
         cache_path=str(tmp_path / "cache"),
-        data=ChannelDataModel(
+        data=SourceModel(
             dataset_resolution=0,
             ix=0,
             axes_order="xyz",
@@ -161,14 +158,9 @@ def test_local_file_process_owns_command_protocol_and_cleanup(tmp_path, monkeypa
             source="unused.tif",
             unit="MICROMETER",
         ),
-        viz=ChannelVizModel(
-            ix=0,
-            volume=False,
-            surface=False,
-            labelmask=False,
-        ),
+        products={},
     )
-    dataset = DatasetModel(name="controller round trip", channels=[channel])
+    dataset = ImportBatch(name="controller round trip", channels=[channel])
     launched = {}
 
     class CompletedProcess:

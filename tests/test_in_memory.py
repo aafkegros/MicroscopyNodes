@@ -112,8 +112,8 @@ def test_ram_import(monkeypatch, volume, surface):
 
 
 def test_channel_time_axis_order_and_level_translation():
-    from microscopynodes.data_model import ChannelDataModel
-    data = ChannelDataModel(dataset_resolution=0, ix=1, axes_order="zyx",
+    from microscopynodes.data_model import SourceModel
+    data = SourceModel(dataset_resolution=0, ix=1, axes_order="zyx",
                             source_axes_order="zcyx", source="image.zarr", unit=1.)
     raw = np.zeros((3, 2, 4, 5), dtype=np.uint16)
     raw[1, 1, 2, 4] = 77
@@ -184,7 +184,8 @@ def test_async_reader_replaces_pending_reads(monkeypatch):
         ch.volume = ch.surface = ch.ix == 1
         ch.labelmask = False
     model = parse_blender_ui()
-    stream = StreamingDataset(bpy.context, model)
+    from microscopynodes.blender_state.import_pipeline import build_request
+    stream = StreamingDataset(bpy.context, build_request(model).model)
     channel, = stream.channels
     from microscopynodes.blender_objects.holder import Holder
     holder = Holder()
@@ -488,13 +489,13 @@ def test_reader_concurrency_is_shared_across_channels(channels):
 def test_single_channel_zarr_without_channel_axis(tmp_path):
     import time
     import zarr
-    from microscopynodes.data_model import ChannelDataModel
+    from microscopynodes.data_model import SourceModel
     from microscopynodes.io.reader_process import ReaderProcess
 
     path = tmp_path / "single.zarr"
     values = np.arange(7 * 9 * 13, dtype="u2").reshape(7, 9, 13)
     zarr.open_group(str(path), mode="w").create_array("s0", data=values, chunks=(3, 4, 5))
-    data = ChannelDataModel(dataset_resolution=0, ix=0, axes_order="zyx",
+    data = SourceModel(dataset_resolution=0, ix=0, axes_order="zyx",
                             source=str(path), internal_path="s0", unit=1.)
     level = Level.from_channel(data, data)
     plan = plan_view([level], None, 1 << 20)
@@ -614,7 +615,7 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
     import time
     import tifffile
     import zarr
-    from microscopynodes.data_model import ChannelDataModel
+    from microscopynodes.data_model import SourceModel
     from microscopynodes.io.multiscale import plan_dynamic
     from microscopynodes.io.reader_process import ReaderProcess
 
@@ -624,7 +625,7 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
         tifffile.imwrite(path, raw, photometric="minisblack", tile=(16, 16))
     else:
         zarr.open_group(str(path), mode="w").create_array("s0", data=raw, chunks=(3, 7, 9))
-    data = ChannelDataModel(dataset_resolution=0, ix=0, axes_order="zyx", source=str(path),
+    data = SourceModel(dataset_resolution=0, ix=0, axes_order="zyx", source=str(path),
                             internal_path="s0" if kind == "zarr" else None, unit=1.)
     level = Level.from_channel(data, data)
     reader = ReaderProcess()

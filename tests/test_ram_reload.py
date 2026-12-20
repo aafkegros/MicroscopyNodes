@@ -112,7 +112,7 @@ def test_settings_only_keeps_data(reload_scene, monkeypatch, start):
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", unexpected)
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files", unexpected)
     monkeypatch.setattr("microscopynodes.blender_state.in_memory.StreamingDataset.__init__", unexpected)
-    monkeypatch.setattr("microscopynodes.ui.gui_to_data_model.resolve_cache", unexpected)
+    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.resolve_cache", unexpected)
     scene.MiN_update_data = False
     scene.MiN_cache_option = "WITH_PROJECT" if start == "IN_RAM" else "IN_RAM"
     scene.MiN_selected_array_option = "0" if start == "IN_RAM" else "DYNAMIC"
@@ -202,7 +202,7 @@ def test_reload_new_path_and_new_representation(reload_scene, tmp_path):
 
 
 def test_visible_reload_only_for_file_cache(reload_scene, monkeypatch):
-    from microscopynodes.blender_objects.volume import VolumeObject
+    from microscopynodes.ui import gui_to_data_model
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
     scene, prefs = reload_scene
@@ -218,7 +218,7 @@ def test_visible_reload_only_for_file_cache(reload_scene, monkeypatch):
         # A checked file-cache option can remain set while hidden in RAM mode.
         scene.MiN_cache_option = "IN_RAM"
         scene.MiN_selected_array_option = "DYNAMIC"
-        monkeypatch.setattr(VolumeObject, "infer_visibility",
+        monkeypatch.setattr(gui_to_data_model, "infer_visibility",
                             lambda self: pytest.fail("RAM reload requested a mask"))
         assert bpy.ops.microscopynodes.load() == {"FINISHED"}
         current, = _streams
@@ -241,11 +241,13 @@ def test_storage_follows_reload_holder(reload_scene, tmp_path):
     scene.MiN_cache_path = str(tmp_path)
     model = DatasetModel.model_validate_json(parse_blender_ui().model_dump_json())
     assert model.cache_option == "PATH" and model.cache_path == str(tmp_path)
-    model.channels[0].generated.volume.constructors = [{"template_str": "old.vdb"}]
+    from microscopynodes.blender_state.import_pipeline import build_request
+    batch = build_request(model).model
+    batch.channels[0].products["grid"].constructors = [{"template_str": "old.vdb"}]
     resized = rescale_dataset(model, (2, 2, 1))
-    assert not resized.channels[0].generated.volume.constructors
+    assert not build_request(resized).model.channels[0].products["grid"].constructors
     assert (resized.cache_option, resized.cache_path) == ("PATH", str(tmp_path))
-    assert Path(model.channels[0].cache_path).parent == tmp_path
+    assert Path(batch.channels[0].cache_path).parent == tmp_path
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
     disk = scene.MiN_reload
     assert disk != ram
@@ -282,7 +284,7 @@ def test_dataset_builds_reader_from_model(reload_scene, monkeypatch, scale, expe
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files",
                         lambda model: pytest.fail("RAM model requested file generation"))
     dataset = Dataset(dataset_model=model)
-    assert not model.local_files_exist
+    assert not hasattr(model.channels[0], "generated")
     stream, = _streams
     assert stream.holder == dataset.holder.object
     assert stream.channels[0].key[1] == expected
@@ -323,7 +325,8 @@ def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", unexpected)
     monkeypatch.setattr("microscopynodes.io.volume.VolumeIO.get_data_range", unexpected)
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
-    model = parse_blender_ui()
+    from microscopynodes.blender_state.import_pipeline import build_request
+    model = build_request(parse_blender_ui()).model
     model.channels[0].force_remaking_files = True
     assert generate_local_files(model, cached_only=True) is None
     model.channels[0].force_remaking_files = False

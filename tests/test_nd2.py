@@ -49,6 +49,8 @@ def test_nd2_lazy_frames_and_reload(monkeypatch, tmp_path):
     loader = get_loader(path)
     assert isinstance(loader, Nd2Loader)
     [dataset] = loader.native_options(path)
+    from microscopynodes.data_model import DatasetModel
+    dataset = DatasetModel(channels=dataset.sources)
     first, second = dataset.channels
     assert first.data._source_array is second.data._source_array
     assert reader.closed and not reader.reads

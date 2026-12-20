@@ -92,8 +92,8 @@ def change_path(self, context):
 
         for model in options:
             for channel in model.channels:
-                if channel.data.ix in previous:
-                    channel.viz = previous[channel.data.ix].model_copy(update={"name": channel.viz.name})
+                if channel.source.ix in previous:
+                    channel.viz = previous[channel.source.ix].model_copy(update={"name": channel.viz.name})
         _fill_array_options(options, scn)
         scn.MiN_selected_array_option = default_scale(scn)
         selected = options[selected_index(scn, len(options))]
@@ -124,7 +124,7 @@ def channel_data_model(ch_ix, axes_order=None, *, pixel_size=None, **data_kwargs
     dataset_model = selected_dataset_model()
     if dataset_model is None:
         return None
-    channel_data = dataset_model.channels[ch_ix].data
+    channel_data = dataset_model.channels[ch_ix].source
     return calibrated_data(channel_data, axes_order, pixel_size=pixel_size, **data_kwargs)
 
 
@@ -188,7 +188,7 @@ def _fill_array_options(options, scene, axes_order_override=None):
 
 
 def _apply_dataset_to_scene(dataset_model, scene, axes_order_override=None, *, keep_range=False):
-    channel_data = dataset_model.channels[0].data
+    channel_data = dataset_model.channels[0].source
     axes_order = axes_order_override or _source_axes_order(dataset_model)
     selected = selected_array_option()
 
@@ -222,14 +222,14 @@ def _overwrite_channel_viz_from_scene(dataset_model, scene):
         for channel in scene.MiN_channelList
     }
     for channel_model in dataset_model.channels:
-        viz = current_viz.get(channel_model.data.ix)
+        viz = current_viz.get(channel_model.source.ix)
         if viz is not None:
             # Deep-copying cmap loses its name and categorical interpolation.
             channel_model.viz = viz.model_copy()
 
 
 def _source_axes_order(dataset_model):
-    channel_data = dataset_model.channels[0].data
+    channel_data = dataset_model.channels[0].source
     if channel_data.source_axes_order:
         return channel_data.source_axes_order
     data_axes = channel_data.axes_order

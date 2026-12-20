@@ -40,13 +40,13 @@ adapted = micn.DatasetModel.from_image(
 assert len(native.channels) == len(adapted.channels) == 2
 for left, right in zip(native.channels, adapted.channels):
     assert left.name == right.name
-    assert left.data.axes_order == right.data.axes_order == "zyx"
-    assert left.data.unit == right.data.unit == 1e-6
-    np.testing.assert_allclose(left.data.affine_matrix, right.data.affine_matrix)
+    assert left.source.axes_order == right.source.axes_order == "zyx"
+    assert left.source.unit == right.source.unit == 1e-6
+    np.testing.assert_allclose(left.source.affine_matrix, right.source.affine_matrix)
     assert left.viz.opacity == right.viz.opacity
     assert left.viz.contrast_limits == right.viz.contrast_limits
     assert left.viz.cmap == right.viz.cmap
 
 ds = micn.load(adapted)
 assert ds.volume.exists
-print(adapted.channels[1].data.data.shape, ds.volume.bundle.keys())
+print(adapted.channels[1].source.data.shape, ds.volume.bundle.keys())

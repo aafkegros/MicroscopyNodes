@@ -1,15 +1,13 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike
-from uuid import uuid4
 from dask import array as da
-from typing import Annotated, Tuple, List, Dict, Any, Generic, Literal, TypeVar
+from typing import Annotated, Tuple, List, Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 import numpy as np
 from cmap import Color, Colormap
-from .handle_blender_structs.min_keys import min_keys
 from .handle_blender_structs.units import output_scale_for_import_scale, unit_label_from_value, unit_value
-from .io.artifacts import GeneratedImportsModel, write_mask
+from .io.artifacts import ChannelImportModel
 
 #######
 #
@@ -32,6 +30,11 @@ INIT_COLORS = [
     Color("#CF458F"),
     Color("#0093AF"),
 ]
+
+def default_colormap(ix: int) -> Colormap:
+    """Choose a native color by channel position, independent of file and shader slots."""
+    return Colormap([INIT_COLORS[ix % len(INIT_COLORS)]])
+
 
 FORBIDDEN_CHANNEL_NAME_CHARACTERS = frozenset(
     '/*&|"^~!,{}()+$#@[];:?<>.-%\\='
@@ -102,36 +105,6 @@ class PerChannel(Generic[_T]):
     values: Sequence[_T]
 
 
-def _array_axes(data: Image, axes_order: str | None, channel_axis: int | None = None) -> str:
-    """Infer YX, ZYX or TCZYX, honoring an explicit channel position."""
-    if not isinstance(data, (np.ndarray, da.Array)):
-        raise TypeError("Expected a NumPy or Dask array")
-    if any(not np.isfinite(n) or n <= 0 for n in data.shape):
-        raise ValueError("Array dimensions must have known, positive lengths")
-    if channel_axis is not None:
-        if not isinstance(channel_axis, (int, np.integer)) or not -data.ndim <= channel_axis < data.ndim:
-            raise ValueError("channel_axis must index an array dimension")
-        channel_axis %= data.ndim
-    if axes_order is None:
-        if data.ndim == 5:
-            axes = "tzyx"
-            if channel_axis is None:
-                channel_axis = 1
-        else:
-            axes = {2: "yx", 3: "zyx"}.get(data.ndim - int(channel_axis is not None))
-        if axes is None:
-            raise ValueError("Specify axes_order for layouts other than YX, ZYX or TCZYX")
-        if channel_axis is not None:
-            axes = axes[:channel_axis] + "c" + axes[channel_axis:]
-        return axes
-    axes = axes_order.lower()
-    if len(axes) != data.ndim or not {"x", "y"} <= set(axes):
-        raise ValueError("axes_order must match the array rank and include X and Y")
-    if channel_axis is not None and axes[channel_axis] != "c":
-        raise ValueError("channel_axis disagrees with axes_order")
-    return axes
-
-
 def apply_pixel_sizes(affine, sizes):
     """Override only specified XYZ spacings, preserving the reader's other coefficients."""
     for axis, size in enumerate(sizes):
@@ -142,11 +115,46 @@ def apply_pixel_sizes(affine, sizes):
             affine[axis][axis] = size
 
 
-class ChannelDataModel(BaseModel):
+class SourceModel(BaseModel):
     """Lazy source data, frame range and XYZ affine in physical units."""
-    dataset_resolution: int # currently static resolution identifier 
+    name: str = ""
+    source_name: str | None = None  # Unmodified label from reader metadata.
+    dataset_resolution: int
 
-    ix: int # channel index in the original array used as unique identifier for the dataset TODO abstract this inot the ix in the dataset?
+    @classmethod
+    def from_file(cls, path: FilePath, *, channel: int = 0, name: str | None = None,
+                  resolution: int | None = None, axes_order: str | None = None) -> "SourceModel":
+        from .file_to_array.options import read_source_options, select_source
+        from .ui.preferences import addon_preferences
+
+        options = read_source_options(str(path), addon_preferences(), axes_order=axes_order)
+        index = 0 if resolution is None else resolution
+        if type(index) is not int or not 0 <= index < len(options):
+            raise ValueError(f"Invalid resolution {index} for {path}")
+        if not 0 <= channel < len(options[index].sources):
+            raise ValueError(f"No channel {channel} in {path}")
+        source = select_source(options, index, channel, cache_option="IN_RAM")
+        if name is not None:
+            source.name = validate_channel_name(name)
+        return source
+
+    @classmethod
+    def from_array(
+        cls, data: Image, *, channel: int = 0, name: str | None = None,
+        axes_order: str | None = None, pixel_size: PixelSize | None = None,
+        affine: Affine | None = None, unit: str | float = "µm",
+    ) -> "SourceModel":
+        from .file_to_array.arrays import array_sources
+
+        sources = array_sources(data, axes_order=axes_order, pixel_size=pixel_size, affine=affine, unit=unit)
+        if not 0 <= channel < len(sources):
+            raise ValueError(f"No channel {channel} in array")
+        source = sources[channel]
+        if name is not None:
+            source.name = validate_channel_name(name)
+        return source
+
+    ix: int  # Index in the original array.
     axes_order: str # removes channel axis - optional later: make xarray?
     source_axes_order: str | None = None
     mask_path: str | None = None
@@ -181,6 +189,9 @@ class ChannelDataModel(BaseModel):
         return result
 
     def model_post_init(self, context):
+        if not self.name:
+            self.name = sanitize_channel_name((self.source_name or "").strip()) or f"Channel {self.ix}"
+        validate_channel_name(self.name)
         # Time-axis validation needs the array shape before the model is returned.
         if context and context.get("source_array") is not None:
             data = context["source_array"]
@@ -361,18 +372,54 @@ def contrast_stops(limits: Contrast) -> list[tuple[float, float]]:
     return stops
 
 
+AlphaMode = Literal["Linear Alpha", "Constant Alpha"]
+
+
+@dataclass
+class VolumeShader:
+    """Settings to apply to a volume branch. None leaves a control unchanged."""
+
+    colormap: str | Colormap | None = None
+    contrast_limits: Contrast | None = None
+    alpha_limits: tuple[float, float] | None = None
+    opacity: float | None = None
+    emission: bool | None = None
+    alpha_mode: AlphaMode | None = None
+
+
+@dataclass
+class MeshShader:
+    """Settings for a surface or label mask branch."""
+
+    attribute: str | None = None
+    colormap: str | Colormap | None = None
+    emission: bool | None = None
+
+
 class ChannelVizModel(BaseModel):
     """Default representations and material settings for one channel."""
-    ix: int = 0 
-    name: str | None = None
+    ix: int = 0
+    name: str = Field(default_factory=lambda data: f"Channel {data['ix']}")
     volume: bool = True
     surface: bool = False
     labelmask: bool = False
     emission: bool = True
-    cmap: Colormap | None = None
+    cmap: Colormap = Field(default_factory=lambda data: default_colormap(data["ix"]))
     surf_resolution: int = 0 # will be deprecated?
     contrast_limits: Contrast | None = None
     opacity: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+
+    @property
+    def volume_shader(self) -> VolumeShader:
+        """Return a fresh volume style without representation or source settings."""
+        limits = self.contrast_limits
+        return VolumeShader(colormap=self.cmap, emission=self.emission, opacity=self.opacity,
+                            contrast_limits=list(limits) if isinstance(limits, list) else limits)
+
+    @property
+    def mesh_shader(self) -> MeshShader:
+        """Return a fresh surface or label mask style, leaving the attribute unset."""
+        return MeshShader(colormap=self.cmap, emission=self.emission)
 
     @field_validator("contrast_limits")
     @classmethod
@@ -397,77 +444,40 @@ class ChannelVizModel(BaseModel):
             return data
 
         data = data.copy()
-        ix = int(data.get("ix", 0) or 0)
-        if data.get("name") is None:
-            data["name"] = f"Channel {ix}"
-        if data.get("cmap") is None:
-            data["cmap"] = Colormap([INIT_COLORS[ix % len(INIT_COLORS)]])
+        for key in ("name", "cmap"):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
-class SourceModel(BaseModel):
-    """A source channel, its visualization defaults and prepared imports."""
+    def for_channel(self, ix: int, name: str) -> "ChannelVizModel":
+        """Resolve omitted names and palettes when the output index is known."""
+        settings = {key: getattr(self, key) for key in self.model_fields_set}
+        settings.setdefault("name", name)
+        settings["ix"] = ix
+        return ChannelVizModel(**settings)
 
-    @classmethod
-    def from_file(cls, path: FilePath, *, channel: int = 0, name: str | None = None,
-                  resolution: int | None = None, axes_order: str | None = None) -> "SourceModel":
-        """Select a zero-based source channel for use in a dataset."""
-        model = DatasetModel.from_file(path, resolution=resolution, axes_order=axes_order)
-        if not 0 <= channel < len(model.channels):
-            raise ValueError(f"No channel {channel} in {path}")
-        result = model.channels[channel]
-        if name is not None:
-            result.viz.name = validate_channel_name(name)
-        return result
 
-    @classmethod
-    def from_array(
-        cls, data: Image, *, channel: int = 0, name: str | None = None,
-        axes_order: str | None = None, pixel_size: PixelSize | None = None,
-        affine: Affine | None = None, unit: str | float = "µm",
-    ) -> "SourceModel":
-        """Select one lazy array channel. Pixel sizes are in native XYZ order."""
-        model = DatasetModel.from_array(
-            data, axes_order=axes_order, pixel_size=pixel_size, affine=affine, unit=unit,
-        )
-        if not 0 <= channel < len(model.channels):
-            raise ValueError(f"No channel {channel} in array")
-        result = model.channels[channel]
-        if name is not None:
-            result.viz.name = validate_channel_name(name)
-        return result
+class ChannelModel(BaseModel):
+    """One default visualization recipe for a data source."""
 
-    data: ChannelDataModel
-    viz: ChannelVizModel
-    source_name: str | None = None
-    cache_path: str
+    source: SourceModel
+    viz: ChannelVizModel = Field(default_factory=lambda data: ChannelVizModel(name=data["source"].name))
     force_remaking_files: bool = False
-    generated: GeneratedImportsModel = Field(default_factory=GeneratedImportsModel)
-
-    # A second source can also have a channel zero. Keep its file index intact.
-    dataset_ix: int | None = Field(default=None, ge=0)
 
     @property
-    def slot(self):
-        return self.data.ix if self.dataset_ix is None else self.dataset_ix
+    def data(self) -> SourceModel:
+        return self.source
 
     @property
-    def identifier(self):
-        return f"ch_id{self.slot}"
-
-    @property
-    def name(self):
+    def name(self) -> str:
         return self.viz.name
 
-    def import_for(self, min_type):
-        return self.generated.for_type(min_type)
-
-    def store_mask(self, mask):
-        mask_path, mask = write_mask(self.cache_path, mask)
-        self.data.mask_path = mask_path
-        self.data._mask_cache = mask
+    @property
+    def source_name(self):
+        return self.source.source_name
 
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
-        ix = self.data.ix
+        ix = self.source.ix
         template = defaults[ix % len(defaults)] if defaults else self.viz
         if self.source_name and self.source_name.strip():
             name = sanitize_channel_name(self.source_name.strip())
@@ -480,7 +490,104 @@ class SourceModel(BaseModel):
             update={"ix": ix, "name": name},
         )
 
-class DatasetModel(BaseModel):
+
+class _SourcesView(Mapping[str, SourceModel]):
+    """Resolve the current sources on every access, including edits to the model."""
+
+    def __init__(self, dataset):
+        self.dataset = dataset
+
+    def _entries(self):
+        entries = {}
+        for channel in self.dataset.channels:
+            source = channel.source
+            entries[unique_channel_name(source.name, entries)] = source
+        return entries
+
+    def __getitem__(self, name: str) -> SourceModel:
+        return self._entries()[name]
+
+    def __iter__(self):
+        return iter(self._entries())
+
+    def __len__(self):
+        return len(self.dataset.channels)
+
+
+_Channel = TypeVar("_Channel")
+
+
+class _Dataset(BaseModel, Generic[_Channel]):
+    channels: Annotated[List[_Channel], Field(min_length=1)]
+    name: str | None = None
+    cache_option: CacheOption = "IN_RAM"
+    cache_path: str = ""
+    dynamic_scale: bool = False
+
+    @property
+    def unit_label(self):
+        return unit_label_from_value(self.channels[0].data.unit) or "unit"
+
+    @field_validator("channels")
+    def no_different_units(cls, channels):
+        units = [ch.data.unit for ch in channels]
+        if len(set(units)) != 1:
+            raise ValueError("All channel units need to currently be the same")
+        return channels
+
+    @property
+    def intermediate_bbox(self):
+        # this is pre-loc and output transform, in channel units
+        bbs = [ch.data.transformed_bbox for ch in self.channels]
+        mins = [min(b[i][0] for b in bbs) for i in range(3)]
+        maxs = [max(b[i][1] for b in bbs) for i in range(3)]
+        mins = np.array(mins, dtype=float)
+        maxs = np.array(maxs, dtype=float)
+        return mins, maxs, maxs - mins
+
+    @property
+    def dataset_origin_world(self):
+        mins, _, _ = self.intermediate_bbox
+        return -mins
+
+    @property
+    def dataset_center_world(self):
+        _, _, extent = self.intermediate_bbox
+        return extent / 2.0
+
+    @model_validator(mode="after")
+    def set_defaults(self):
+        if not self.name:
+            self.name = 'Microscopy Dataset'
+        return self
+
+
+class SourceImport(BaseModel):
+    """One source and its requested grid or label mesh, shared by every consumer."""
+    data: SourceModel
+    name: str
+    slot: int = Field(ge=0)
+    # Keys describe requested products. Preparation fills the constructors and metadata.
+    products: dict[Literal["grid", "label_mesh"], ChannelImportModel]
+    mesh_resolution: int = 0
+    cache_path: str = ""
+    force_remaking_files: bool = False
+
+    @property
+    def identifier(self):
+        return f"ch_id{self.slot}"
+
+
+
+class ImportBatch(_Dataset[SourceImport]):
+    """Serializable data for one export or RAM read, including shared storage and bounds."""
+
+    @property
+    def local_files_exist(self):
+        return all(product.file_backed for ch in self.channels for product in ch.products.values())
+
+
+class DatasetModel(_Dataset[ChannelModel]):
     """Editable import configuration. Loading it creates the Blender objects."""
 
     @classmethod
@@ -500,13 +607,23 @@ class DatasetModel(BaseModel):
         return from_file(path, addon_preferences(), resolution=resolution, cache_option=cache_option,
                          cache_path=cache_path, axes_order=axes_order)
 
-    channels: Annotated[List[SourceModel], Field(min_length=1)]
+    @property
+    def sources(self) -> Mapping[str, SourceModel]:
+        """Read the current channel sources by name, including later recipe edits."""
+        return _SourcesView(self)
 
-    name: str | None = None
-    cache_option: CacheOption = "IN_RAM"
-    # User-selected root. SourceModel.cache_path includes the dataset hash.
-    cache_path: str = ""
-    dynamic_scale: bool = False
+    @field_validator("channels", mode="before")
+    @classmethod
+    def default_channels(cls, channels):
+        result = []
+        for i, ch in enumerate(channels):
+            if isinstance(ch, SourceModel):
+                ch = ChannelModel(source=ch)
+            if isinstance(ch, ChannelModel) and "ix" not in ch.viz.model_fields_set:
+                ch = ch.model_copy(update={"viz": ch.viz.for_channel(i, ch.source.name)})
+            result.append(ch)
+        return result
+
     slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER"
 
     @classmethod
@@ -522,33 +639,15 @@ class DatasetModel(BaseModel):
         Defaults are YX, ZYX and TCZYX for 2D, 3D and 5D arrays. File readers supply a
         reopenable source and may provide partial labels from their metadata.
         """
-        axes = _array_axes(data, axes_order)
-        if pixel_size is not None and affine is not None:
-            raise ValueError("Supply either pixel_size or affine")
-        if affine is None:
-            transform = ChannelDataModel.affine_from_pixel_size(
-                1.0 if pixel_size is None else pixel_size, axes_order=axes,
-            )
-        else:
-            transform = np.asarray(affine, dtype=float).tolist()
-        count = data.shape[axes.index("c")] if "c" in axes else 1
-        if source is None and (isinstance(channel_names, str) or len(channel_names) not in (0, count)):
-            raise ValueError(f"channel_names requires one name per channel ({count})")
-        array = data if isinstance(data, da.Array) else da.from_array(data, chunks="auto")
-        uri = str(source) if source is not None else f"array://{uuid4().hex}"
-        channels = []
-        for ix in range(count):
-            channel_data = ChannelDataModel.model_validate({
-                "ix": ix, "source": uri, "source_axes_order": axes,
-                "axes_order": axes.replace("c", ""), "affine": transform, "unit": unit,
-                "dataset_resolution": dataset_resolution, "internal_path": internal_path,
-            }, context={"source_array": array})
-            label = channel_names[ix] if ix < len(channel_names) else None
-            channels.append(SourceModel(
-                data=channel_data, viz=ChannelVizModel(ix=ix),
-                source_name=label or None, cache_path="",
-            ))
-        model = cls(name=name, channels=channels)
+        from .file_to_array.arrays import array_sources
+
+        sources = array_sources(
+            data, axes_order=axes_order, pixel_size=pixel_size, affine=affine, unit=unit,
+            channel_names=channel_names, source=source, dataset_resolution=dataset_resolution,
+            internal_path=internal_path,
+        )
+        model = cls(name=name, channels=[ChannelModel(source=item, viz=ChannelVizModel(ix=item.ix))
+                                         for item in sources])
         if source is None:
             model.apply_viz_defaults([])
         return model
@@ -566,7 +665,9 @@ class DatasetModel(BaseModel):
         """Map scale and translation in array order, skipping time and channel axes."""
         from .api.adapters import apply_image_settings, spatial_affine
 
-        axes = _array_axes(data, axes_order, channel_axis)
+        from .file_to_array.arrays import array_axes
+
+        axes = array_axes(data, axes_order, channel_axis)
         model = cls.from_array(
             data, name=name, axes_order=axes, channel_names=channel_names, unit=unit,
             affine=spatial_affine(axes, scale, translate),
@@ -609,19 +710,6 @@ class DatasetModel(BaseModel):
             channel.viz.name = unique_channel_name(channel.name, used)
             used.add(channel.name)
 
-    @property
-    def local_files_exist(self):
-        for channel in self.channels:
-            for min_type in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-                if getattr(channel.viz, min_type.name.lower(), False):
-                    if not channel.import_for(min_type).file_backed:
-                        return False
-        return True
-
-    @property
-    def unit_label(self):
-        return unit_label_from_value(self.channels[0].data.unit) or "unit"
-
     @field_validator("channels")
     def deduplicate_channel_names(cls, channels):
         used = set()
@@ -632,40 +720,6 @@ class DatasetModel(BaseModel):
                 channels[i] = ch.model_copy(update={"viz": ch.viz.model_copy(update={"name": name})})
             used.add(name)
         return channels
-
-    # TODO this doesnt have to be here and could be parsed in gn    
-    @field_validator("channels")
-    def no_different_units(cls, channels):
-        units = [ch.data.unit for ch in channels]
-        if len(set(units)) != 1:
-            raise ValueError("All channel units need to currently be the same")
-        return channels
-
-    @property
-    def intermediate_bbox(self):
-        # this is pre-loc and output transform, in channel units
-        bbs = [ch.data.transformed_bbox for ch in self.channels]
-        mins = [min(b[i][0] for b in bbs) for i in range(3)]
-        maxs = [max(b[i][1] for b in bbs) for i in range(3)]
-        mins = np.array(mins, dtype=float)
-        maxs = np.array(maxs, dtype=float)
-        return mins, maxs, maxs - mins
-        
-    @property
-    def dataset_origin_world(self):
-        mins, _, _ = self.intermediate_bbox
-        return -mins
-
-    @property
-    def dataset_center_world(self):
-        _, _, extent = self.intermediate_bbox
-        return extent / 2.0
-
-    @model_validator(mode="after")
-    def set_defaults(self):
-        if not self.name:
-            self.name = 'Microscopy Dataset'
-        return self
 
 class SceneModel(BaseModel):
     output_scale: float # conversion factor for blender scales

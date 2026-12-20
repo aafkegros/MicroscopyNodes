@@ -30,9 +30,10 @@ def _dataset_from_reload():
 def _render_histogram_shift_for_channel(dataset, ch, min_type):
     ch_obj = getattr(dataset, min_type.name.lower())
     assert ch_obj is not None
-    assert ch_obj.ch_present(ch)
+    source = ch_obj.bundle[ch.name].source
+    assert ch_obj.ch_present(source)
 
-    socket = ch_obj.import_node(ch).inputs["Include"]
+    socket = ch_obj.import_node(source).inputs["Include"]
     assert socket is not None
 
     previous_axes_hide = dataset.axes.object.hide_render if dataset.axes is not None else None

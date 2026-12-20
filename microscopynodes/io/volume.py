@@ -9,7 +9,6 @@ from .artifacts import ChannelImportModel
 from .base import DataIO
 from ..handle_blender_structs.array_handling import len_axis, to_xyz
 from ..handle_blender_structs.progress_handling import log
-from ..handle_blender_structs.min_keys import min_keys
 
 
 NR_HIST_BINS = 2**16
@@ -68,7 +67,6 @@ def ram_import(data, mode, metadata):
 
 
 class VolumeIO(DataIO):
-    min_type = min_keys.VOLUME
     VDB_TEMPLATE = Path("{cache_dir}") / "{dataset_hash}" / "{scale}" / "mask_{masked}_c{channel_ix}_t{t}.vdb"
 
     def generate_file_constructors(self, ch):

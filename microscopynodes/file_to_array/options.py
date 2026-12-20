@@ -6,13 +6,18 @@ from .rescaling import with_default_rescalings
 from .sources import get_loader
 
 
-def read_options(path, preferences, *, axes_order=None, metadata=None):
+def read_source_options(path, preferences, *, axes_order=None, metadata=None):
     """Discover lazy source levels once, including configured stride options."""
     loader = get_loader(path)
     if loader is None:
         return []
     native = loader.native_options(path, axes_order=axes_order, metadata=metadata)
-    options = with_default_rescalings(native, trigger_gib=preferences.rescale_trigger_gib)
+    return with_default_rescalings(native, trigger_gib=preferences.rescale_trigger_gib)
+
+
+def read_options(path, preferences, *, axes_order=None, metadata=None):
+    levels = read_source_options(path, preferences, axes_order=axes_order, metadata=metadata)
+    options = [DatasetModel(name=level.name, channels=level.sources) for level in levels]
     defaults = [channel.to_channelviz() for channel in preferences.channels]
     for model in options:
         model.apply_viz_defaults(defaults)
@@ -39,14 +44,24 @@ def calibrated_data(channel_data, axes_order=None, *, pixel_size=None, **overrid
     return result
 
 
+def _calibrate(levels, index, cache_option, **overrides):
+    data = calibrated_data(levels[index], **overrides)
+    if cache_option == "IN_RAM":
+        data._source_levels = levels
+    return data
+
+
+def select_source(options, index, ix, *, cache_option, **overrides):
+    levels = tuple(option.sources[ix] for option in options)
+    return _calibrate(levels, index, cache_option, **overrides)
+
+
 def select_channel(options, index, ix, *, cache_option, **overrides):
     """Keep the original lazy levels separate from edits to the reference transform."""
     channel = options[index].channels[ix]
-    data = calibrated_data(channel.data, **overrides)
-    if cache_option == "IN_RAM":
-        # These levels are session-only and never enter a worker manifest.
-        data._source_levels = tuple(level.channels[ix].data for level in options)
-    return channel.model_copy(update={"data": data})
+    levels = tuple(level.channels[ix].source for level in options)
+    data = _calibrate(levels, index, cache_option, **overrides)
+    return channel.model_copy(update={"source": data})
 
 
 def file_model(path, channels, preferences, *, cache_option, cache_path, dynamic_scale):
@@ -63,7 +78,7 @@ def file_model(path, channels, preferences, *, cache_option, cache_path, dynamic
 
 def resolve_cache(model):
     """Resolve each source independently, including after edits to the model."""
-    from ..io.artifacts import GeneratedImportsModel
+    from ..io.artifacts import ChannelImportModel
     from ..io.generate import channel_cache_path
 
     if model.dynamic_scale and model.cache_option != "IN_RAM":
@@ -72,7 +87,7 @@ def resolve_cache(model):
         path = channel_cache_path(model.cache_option, model.cache_path, channel.data.source)
         if path != channel.cache_path:
             # Prepared imports may still point at an earlier cache directory.
-            channel.generated = GeneratedImportsModel()
+            channel.products = {key: ChannelImportModel() for key in channel.products}
             channel.cache_path = path
 
 
@@ -92,5 +107,8 @@ def from_file(path, preferences, *, resolution, cache_option, cache_path, axes_o
     ]
     model = file_model(path, channels, preferences, cache_option=cache_option,
                        cache_path=cache_path, dynamic_scale=dynamic)
-    resolve_cache(model)
+    if model.dynamic_scale and model.cache_option != "IN_RAM":
+        raise ValueError("Dynamic resolution requires IN_RAM storage")
+    if cache_option == "PATH" and not cache_path:
+        raise ValueError("Choose a cache directory for PATH storage")
     return model

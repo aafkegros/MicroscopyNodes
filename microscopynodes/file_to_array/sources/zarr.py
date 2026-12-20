@@ -60,11 +60,11 @@ class ZarrLoader:
         return _dask_array(array, axes_order or getattr(array.metadata, "dimension_names", None) or ())
 
     def native_options(self, input_file, axes_order=None, unit=None, metadata=None):
-        from ...data_model import DatasetModel
+        from ..arrays import SourceLevel
 
         metadata = metadata or self.metadata(input_file)
         return [
-            DatasetModel.from_array(
+            SourceLevel.from_array(
                 _dask_array(option["array"], axes_order or metadata["axes_order"]),
                 name=f"{Path(str(input_file)).name}:{option['path']}",
                 source=input_file,

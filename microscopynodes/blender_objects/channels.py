@@ -85,9 +85,18 @@ class _Channel:
             if node.name.startswith("IMPORT_ch_id") and "_MiN_bundle_socket" not in node:
                 if bundle.get("channel_" + node.name.removeprefix("IMPORT_")) == self.name:
                     return node
-        branch = self._branch
-        if branch and (key := branch[2].get("_MiN_import_id")):
-            return find_import_node(tree, key)
+        # Scripted outputs have no stored source association. Follow only
+        # direct links and reroutes, never guess through a processing node.
+        socket = self._input
+        seen = set()
+        while socket.is_linked:
+            node = socket.links[0].from_node
+            if node.type != "REROUTE":
+                return node if node in self._representation.import_nodes else None
+            if node in seen:
+                break
+            seen.add(node)
+            socket = node.inputs[0]
         return None
 
     @property

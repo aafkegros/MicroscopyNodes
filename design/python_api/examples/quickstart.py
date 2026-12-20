@@ -25,7 +25,7 @@ with micn.Dataset().volume() as volume:
     source = micn.Source(image[1], name="Signal")
     signal = volume.import_grid(source)
     volume.add_channel(
-        "Signal", grid=signal.o.grid, source=source,
+        "Signal", grid=signal.o.grid,
         shader=micn.VolumeShader(colormap="inferno"),
     )
 
@@ -44,5 +44,6 @@ def convenient(path: str) -> micn.Dataset:
 
 def native(path: str) -> micn.Dataset:
     model = micn.DatasetModel.from_file(path)
-    print(model.channels[0].data.source_axes_order)
+    for name, source in model.sources.items():
+        print(name, source.source_axes_order)
     return micn.load(model)

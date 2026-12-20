@@ -7,7 +7,7 @@ from cmap import Colormap
 import microscopynodes
 from databpy import named_attribute
 from microscopynodes.blender_state import Dataset, Scene
-from microscopynodes.data_model import SourceModel, DatasetModel
+from microscopynodes.data_model import ChannelModel, DatasetModel
 from microscopynodes.handle_blender_structs.node_handling import get_modifier_input_socket
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
@@ -21,9 +21,8 @@ def _set_import_scale(scale_name):
 def _make_channel(name="Channel 0", affine=None):
     if affine is None:
         affine = np.eye(4).tolist()
-    channel = SourceModel(
-        cache_path="/tmp/example",
-        data={
+    channel = ChannelModel(
+        source={
             "dataset_resolution": 0,
             "ix": 0,
             "axes_order": "xyz",

@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ..data_model import DatasetModel
+from ..data_model import ImportBatch
 
 
 class LocalFileProcess:
@@ -58,7 +58,7 @@ class LocalFileProcess:
         if returncode != 0:
             raise RuntimeError(self.error())
         self._close_log()
-        return DatasetModel.model_validate_json(
+        return ImportBatch.model_validate_json(
             (self.job_dir / "result.json").read_text(encoding="utf-8")
         )
 

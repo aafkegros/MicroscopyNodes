@@ -18,7 +18,7 @@ def _json_safe(value):
 
 
 class ChannelImportModel(BaseModel):
-    """Node inputs and display metadata for one representation of a channel."""
+    """Node inputs and display metadata for a grid or a label mesh."""
     constructors: List[Dict[str, Any]] = Field(default_factory=list)
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
@@ -29,15 +29,6 @@ class ChannelImportModel(BaseModel):
     @field_serializer("metadata", when_used="json")
     def serialize_metadata(self, metadata):
         return _json_safe(metadata)
-
-
-class GeneratedImportsModel(BaseModel):
-    volume: ChannelImportModel = Field(default_factory=ChannelImportModel)
-    surface: ChannelImportModel = Field(default_factory=ChannelImportModel)
-    labelmask: ChannelImportModel = Field(default_factory=ChannelImportModel)
-
-    def for_type(self, min_type):
-        return getattr(self, min_type.name.lower())
 
 
 def write_mask(cache_path, mask):

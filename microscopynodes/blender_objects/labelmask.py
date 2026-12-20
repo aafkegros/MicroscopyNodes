@@ -16,7 +16,7 @@ class LabelmaskObject(MeshChannelObject):
 
     def init_channel_shader(self, mat, ch):
         super().init_channel_shader(mat, ch)
-        metadata = ch.import_for(self.min_type).metadata
+        metadata = ch.metadata
         nodes = mat.node_tree.nodes
         y_offset = -self.shader_y_step * ch.slot
         frame = nodes[f"[frame_{ch.identifier}]"]
@@ -33,9 +33,11 @@ class LabelmaskObject(MeshChannelObject):
             remap.node.parent = frame
             tree.link(remap.o.fac, color_lut.inputs[0])
 
-    def update_material(self, branch, ch):
-        super().update_material(branch, ch)
-        metadata = ch.import_for(self.min_type).metadata
+    def update_material(self, branch, ch, viz):
+        super().update_material(branch, ch, viz)
+        if "label_mesh" not in ch.products:
+            return
+        metadata = ch.products["label_mesh"].metadata
         try:
             remap = branch._node("remap_oid")
         except KeyError:

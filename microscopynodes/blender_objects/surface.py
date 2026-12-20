@@ -25,7 +25,7 @@ class SurfaceObject(_GridImport, MeshChannelObject):
         threshold_socket.max_value = 1.001
         threshold_socket.attribute_domain = 'POINT'
 
-        set_modifier_input_socket(self.gn_mod, threshold_socket, ch.import_for(self.min_type).metadata['threshold'])
+        set_modifier_input_socket(self.gn_mod, threshold_socket, ch.products["grid"].metadata['threshold'])
         threshold = group_input_output_for_socket(nodes.get('Group Input'), threshold_socket)
 
         with TreeBuilder.geometry(self.node_group, arrange=None, split_inputs=False):

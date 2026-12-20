@@ -4,7 +4,7 @@ from collections.abc import Sequence
 import numpy as np
 from cmap import Colormap
 
-from ..data_model import ChannelDataModel, ChannelVizModel, Contrast, DatasetModel, Palette, PerChannel
+from ..data_model import SourceModel, ChannelVizModel, Contrast, DatasetModel, Palette, PerChannel
 
 
 def spatial_affine(
@@ -21,7 +21,7 @@ def spatial_affine(
 
     sizes = xyz(scale, "scale") if scale is not None else dict.fromkeys(spatial, 1.0)
     xy = (sizes["x"], sizes["y"])
-    result = ChannelDataModel.affine_from_pixel_size(
+    result = SourceModel.affine_from_pixel_size(
         (*xy, sizes["z"]) if "z" in sizes else xy, axes_order=axes,
     )
     if translate is not None:

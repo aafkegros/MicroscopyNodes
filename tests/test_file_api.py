@@ -38,7 +38,7 @@ def test_open_ram(source, resolution, monkeypatch):
     assert not scene.scene.MiN_input_file
     if resolution is not None:
         scene.import_scale = "MICROMETER_SCALE"
-    monkeypatch.setattr("microscopynodes.blender_state.in_memory.read_options",
+    monkeypatch.setattr("microscopynodes.blender_state.in_memory.read_source_options",
                         lambda *args, **kw: pytest.fail("Rediscovered file levels"))
     ds = min.open(source, resolution=resolution)
     assert isinstance(ds, min.Dataset)
@@ -125,7 +125,10 @@ def test_script_edits_are_validated_on_load(source):
     ds = min.load(model)
     prepared = streams.stream_for_holder(ds.holder.object).channels[0].channel
     assert prepared.data.affine[0][3] == 15.0
-    assert prepared.viz.cmap.name.endswith("viridis")
+    assert not hasattr(prepared, "viz")
+    from cmap import Colormap
+    ramp = ds.volume.bundle["DNA"].shader.colormap
+    np.testing.assert_allclose(ramp.lut(2), Colormap("viridis").lut(2), atol=1e-4)
     assert ds.surface.bundle["DNA"].source == ds.volume.bundle["DNA"].source
     assert channel.viz.cmap == "viridis"
 
