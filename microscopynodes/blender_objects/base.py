@@ -9,6 +9,7 @@ from nodebpy import TreeBuilder, geometry as g, shader as s
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
 from .editing import _EditSession, _edit_representation
 from .styles import Output
+from .channel_inputs import sort_panels
 from ..data_model import MeshShader, VolumeShader, default_colormap
 from .channels import MeshChannel, VolumeChannel, find_import_node, set_included
 from ..handle_blender_structs.node_handling import (
@@ -146,6 +147,10 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
             socket.name: self._channel_type(self, socket.identifier)
             for socket in combine.inputs if socket.bl_idname != "NodeSocketVirtual"
         } if combine else {})
+
+    def sort_channel_inputs(self) -> None:
+        """Match modifier panels to current channel names and bundle order."""
+        sort_panels(self)
 
     shader_count = 10
     gn_frame_label = None
@@ -308,6 +313,7 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
                 slicer = self.node_group.nodes.get("SLICE_CUBE_" + ch.identifier)
                 if slicer and slicer.inputs["Object"].default_value is None:
                     slicer.inputs["Object"].default_value = slice_cube
+        self.sort_channel_inputs()
         if not append:
             self.set_holder(holder.object)
         if channels and update_settings:
@@ -356,6 +362,7 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         self.set_channel_capacity(dataset_model)
         for ch, viz in channels:
             self.update_ch_settings(ch, viz)
+        self.sort_channel_inputs()
         if any(getattr(viz, self.min_type.name.lower()) for _, viz in channels):
             self.object.rotation_euler = (0.0, 0.0, 0.0)
             self.object.scale = (1.0, 1.0, 1.0)
@@ -532,7 +539,7 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         self.node_tree.links.new(source, anchor.inputs[0])
         result = self.process_import(ch, anchor.outputs[0], node.location.x, node.location.y - 100)
         output = Output(viz.name, ch.identifier, ch.slot, self._default_shader(viz), metadata)
-        self.publish(output, result, node)
+        return self.publish(output, result, node)
 
     def next_channel_location(self, in_node, join_node):
         min_y_loc = in_node.location[1] + 300

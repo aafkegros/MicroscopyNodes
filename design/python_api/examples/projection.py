@@ -36,7 +36,10 @@ with ds.surface() as surface:
     # Reuse the signal palette on the projected mesh.
     style = model.channels[1].viz.mesh_shader
     style.attribute = "signal_mean"
-    surface.replace_channel(
+    nucleus = surface.replace_channel(
         "Nucleus", mesh=projected.o.mesh,
         shader=style,
     )
+    # Keep the original threshold and add two controls to the same modifier panel.
+    nucleus.expose_input("Distance", projected.i.distance, min_value=0.)
+    nucleus.expose_input("Samples", projected.i.samples, min_value=1)

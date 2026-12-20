@@ -7,6 +7,7 @@ from ..data_model import (
 from ..blender_state.sources import ImportedSource
 from ..blender_state import Dataset, Scene
 from ..blender_objects.base import MeshChannelObject as MeshRepresentation
+from ..blender_objects.channel_inputs import ChannelInput
 from ..blender_objects.channels import MeshChannel, VolumeChannel
 from ..blender_objects.labelmask import LabelmaskObject as Labelmask
 from ..blender_objects.surface import SurfaceObject as Surface
@@ -17,6 +18,6 @@ __all__ = [
     "Source", "add_image", "add_labels", "load", "open",
     "ChannelModel", "ChannelVizModel", "Contrast", "DatasetModel", "PerChannel",
     "SceneModel", "SourceModel", "ImportedSource", "Dataset", "Scene", "Labelmask", "Surface", "Volume",
-    "MeshRepresentation", "MeshChannel", "VolumeChannel", "MeshBranch", "VolumeBranch",
+    "ChannelInput", "MeshRepresentation", "MeshChannel", "VolumeChannel", "MeshBranch", "VolumeBranch",
     "MeshShader", "VolumeShader",
 ]

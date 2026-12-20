@@ -1,10 +1,9 @@
-import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import FloatSocket, FloatSocketGrid
+from nodebpy.builder import FloatSocketGrid
 
 from .editing import _GridImport
 from .base import MeshChannelObject
-from ..handle_blender_structs.node_handling import get_socket, group_input_output_for_socket, new_socket, set_modifier_input_socket
+from ..handle_blender_structs.node_handling import get_socket
 from ..handle_blender_structs.min_keys import min_keys
 
 
@@ -19,21 +18,17 @@ class SurfaceObject(_GridImport, MeshChannelObject):
         return
 
     def process_import(self, ch, masked_grid, x, y):
-        nodes = self.node_group.nodes
-        threshold_socket = new_socket(self.node_group, ch, 'NodeSocketFloat', min_type='THRESHOLD')
-        threshold_socket.min_value = 0.0
-        threshold_socket.max_value = 1.001
-        threshold_socket.attribute_domain = 'POINT'
-
-        set_modifier_input_socket(self.gn_mod, threshold_socket, ch.products["grid"].metadata['threshold'])
-        threshold = group_input_output_for_socket(nodes.get('Group Input'), threshold_socket)
-
         with TreeBuilder.geometry(self.node_group, arrange=None, split_inputs=False):
-            mesher = g.GridToMesh(grid=FloatSocketGrid(masked_grid), threshold=FloatSocket(threshold))
+            mesher = g.GridToMesh(grid=FloatSocketGrid(masked_grid), threshold=ch.products["grid"].metadata["threshold"])
             mesher.node.name = f"GRID_TO_MESH_{ch.identifier}"
             mesher.node.location = (x + 750, y)
         self.frame_gn_nodes([mesher.node])
         return mesher.o.mesh.socket
+
+    def add_ch_to_gn(self, ch, viz, metadata):
+        channel = super().add_ch_to_gn(ch, viz, metadata)
+        channel.expose_input("Threshold", channel.mesh.node.inputs["Threshold"], min_value=0., max_value=1.001)
+        return channel
 
     def update_gn(self, ch):
         for i in range(4):

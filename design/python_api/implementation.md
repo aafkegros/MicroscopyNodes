@@ -65,9 +65,15 @@ The GUI and convenience loaders choose the default visualizations. `build_reques
 
 `apply_import` passes the batch and display settings separately to `Dataset.update_dataset`. Default builders select the relevant channels and publish their sockets with typed shader settings. An editing session binds data to the nodes the script created and leaves publication to the script. The default color follows the new channel’s position in the bundle, including after shader rewiring.
 
+### Channel controls
+
+[Channel inputs](../../microscopynodes/blender_objects/channel_inputs.py) associate a bundle socket identifier with a Blender interface panel identifier on the bundle node. The panel contains the actual interface sockets. The live wrapper resolves values on the modifier by socket identifier. It stores no copies of socket names, values, links or animation. Default surfaces and scripts use the same `expose_input` method. Existing flat threshold and Include inputs remain readable in older scenes.
+
+`sort_channel_inputs()` matches the managed panels to bundle order and names in place. Include controls the underlying import instance. Threshold controls Grid to Mesh. The [targeted checks](../../tests/test_channel_inputs.py) cover scripted and default controls, RAM, animation, ordering and reopening saved files.
+
 ### Next object refactor
 
-The current API still exposes volume, surface and label mask objects. The next step is a common multichannel object with default tree builders for the GUI and convenience loaders. Keep grid and mesh publication and their shader types separate. Let channels group and order exposed modifier controls while preserving Blender socket identifiers. The default builders can assume one output per selected source in a tree. Include remains a control on the import node and the threshold belongs to Grid to Mesh.
+The current API still exposes volume, surface and label mask objects. The next step is a common multichannel object with default tree builders for the GUI and convenience loaders. Keep grid and mesh publication and their shader types separate. Reuse channel controls for exposed modifier inputs. The default builders can assume one output per selected source in a tree. Include remains a control on the import node and the threshold belongs to Grid to Mesh.
 
 Use the default node names and existing socket bindings for GUI updates. A custom tree that removes those conventions can fall outside GUI support. Avoid adding a recipe registry or rebuilding a custom tree on reload. Masked file reload already evaluates the default volume bundle in the [GUI operation](../../microscopynodes/ui/gui_to_data_model.py) and restores the original output link.
 

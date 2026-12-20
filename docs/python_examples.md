@@ -64,7 +64,7 @@ Split a signal and replace the inside branch without losing its shader.
 
 ## Project onto a surface
 
-Sample a grid across objects and color the surface using the resulting attribute.
+Sample a grid across objects and color the surface using the resulting attribute. Adjust Distance and Samples next to Threshold in the Nucleus modifier panel.
 
 ```python
 --8<-- "design/python_api/examples/projection.py"

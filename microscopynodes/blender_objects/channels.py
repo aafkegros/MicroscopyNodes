@@ -1,11 +1,15 @@
 """Live views of Blender bundle inputs. No source model is required."""
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import bpy
-from nodebpy.builder import FloatSocketGrid, GeometrySocket
+from nodebpy.builder import FloatSocketGrid, GeometrySocket, Socket
 
 from ..handle_blender_structs.node_handling import modifier_input
+from .channel_inputs import (
+    ChannelInput, ChannelInputs, expose_input, input_panel, is_animated, managed_input, remove_input,
+)
 from .styles import MeshBranch, VolumeBranch
 
 if TYPE_CHECKING:
@@ -30,8 +34,10 @@ def inclusion_control(modifier, node):
     if source.node.type == "GROUP_INPUT":
         interface = next((item for item in modifier.node_group.interface.items_tree
                           if item.identifier == source.identifier), None)
-        if interface and getattr(interface, "default_attribute_name", "").endswith("_SWITCH_]"):
-            return modifier_input(modifier, interface), "value"
+        if interface and interface.socket_type == "NodeSocketBool" and managed_input(modifier.node_group, interface):
+            control = modifier_input(modifier, interface)
+            if control.type == "VALUE":
+                return control, "value"
     return None
 
 
@@ -41,15 +47,8 @@ def set_included(obj, node, value):
     if control is None:
         return
     owner, prop = control
-    animation = owner.id_data.animation_data
-    if animation:
-        from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
-
-        path = owner.path_from_id(prop)
-        bag = animdata_get_channelbag_for_assigned_slot(animation)
-        if animation.drivers.find(path) or (bag and bag.fcurves.find(path)):
-            return
-    setattr(owner, prop, value)
+    if not is_animated(owner, prop):
+        setattr(owner, prop, value)
 
 
 @dataclass
@@ -72,6 +71,24 @@ class _Channel:
     @property
     def identifier(self) -> str:
         return f"{self._representation.min_type.name.lower()}:{self._socket_id}"
+
+    @property
+    def inputs(self) -> Mapping[str, ChannelInput]:
+        """Modifier controls in this channel’s panel, read directly from Blender."""
+        return ChannelInputs(self)
+
+    @property
+    def input_panel(self) -> bpy.types.NodeTreeInterfacePanel | None:
+        return input_panel(self)
+
+    def expose_input(self, name: str, socket: Socket | bpy.types.NodeSocket, *,
+                     min_value: float | None = None, max_value: float | None = None) -> ChannelInput:
+        """Expose a free node input, retaining its current value and any existing control."""
+        return expose_input(self, name, socket, min_value, max_value)
+
+    def remove_input(self, name: str) -> None:
+        """Return a single unanimated modifier control to a constant node value."""
+        remove_input(self, name)
 
     @property
     def import_node(self) -> bpy.types.Node | None:

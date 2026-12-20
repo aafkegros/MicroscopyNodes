@@ -121,4 +121,30 @@ The editor prepares new imports together on successful exit. Only bound import n
 
 Use `replace_channel` to change geometry while retaining the channel’s identity and shader. Use `target.shader.apply(channel.shader.copy())` to copy managed settings between compatible branches. Each representation shares one material. Direct bpy edits are live, and a copied style is independent of later edits.
 
+## Expose a modifier control
+
+Each channel can group modifier controls in a panel named after the bundle entry. The default surface builder exposes **Threshold** this way. You can expose a nodebpy input or a Blender node input in the same tree.
+
+```python
+from nodebpy import geometry as g
+
+with ds.surface() as surface:
+    raw = surface.import_grid(ds.sources["Signal"])
+    mesher = g.GridToMesh(grid=raw.o.grid, threshold=.25)
+    cells = surface.add_channel("Cells", mesh=mesher.o.mesh)
+    cells.expose_input("Threshold", mesher.i.threshold, min_value=0., max_value=1.)
+    cells.expose_input("Include", raw.i.include)
+
+threshold = cells.inputs["Threshold"]
+threshold.keyframe_insert(frame=1)
+threshold.value = .6
+threshold.keyframe_insert(frame=40)
+```
+
+Include controls the import node and affects every downstream use of that grid. RAM streaming follows the evaluated control. Leave it on the node when you don't need it in the modifier.
+
+`cells.inputs` reads Blender’s current panel and modifier values. Use `threshold.socket` for the interface socket and `threshold.modifier_input` for direct access to Blender's value and animation methods. Calling `expose_input` again with the same name and target reuses the control. It refuses to overwrite a different link, driver or animation.
+
+`cells.remove_input("Include")` restores the current constant on the node. Removal refuses animated, driven or shared controls. After manually reordering or renaming bundle entries, call `surface.sort_channel_inputs()` to match their panels without recreating sockets. The default builders do this automatically.
+
 The package ships inline type information via `py.typed`. See [complete scripts](python_examples.md) for nodebpy editing and [Python node groups](node_reference.md) for typed sockets.

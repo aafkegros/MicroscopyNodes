@@ -1,11 +1,11 @@
 """Live Blender handles. Graph operations require an active editing context."""
 from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
-from typing import Literal, Self
+from typing import Any, Literal, Self
 from numpy import ndarray
 from bpy.types import Scene as BlenderScene
-from bpy.types import GeometryNodeTree, Material, Node, Object
-from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
+from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
+from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
 from .nodes.geometry import ImportMicroscopyVolume
 from .models import Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
@@ -37,7 +37,24 @@ class Holder(ObjectHandle):
     @property
     def dataset_extents(self) -> ndarray: ...
 
+class ChannelInput:
+    """Live Geometry Nodes modifier input, resolved by socket identifier."""
+    identifier: str
+    @property
+    def socket(self) -> NodeTreeInterfaceSocket: ...
+    @property
+    def modifier_input(self) -> Any: ...
+    value: Any
+    def keyframe_insert(self, *, frame: float) -> bool: ...
+
 class _Channel:
+    @property
+    def inputs(self) -> Mapping[str, ChannelInput]: ...
+    @property
+    def input_panel(self) -> NodeTreeInterfacePanel | None: ...
+    def remove_input(self, name: str) -> None: ...
+    def expose_input(self, name: str, socket: Socket | NodeSocket, *,
+                     min_value: float | None = None, max_value: float | None = None) -> ChannelInput: ...
     @property
     def import_node(self) -> Node | None: ...
     @property
@@ -85,6 +102,7 @@ class _Representation(ObjectHandle):
     def edit(self) -> AbstractContextManager[Self]: ...
     @property
     def dataset(self) -> Dataset: ...
+    def sort_channel_inputs(self) -> None: ...
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         """Read a published named grid into this tree in holder space."""
         ...

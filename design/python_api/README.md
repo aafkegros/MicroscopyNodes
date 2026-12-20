@@ -110,7 +110,7 @@ with ds.volume() as volume:
 ds.volume.bundle["Outside"].visible = False
 ```
 
-The editor creates its representation on entry. On successful exit it prepares the new grids together and places the holder and helpers. You can now reuse `ds.sources["Signal"]` in another editor. To read metadata for a multichannel file once, use `model = micn.DatasetModel.from_file(path)` and pass individual `model.channels[i]` to `import_grid`. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
+The editor creates its representation on entry. On successful exit it prepares the new grids together and places the holder and helpers. You can now reuse `ds.sources["Signal"]` in another editor. To read metadata for a multichannel file once, use `model = micn.DatasetModel.from_file(path)` and pass individual sources such as `model.sources["Signal"]` to `import_grid`. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
 
 **Two independent controls** govern what is drawn and what is read.
 
@@ -118,6 +118,12 @@ The editor creates its representation on entry. On successful exit it prepares t
 - `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. An included duplicate keeps the shared buffer active even if it is disconnected. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
 
 Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. A handle from `Dataset.from_holder` can publish and replace derived outputs or reuse an unambiguous existing file binding.
+
+### Channel controls
+
+`channel.expose_input("Distance", projected.i.distance, min_value=0.)` creates a Geometry Nodes modifier input and connects it to the node. The [projection example](examples/projection.py) exposes distance and sample count alongside the existing surface threshold. Read or keyframe the modifier through `channel.inputs["Distance"]`. Use `channel.remove_input("Distance")` to return a constant to the node.
+
+The default Include socket stays on the import node. Exposing it as a modifier control keeps RAM streaming connected to the same input. A shader’s visibility remains independent of this setting.
 
 ### Build a shader group
 

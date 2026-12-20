@@ -137,8 +137,7 @@ MIN_SOCKET_TYPES = {
 # Specific for channel objects, so should move this code there at some point
 
 def new_socket(node_group, ch, type, min_type, internal_append="", ix=None):
-    node_group.interface.new_socket(name="socket name not set", in_out="INPUT",socket_type=type)
-    socket = node_group.interface.items_tree[-1]
+    socket = node_group.interface.new_socket(name="socket name not set", in_out="INPUT", socket_type=type)
 
     internalname = f"{ch.identifier}_{min_type}_{internal_append}"
     socket.default_attribute_name = f"[{internalname}]"
