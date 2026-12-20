@@ -188,6 +188,7 @@ ds = micn.load(model)  # Nucleus now has both volume and surface outputs.
 | [Masking](examples/masking.py) | Two source imports and two independently styled derived channels |
 | [Projection](examples/projection.py) | A named grid crossing into a surface tree, then a named mesh attribute crossing into shading |
 | [Shading](examples/shading.py) | Edit controls, insert a node and replace a single shader output |
+| [Shader paths](examples/shader_paths.py) | Build shaders from intensity sockets in a channel edit and a standalone material |
 | [Animation](examples/animation.py) | Use bpy for an orthographic camera and holder keyframes |
 | [Processed overlay](examples/processed.py) | Compare a noisy array with a NumPy or optional scikit-image filter |
 | [File graph](examples/file_graph.py) | Mask two generated TIFFs or provide your own files |

@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 def _node_reference(package, alias):
-    """Render the public node classes without importing Blender during a docs build."""
+    """Render public groups, functions and result types without importing Blender during a docs build."""
     namespace = ast.parse((package / "__init__.py").read_text(encoding="utf-8"))
     modules = {
         item.name: statement.module
@@ -16,8 +16,26 @@ def _node_reference(package, alias):
     for name in exports:
         path = package.joinpath(*modules[name].split(".")).with_suffix(".py")
         module = ast.parse(path.read_text(encoding="utf-8"))
-        group = next(cls for cls in module.body if isinstance(cls, ast.ClassDef) and cls.name == name)
+        group = next(stmt for stmt in module.body if getattr(stmt, "name", None) == name)
+        if isinstance(group, ast.FunctionDef):
+            sections.extend([
+                f"### {name}", ast.get_docstring(group),
+                f"```text\n{alias}.{name}({ast.unparse(group.args)}) -> {ast.unparse(group.returns)}\n```",
+            ])
+            continue
         members = {stmt.name: stmt for stmt in group.body if isinstance(stmt, (ast.ClassDef, ast.FunctionDef))}
+        if "__init__" not in members:
+            fields = [
+                f"`.{ast.unparse(field.target)}` (`{ast.unparse(field.annotation)}`)"
+                for field in group.body if isinstance(field, ast.AnnAssign)
+            ]
+            fields.extend(
+                f"`.{method.name}` (`{ast.unparse(method.returns)}`)"
+                for method in members.values() if isinstance(method, ast.FunctionDef)
+                and any(ast.unparse(d) == "property" for d in method.decorator_list)
+            )
+            sections.extend([f"### {name}", ast.get_docstring(group), ", ".join(fields)])
+            continue
         args = members["__init__"].args
         args.args.pop(0)  # self
         display_name = next(ast.literal_eval(stmt.value) for stmt in group.body

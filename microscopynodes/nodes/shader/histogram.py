@@ -1,10 +1,13 @@
 """Non-interactive histogram displays for microscopy shader trees."""
+from contextlib import nullcontext
+
 import bpy
+from numpy.typing import ArrayLike
 import numpy as np
 from nodebpy import TreeBuilder, shader as s
 
 
-def set_histogram(node: bpy.types.ShaderNodeFloatCurve, histogram):
+def set_histogram(node: bpy.types.ShaderNodeFloatCurve, histogram: ArrayLike) -> None:
     """Update the curve in place so layout, user links and node identity survive."""
     values = np.asarray(histogram, dtype=float).ravel()
     if values.size > 150:
@@ -28,9 +31,15 @@ def set_histogram(node: bpy.types.ShaderNodeFloatCurve, histogram):
     node.mapping.update()
 
 
-def draw_histogram(tree: bpy.types.ShaderNodeTree, histogram, *, location=(0, 0), width=1000):
-    """Add one display node without rearranging the surrounding graph."""
-    with TreeBuilder.shader(tree, clear=False, arrange=None, split_inputs=False):
+def draw_histogram(
+    histogram: ArrayLike, *, tree: bpy.types.ShaderNodeTree | None = None,
+    location: tuple[float, float] = (0, 0), width: float = 1000,
+) -> bpy.types.ShaderNodeFloatCurve:
+    """Draw bin counts in the active shader builder or append to an explicit tree."""
+    context = nullcontext() if tree is None else TreeBuilder.shader(
+        tree, clear=False, arrange=None, split_inputs=False,
+    )
+    with context:
         node = s.FloatCurve().node
     node.location = location
     node.width = width

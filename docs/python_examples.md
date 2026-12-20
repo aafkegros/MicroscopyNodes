@@ -86,6 +86,14 @@ Inspect the shared volume material in the Shader Editor.
 --8<-- "design/python_api/examples/shading.py"
 ```
 
+## Build shaders from sockets
+
+Replace a volume channel’s output, then color an ordinary Blender mesh by vertex height and display its histogram.
+
+```python
+--8<-- "design/python_api/examples/shader_paths.py"
+```
+
 ## Signed intensities
 
 Map zero to the midpoint of a diverging palette. The display range assumes a static full-resolution image. Reapply the range after a data reload.

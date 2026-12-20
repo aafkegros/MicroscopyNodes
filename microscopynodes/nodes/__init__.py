@@ -1,4 +1,6 @@
 """Microscopy groups for use in nodebpy trees."""
+from nodebpy.builder import CustomGeometryGroup
+
 from . import geometry, shader
 
 __all__ = ["geometry", "shader"]
@@ -8,7 +10,8 @@ __all__ = ["geometry", "shader"]
 GEOMETRY_GROUPS = {
     cls._name: cls
     for cls in (getattr(geometry, name) for name in geometry.__all__)
-    if cls not in (geometry.ClipFieldToBox, geometry.PackedVolume)
+    if isinstance(cls, type) and issubclass(cls, CustomGeometryGroup)
+    and cls not in (geometry.ClipFieldToBox, geometry.PackedVolume)
 }
 SHADER_GROUPS = {
     cls._name: cls for cls in (

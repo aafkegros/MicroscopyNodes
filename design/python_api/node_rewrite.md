@@ -45,7 +45,7 @@ The [representation editing session](../../microscopynodes/blender_objects/editi
 
 ### 1. Expose the native classes and type their sockets
 
-The [geometry namespace](../../microscopynodes/nodes/geometry/__init__.py) exports 34 `CustomGeometryGroup` classes. The [shader namespace](../../microscopynodes/nodes/shader/__init__.py) exports nine `CustomShaderGroup` classes.
+The [geometry namespace](../../microscopynodes/nodes/geometry/__init__.py) exports 34 `CustomGeometryGroup` classes. The [shader namespace](../../microscopynodes/nodes/shader/__init__.py) exports nine `CustomShaderGroup` classes alongside typed construction functions and their result types. Only group classes participate in Blender group lookup.
 
 - [MaskGrid](../../microscopynodes/nodes/geometry/masking/mask_grid.py), [ProjectGridToMesh](../../microscopynodes/nodes/geometry/measure/project_grid_to_mesh.py) and the other groups declare typed inputs and outputs on the class. Runtime access uses nodebpy's named and indexed lookup.
 - `import_grid()` returns [ImportMicroscopyVolume](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py). The Blender group is named `Import Microscopy Volume` and retains its socket interface. The separate top-level wrappers and duplicate output stubs have been removed.
@@ -88,7 +88,7 @@ The [geometry library](../../microscopynodes/nodes/geometry/) uses nodebpy class
 
 ### 3. Convert the shader groups
 
-The [shader groups](../../microscopynodes/nodes/shader/) use the same nodebpy construction pattern. The [shader builders](../../microscopynodes/nodes/shader/builders.py) create volume, mesh and labelmask branches inside `TreeBuilder.shader`. Node names, frame membership, channel slots and links are read from Blender.
+The [shader groups](../../microscopynodes/nodes/shader/) use the same nodebpy construction pattern. The public [volume and mesh functions](../../microscopynodes/nodes/shader/paths.py) build from scalar sockets in an active nodebpy context. They return references to the nodes and an unconnected shader socket. The [channel builders](../../microscopynodes/nodes/shader/builders.py) use those functions and supply attribute lookup, label remapping, geometry filtering and managed layout. Node names, frame membership, channel slots and links are read from Blender.
 
 | Special case | Required behavior |
 | --- | --- |
@@ -128,7 +128,7 @@ microscopynodes/
 
 The [node menus](../../microscopynodes/ui/node_menus/) own Blender registration, category ordering, LUT actions and interactive placement. The public node packages contain no UI classes. [Colormap helpers](../../microscopynodes/blender_objects/colormap.py) are shared by the material builders and LUT operators.
 
-The [Python node reference](../../docs/node_reference.md) uses a [MkDocs macro](../../mkdocs_macros.py) to read class signatures, socket annotations and docstrings from the exported groups. This works without importing Blender. To add a group, define it in a snake_case module, import it in the public package and add its name to `__all__`. Add it to the relevant menu category if it should be available from Blender's Add menu.
+The [Python node reference](../../docs/node_reference.md) uses a [MkDocs macro](../../mkdocs_macros.py) to read group and function signatures, socket annotations, result fields and docstrings from the exported symbols. This works without importing Blender. To add a group, define it in a snake_case module, import it in the public package and add its name to `__all__`. Add it to the relevant menu category if it should be available from Blender's Add menu.
 
 ## Targeted acceptance checks
 

@@ -28,8 +28,8 @@ class VolumeObject(_GridImport, ChannelObject[VolumeChannel]):
                         shader: VolumeShader | None = None) -> VolumeChannel:
         return self._editing.replace(name, grid, shader)
 
-    def build_shader(self, frame, name, identifier, slot, metadata):
-        return volume_branch(frame, name=name, identifier=identifier, slot=slot,
+    def build_shader(self, frame, name, identifier, slot, metadata, style):
+        return volume_branch(frame, name=name, identifier=identifier, slot=slot, style=style,
                              low=metadata.get("threshold", 0.), high=metadata.get("threshold_upper", 1.),
                              histogram=metadata.get("histogram"))
 

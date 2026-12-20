@@ -123,6 +123,30 @@ In scripts, `add_channel()` requires `grid=` for volumes or `mesh=` for surfaces
 
 Use `replace_channel` to change geometry while retaining the channel’s identity and shader. Use `target.shader.apply(channel.shader.copy())` to copy managed settings between compatible branches. Each representation shares one material. Direct bpy edits are live, and a copied style is independent of later edits.
 
+## Build a shader from sockets
+
+Use `micn.nodes.shader` in a channel edit or any active `TreeBuilder.shader` context. The functions build nodes in that tree. You choose where to connect the resulting shader.
+
+```python
+ms = micn.nodes.shader
+
+with channel.shader.edit() as edit:
+    result = ms.volume_shader(
+        intensity=edit.intensity, colormap="coolwarm",
+        contrast_limits=[(0., 0.), (.45, .5), (1., 1.)],
+        alpha_limits=(.1, .9), opacity=.6, emission=False,
+    )
+    edit.output = result.shader
+```
+
+The contrast curve maps normalized intensity to a position on the colormap. The alpha ramp uses the original intensity independently. Choose `alpha_mode="Constant Alpha"` for constant transparency. The returned `VolumeShaderNodes` exposes `contrast`, `alpha_ramp`, `volume_alpha`, `color_lut` and `shading` as nodebpy nodes. For example, `result.color_lut.node.color_ramp` is the live Blender ramp.
+
+For a mesh, feed a scalar such as a projected signal into `ms.mesh_shader(intensity, colormap="viridis")`. The returned `MeshShaderNodes` exposes `color_lut`, `principled` and the `shader` output. Assigning that output in a mesh channel edit retains the channel’s geometry filter.
+
+Replacing an output keeps the original nodes in the material. The channel’s standard controls still target those original nodes. Use the returned handles to edit a custom path. To change only the existing style, use `channel.shader.apply(micn.VolumeShader(...))` or the corresponding `MeshShader`.
+
+To display a histogram, pass bin counts to `ms.draw_histogram(counts)` in a shader context or supply `tree=material.node_tree` outside it. Use `ms.set_histogram(display, counts)` to update the returned Blender Float Curve in place. See the [complete Blender example](python_examples.md#build-shaders-from-sockets).
+
 ## Expose a modifier control
 
 Each channel can group modifier controls in a panel named after the bundle entry. The default surface builder exposes **Threshold** this way. You can expose a nodebpy input or a Blender node input in the same tree.

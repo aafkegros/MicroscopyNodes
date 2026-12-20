@@ -2,9 +2,11 @@
 import bpy
 import numpy as np
 import pytest
-from nodebpy import geometry as g, shader as s
+from nodebpy import TreeBuilder, geometry as g, shader as s
+from nodebpy.builder import ShaderSocket
 
 import microscopynodes as micn
+from microscopynodes.nodes import shader as ms
 from .test_dataset_state import sources
 
 
@@ -162,8 +164,6 @@ def test_gui_empty_channel(sources):
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
 def test_display_samples(example, tmp_path, storage):
-    from nodebpy import TreeBuilder
-
     intensity = example("intensity", main=False)
     colors = example("rgb", main=False)
     diverging, unit_display_range = intensity["diverging"], intensity["unit_display_range"]
@@ -250,3 +250,82 @@ def test_explicit_viz_shaders(sources):
         mesh.shader.principled.inputs["Emission Strength"].default_value = 2.
         assert mesh.shader.copy().emission is None
         assert mesh.source is None
+
+
+def test_standalone_shader_paths(sources):
+    material = bpy.data.materials.new("Standalone shaders")
+    material.use_nodes = True
+    tree = material.node_tree
+    stops = [(0., 0.), (.4, .75), (1., 1.)]
+    with TreeBuilder.shader(tree, clear=True, arrange=None):
+        intensity = s.Attribute(attribute_name="density").o.factor
+        volume = ms.volume_shader(
+            intensity, colormap="coolwarm", contrast_limits=stops, alpha_limits=(.2, .8),
+            emission=False, opacity=.35, alpha_mode="Constant Alpha",
+        )
+        mesh = ms.mesh_shader(intensity, colormap="magma", emission=False)
+        assert isinstance(volume, ms.VolumeShaderNodes) and isinstance(mesh, ms.MeshShaderNodes)
+        for path in (volume, mesh):
+            assert isinstance(path.shader, ShaderSocket) and not path.shader.socket.is_linked
+        display = ms.draw_histogram(np.array([1, 2, 0]))
+        output = s.MaterialOutput(surface=mesh.shader, volume=volume.shader)
+    assert output.node.inputs["Volume"].links[0].from_node == volume.shading.node
+    assert output.node.inputs["Surface"].links[0].from_node == mesh.principled.node
+    assert volume.contrast.i.factor.socket.links[0].from_socket == intensity.socket
+    assert volume.alpha_ramp.i.factor.socket.links[0].from_socket == intensity.socket
+    assert mesh.color_lut.i.factor.socket.links[0].from_socket == intensity.socket
+    assert mesh.principled.i.emission_strength.socket.default_value == 0.
+    assert volume.shading.i.emission_scattering.socket.default_value == 1.
+    assert volume.volume_alpha.i.alpha_multiplier.socket.default_value == pytest.approx(3.5)
+    assert volume.volume_alpha.i.alpha_mode.socket.default_value == "Constant Alpha"
+    np.testing.assert_allclose([(e.position, e.color[3]) for e in volume.contrast.node.color_ramp.elements], stops)
+    np.testing.assert_allclose([e.position for e in volume.alpha_ramp.node.color_ramp.elements], [.2, .8])
+    assert len(volume.color_lut.node.color_ramp.elements) > 2
+    assert not any(n.type == "FRAME" or n.name == "Add Shaders" for n in tree.nodes)
+    ms.set_histogram(display, [0, 1])
+    assert display.id_data == tree and len(display.mapping.curves[0].points) == 4
+
+
+def test_shader_paths_in_channel_edits(sources):
+    ds = pair()
+    a, b = ds.volume.bundle.values()
+    other = b.shader.microscopy_shading
+    frame, slot = a.shader.frame, a.shader.slot
+    a.visible = False
+    with a.shader.edit() as edit:
+        replacement = ms.volume_shader(edit.intensity, colormap="coolwarm", opacity=.2)
+        edit.output = replacement.shader
+    assert a.shader.frame == frame and a.shader.slot == slot and not a.visible
+    assert replacement.shading.node.parent == frame
+    with a.shader.edit() as edit:
+        assert edit.output.socket == replacement.shader.socket
+    assert b.shader.microscopy_shading == other
+
+    with ds.surface() as surface:
+        channel = surface.add_channel("Cells", mesh=g.Cube().o.mesh)
+    mask = channel.shader.filter
+    with channel.shader.edit() as edit:
+        mesh = ms.mesh_shader(s.Attribute(attribute_name="signal").o.factor, colormap="viridis")
+        edit.output = mesh.shader
+    assert channel.shader.filter == mask
+    assert mask.inputs["Shader"].links[0].from_node == mesh.principled.node
+    assert mask.inputs["Attribute"].links[0].from_node == channel.shader.attribute
+
+
+def test_invalid_volume_controls_preserve_graph(sources):
+    branch = pair().volume.bundle["A"].shader
+    nodes = set(branch.node_tree.nodes)
+    for kwargs in ({"opacity": -1}, {"contrast_limits": (.9, .1)}, {"alpha_mode": "unknown"}):
+        with pytest.raises(ValueError):
+            with branch.edit() as edit:
+                edit.output = ms.volume_shader(edit.intensity, **kwargs).shader
+        assert set(branch.node_tree.nodes) == nodes
+
+
+def test_shader_paths_example(example):
+    result = example("shader_paths")
+    with result["channel"].shader.edit() as edit:
+        assert edit.output.socket == result["volume"].shader.socket
+    material = result["sphere"].active_material
+    assert result["surface"].shader.node.id_data == material.node_tree
+    assert len(result["histogram"].mapping.curves[0].points) == 32

@@ -9,34 +9,7 @@ from nodebpy import TreeBuilder, shader as s
 
 from ..data_model import AlphaMode, Contrast, MeshShader, VolumeShader, contrast_stops
 from .shader_edit import ShaderEdit, VolumeShaderEdit, edit_shader
-from .colormap import colormap_to_lut, get_colormap, set_color_ramp
-
-
-def _set_stops(ramp, points, interpolation):
-    elements = ramp.elements
-    while len(elements) > 1:
-        elements.remove(elements[-1])
-    for i, (position, color) in enumerate(points):
-        stop = elements.new(position) if i else elements[0]
-        stop.position = position
-        stop.color = color
-    ramp.interpolation = interpolation
-
-
-class _RampPalette(Colormap):
-    """Detached Blender stops, including manual positions and scene-linear colors."""
-
-    def __init__(self, ramp):
-        self.points = [(e.position, tuple(e.color)) for e in ramp.elements]
-        self.mode = ramp.interpolation
-
-        def srgb(v):
-            v = max(0., min(1., v))
-            return 12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055
-
-        super().__init__([
-            (x, (srgb(r), srgb(g), srgb(b), a)) for x, (r, g, b, a) in self.points
-        ], interpolation=self.mode != "CONSTANT")
+from .colormap import _RampPalette, _set_stops, apply_colormap, configure_label_colors
 
 
 class _Branch:
@@ -99,13 +72,7 @@ class _Branch:
 
     @colormap.setter
     def colormap(self, palette: str | Colormap):
-        if isinstance(palette, _RampPalette):
-            _set_stops(self.color_lut.color_ramp, palette.points, palette.mode)
-        else:
-            if isinstance(palette, str):
-                palette = get_colormap(palette)
-            lut, linear = colormap_to_lut(palette)
-            set_color_ramp(self.color_lut, lut, linear, "Colormap")
+        apply_colormap(self.color_lut, palette)
         self._update_palette_inputs()
 
     def _update_palette_inputs(self):
@@ -212,10 +179,7 @@ class MeshBranch(_Branch):
 
     def _update_palette_inputs(self):
         with suppress(KeyError):
-            remap = self._node("remap_oid")
-            ramp = self.color_lut.color_ramp
-            remap.inputs["Revolving Colormap"].default_value = ramp.interpolation == "CONSTANT"
-            remap.inputs["# Colors"].default_value = max(len(ramp.elements), 5)
+            configure_label_colors(self._node("remap_oid"), self.color_lut.color_ramp)
 
     @property
     def signal_attribute(self) -> bpy.types.ShaderNodeAttribute | None:

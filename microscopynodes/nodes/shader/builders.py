@@ -2,9 +2,12 @@
 import bpy
 from nodebpy import TreeBuilder, shader as s
 from nodebpy.builder import ShaderSocket
+from nodebpy.types import InputFloat
 
 from ...handle_blender_structs.node_handling import expand_node_ui
-from . import AddShaders, FilterGeometryByAttribute, MicroscopyShading, RemapObjectID, VolumeAlpha
+from ...blender_objects.colormap import configure_label_colors
+from ...data_model import MeshShader, VolumeShader
+from . import AddShaders, FilterGeometryByAttribute, RemapObjectID, mesh_shader, volume_shader
 from .histogram import draw_histogram
 
 
@@ -60,84 +63,64 @@ def connect_branch(shader: ShaderSocket, preferred_slot: int):
     tree.links.new(shader.socket, target)
 
 
+def _place(node, frame, name, location):
+    """Apply managed naming and layout only inside channel materials."""
+    node.name = name
+    node.location = location
+    node.parent = frame
+
+
 def volume_branch(frame: bpy.types.NodeFrame, *, name: str, identifier: str, slot: int,
-                  low: float, high: float = 1., histogram=None) -> ShaderSocket:
-    """Build intensity and alpha controls and return the unconnected volume shader."""
-    tree = frame.id_data
+                  style: VolumeShader, low: float, high: float = 1., histogram=None) -> ShaderSocket:
+    """Read the named grid and arrange a volume shader in the channel frame."""
     y = -750 * slot
-    with TreeBuilder.shader(tree, clear=False, arrange=None, split_inputs=False):
+    with TreeBuilder.shader(frame.id_data, clear=False, arrange=None, split_inputs=False):
         attribute = s.Attribute(attribute_name=name).props(label=name)
-        attribute.node.name = f"[channel_load_{identifier}]"
-        attribute.node.location = (-1600, y)
-        contrast = s.ColorRamp(
-            attribute.o.factor, items=[(low, (1, 1, 1, 0)), (high, (1, 1, 1, 1))],
-        ).props(label="Color contrast Limits", width=1000, hide_outputs=["Color"])
-        contrast.node.name = f"[contrast_limits_{identifier}]"
-        contrast.node.location = (-1200, y + 40)
-        expand_node_ui(contrast.node)
-        limits = s.ColorRamp(
-            attribute.o.factor, items=[(low, (0, 0, 0, 0)), (1, (0, 0, 0, 1))],
-        ).props(label="Alpha Limits", width=1000, hide_outputs=["Color"])
-        limits.node.name = f"[alpha_limits_{identifier}]"
-        limits.node.location = (-1200, y - 150)
-        alpha = VolumeAlpha(value=limits.o.alpha, alpha_multiplier=10).props(width=300)
-        alpha.node.name = f"[volume_alpha_{identifier}]"
-        alpha.node.location = (-300, y - 120)
-        expand_node_ui(alpha.node)
-        lut = s.ColorRamp(contrast.o.alpha).props(width=300, hide_outputs=["Alpha"])
-        lut.node.name = f"[color_lut_{identifier}]"
-        lut.node.location = (-300, y + 120)
-        shading = MicroscopyShading(
-            color=lut.o.color,
-            alpha=alpha.o.alpha,
-            alpha_intensity_coupling=alpha.o.alpha_intensity_coupling,
-        ).props(width=300)
-        shading.node.name = f"[microscopy_shading_{identifier}]"
-        shading.node.location = (150, y)
-        for socket in (shading.i.color, shading.i.alpha, shading.i.alpha_intensity_coupling):
-            socket.socket.hide_value = True
-        expand_node_ui(shading.node)
-    for part in (attribute, contrast, limits, alpha, lut, shading):
-        part.node.parent = frame
-    if histogram is not None:
-        display = draw_histogram(tree, histogram, location=(-1200, y + 300))
-        display.name = f"[Histogram_{identifier}]"
-        display.parent = frame
-    return shading.o.shader
+        nodes = volume_shader(
+            intensity=attribute.o.factor, colormap=style.colormap,
+            contrast_limits=style.contrast_limits if style.contrast_limits is not None else (low, min(high, 1.)),
+            alpha_limits=style.alpha_limits if style.alpha_limits is not None else (low, 1.),
+            opacity=style.opacity if style.opacity is not None else 1.,
+            alpha_mode=style.alpha_mode if style.alpha_mode is not None else "Linear Alpha",
+            emission=style.emission is not False,
+        )
+        if histogram is not None:
+            _place(draw_histogram(histogram), frame, f"[Histogram_{identifier}]", (-1200, y + 300))
+    _place(attribute.node, frame, f"[channel_load_{identifier}]", (-1600, y))
+    _place(nodes.contrast.node, frame, f"[contrast_limits_{identifier}]", (-1200, y + 40))
+    _place(nodes.alpha_ramp.node, frame, f"[alpha_limits_{identifier}]", (-1200, y - 150))
+    _place(nodes.volume_alpha.node, frame, f"[volume_alpha_{identifier}]", (-300, y - 120))
+    _place(nodes.color_lut.node, frame, f"[color_lut_{identifier}]", (-300, y + 120))
+    _place(nodes.shading.node, frame, f"[microscopy_shading_{identifier}]", (150, y))
+    return nodes.shader
 
 
 def mesh_branch(frame: bpy.types.NodeFrame, *, name: str, identifier: str, slot: int,
-                label_count: int | None = None) -> ShaderSocket:
-    """Filter the surface by channel attribute and optionally color by instance ID."""
-    tree = frame.id_data
+                style: MeshShader, label_count: int | None = None) -> ShaderSocket:
+    """Keep the geometry selection attribute independent of the coloring signal."""
     y = -500 * slot
-    with TreeBuilder.shader(tree, clear=False, arrange=None, split_inputs=False):
+    with TreeBuilder.shader(frame.id_data, clear=False, arrange=None, split_inputs=False):
         attribute = s.Attribute(attribute_name=name).props(label=name)
-        attribute.node.name = f"[channel_load_{identifier}]"
-        attribute.node.location = (-600, y)
-        lut = s.ColorRamp(factor=1.0).props(width=300, hide_outputs=["Alpha"])
-        lut.node.name = f"[color_lut_{identifier}]"
-        lut.node.location = (-200, y)
-        principled = s.PrincipledBSDF(
-            base_color=lut.o.color, emission_color=lut.o.color, alpha=0.8,
-        )
-        principled.node.name = f"[{identifier}] principled"
-        principled.node.location = (240, y)
-        filtered = FilterGeometryByAttribute(
-            shader=principled, attribute=attribute.o.factor,
-        ).props(label="Filter Geometry by Attribute")
-        filtered.node.name = f"[filter_geometry_by_attribute_{identifier}]"
-        filtered.node.location = (680, y - 65)
+        intensity: InputFloat = 1.
+        remap = None
         if label_count is not None:
             oid = s.Attribute(attribute_name="oid", attribute_type="INSTANCER")
-            oid.node.name = f"[oid_{identifier}]"
-            oid.node.location = (-760, y - 35)
-            oid.node.parent = frame
             remap = RemapObjectID(value=oid.o.factor, objects=label_count)
-            remap.node.name = f"[remap_oid_{identifier}]"
-            remap.node.location = (-420, y - 35)
-            remap.node.parent = frame
-            tree.links.new(remap.o.fac.socket, lut.i.factor.socket)
-    for part in (attribute, lut, principled, filtered):
-        part.node.parent = frame
+            _place(oid.node, frame, f"[oid_{identifier}]", (-760, y - 35))
+            _place(remap.node, frame, f"[remap_oid_{identifier}]", (-420, y - 35))
+            intensity = remap.o.fac
+        if style.attribute is not None:
+            signal = s.Attribute(attribute_name=style.attribute)
+            _place(signal.node, frame, f"[signal_{identifier}]", (-430, y))
+            intensity = signal.o.factor
+        nodes = mesh_shader(intensity, colormap=style.colormap, emission=style.emission is not False)
+        if remap is not None:
+            configure_label_colors(remap.node, nodes.color_lut.node.color_ramp)
+        filtered = FilterGeometryByAttribute(
+            shader=nodes.shader, attribute=attribute.o.factor,
+        ).props(label="Filter Geometry by Attribute")
+    _place(attribute.node, frame, f"[channel_load_{identifier}]", (-600, y))
+    _place(nodes.color_lut.node, frame, f"[color_lut_{identifier}]", (-200, y))
+    _place(nodes.principled.node, frame, f"[{identifier}] principled", (240, y))
+    _place(filtered.node, frame, f"[filter_geometry_by_attribute_{identifier}]", (680, y - 65))
     return filtered.o.shader

@@ -45,7 +45,7 @@ def test_branch_build_and_bind_are_independent(sources):
     original = add.inputs[0].links[0].from_socket
     count = len(add.inputs)
     frame = shaders.branch_frame(tree, name="Test", identifier="test", bundle_socket="example")
-    shader = shaders.volume_branch(frame, name="Test", identifier="test", slot=0, low=.12, high=.8)
+    shader = shaders.volume_branch(frame, name="Test", identifier="test", slot=0, style=micn.VolumeShader(), low=.12, high=.8)
     assert isinstance(shader, ShaderSocket) and not shader.socket.is_linked
     assert shader.node.parent == frame
     shaders.connect_branch(shader, preferred_slot=0)
@@ -58,7 +58,7 @@ def test_branch_build_and_bind_are_independent(sources):
 
 def test_histogram_refresh_preserves_live_node(sources):
     tree = bpy.data.node_groups.new("Histogram test", "ShaderNodeTree")
-    node = draw_histogram(tree, [0, 1, 0], location=(23, 45))
+    node = draw_histogram([0, 1, 0], tree=tree, location=(23, 45))
     node.name = "[Histogram_test]"
     node.label = "My distribution"
     link_target = tree.nodes.new("ShaderNodeMath").inputs[0]

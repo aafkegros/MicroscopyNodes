@@ -15,8 +15,8 @@ class LabelmaskObject(MeshChannelObject):
         return self.add_channel(viz.name, mesh=GeometrySocket(socket), shader=viz.mesh_shader,
                                 _defaults=defaults)
 
-    def build_shader(self, frame, name, identifier, slot, metadata):
-        return mesh_branch(frame, name=name, identifier=identifier, slot=slot,
+    def build_shader(self, frame, name, identifier, slot, metadata, style):
+        return mesh_branch(frame, name=name, identifier=identifier, slot=slot, style=style,
                            label_count=metadata.get("max", 1))
 
     def update_material(self, branch, ch, viz):

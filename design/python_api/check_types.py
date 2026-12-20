@@ -17,6 +17,15 @@ if TYPE_CHECKING:
     assert_type(combined.i[0], ShaderSocket)
     assert_type(combined.o.shader, ShaderSocket)
 
+    path = ms.volume_shader(alpha.o.alpha, colormap="coolwarm", contrast_limits=[(0., 0.), (.5, .6), (1., 1.)])
+    assert_type(path, ms.VolumeShaderNodes)
+    assert_type(path.contrast.o.alpha, FloatSocket)
+    assert_type(path.shader, ShaderSocket)
+    surface_path = ms.mesh_shader(alpha.o.alpha, emission=False)
+    assert_type(surface_path, ms.MeshShaderNodes)
+    assert_type(surface_path.shader, ShaderSocket)
+    ms.set_histogram(ms.draw_histogram([0, 1, 0]), [1, 2, 1])
+
     ds = micn.open("example.zarr")
 
     assert_type(ds.volume.exists, bool)

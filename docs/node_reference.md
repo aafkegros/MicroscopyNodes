@@ -32,4 +32,6 @@ In Blender's extension system, use the installed package path, for example
 
 ## Shader
 
+Use [shader functions](python_api.md#build-a-shader-from-sockets) to build a path from several nodes. The returned `VolumeShaderNodes` or `MeshShaderNodes` exposes the individual nodes and a `.shader` output. Connect it to a material output or assign it inside a channel edit.
+
 {{ node_reference("shader") }}

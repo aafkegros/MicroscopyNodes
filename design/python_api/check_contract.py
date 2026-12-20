@@ -56,6 +56,11 @@ def check_groups(kind, required):
     for name, module in exports.items():
         path = GROUPS.joinpath(kind, *module.split(".")).with_suffix(".py")
         group = member(parse(path), name)
+        if kind == "shader" and module in {"paths", "histogram"}:
+            assert ast.get_docstring(group), name
+            if isinstance(group, ast.FunctionDef):
+                assert group.returns and all(arg.annotation for arg in (*group.args.args, *group.args.kwonlyargs)), name
+            continue
         assert any(ast.unparse(base) == f"Custom{kind.title()}Group" for base in group.bases), name
         assert ast.get_docstring(group), name
         constructor = member(group, "__init__")
@@ -101,7 +106,8 @@ if __name__ == "__main__":
     check_groups("shader", {
         "AddShaders", "ElementWiseCompare", "MicroscopyShading", "VolumeAlpha",
         "NormalizeLuminance", "FilterGeometryByAttribute", "IgnoreExtremes",
-        "RemapObjectID", "SliceCube",
+        "RemapObjectID", "SliceCube", "volume_shader", "mesh_shader",
+        "VolumeShaderNodes", "MeshShaderNodes", "draw_histogram", "set_histogram",
     })
     check_nodebpy()
     print("Syntax, adapter parity and group interfaces passed")

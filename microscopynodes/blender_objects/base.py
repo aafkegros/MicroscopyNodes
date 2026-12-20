@@ -407,7 +407,7 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         owner = self.object.parent or self.object
         return f"{owner.name} {self.min_type.name.lower()}"
 
-    def build_shader(self, frame, name, identifier, slot, metadata):
+    def build_shader(self, frame, name, identifier, slot, metadata, style):
         raise NotImplementedError
 
     def create_import(self, ch):
@@ -470,18 +470,13 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         target = geometry.add_bundle_input(self.node_tree, name, socket, grid=volume)
         frame = shaders.branch_frame(tree, identifier=identifier, name=target.name,
                                      bundle_socket=target.identifier)
-        branch = self.build_shader(frame, target.name, identifier, slot, metadata)
-        shaders.connect_branch(branch, slot)
-        entry = self.bundle[target.name]
         if shader is None:
             shader = VolumeShader() if volume else MeshShader()
-        # Fill missing controls without mutating a style reused by other channels.
-        entry.shader.apply(replace(
-            shader,
-            colormap=default_colormap(len(bundle)) if shader.colormap is None else shader.colormap,
-            emission=True if shader.emission is None else shader.emission,
-        ))
-        return entry
+        if shader.colormap is None:
+            shader = replace(shader, colormap=default_colormap(len(bundle)))
+        branch = self.build_shader(frame, target.name, identifier, slot, metadata, shader)
+        shaders.connect_branch(branch, slot)
+        return self.bundle[target.name]
 
     def update_channel_bundle_name(self, ch, name):
         combine = self.node_group.nodes["Channel Bundle"]
@@ -546,5 +541,5 @@ class MeshChannelObject(ChannelObject[MeshChannel]):
                         shader: MeshShader | None = None) -> MeshChannel:
         return self._editing.replace(name, mesh, shader)
 
-    def build_shader(self, frame, name, identifier, slot, metadata):
-        return shaders.mesh_branch(frame, name=name, identifier=identifier, slot=slot)
+    def build_shader(self, frame, name, identifier, slot, metadata, style):
+        return shaders.mesh_branch(frame, name=name, identifier=identifier, slot=slot, style=style)
