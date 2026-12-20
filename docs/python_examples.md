@@ -46,6 +46,14 @@ Combine two arrays without concatenating their channel axes.
 --8<-- "design/python_api/examples/multiple_sources.py"
 ```
 
+## Named objects
+
+Place two separate volumes and an annotation mesh under one holder. Both volumes use the same channel name with independent shaders.
+
+```python
+--8<-- "design/python_api/examples/named_objects.py"
+```
+
 ## Masking from two files
 
 Leave both paths empty to generate two aligned TIFFs.

@@ -1,4 +1,5 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from functools import cached_property
 
 import bpy
@@ -7,13 +8,52 @@ from ..blender_objects import recipes
 from ..blender_objects.channels import MeshChannel, VolumeChannel
 from ..blender_objects.factories import MinObjectFactory
 from ..blender_objects.holder import Holder
-from ..blender_objects.multichannel import MultiChannelObject
+from ..blender_objects.multichannel import MultiChannelObject, channel_kind
 from ..data_model import CacheOption, ChannelModel, ChannelVizModel, SourceModel, FilePath
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from .scene import Scene
 from .sources import ImportedSource, Sources
+
+
+class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]):
+    """Live collection of managed holder children, keyed by their Blender names."""
+
+    def __init__(self, dataset: "Dataset"):
+        self.dataset = dataset
+
+    def _children(self):
+        if self.dataset.holder is None:
+            return
+        for child in self.dataset.holder.object.children:
+            kind = channel_kind(child)
+            if kind is not None:
+                yield child, kind
+
+    def __iter__(self) -> Iterator[str]:
+        # Keep the original volume, surface, label order for shared source lookup.
+        children = sorted(self._children(), key=lambda item: item[1].value)
+        return (obj.name for obj, _ in children)
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self._children())
+
+    def __getitem__(self, name: str) -> MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]:
+        holder = self.dataset.holder
+        child = bpy.data.objects.get(name)
+        if holder is None or child is None or child.parent != holder.object:
+            raise KeyError(name)
+        kind = channel_kind(child)
+        if kind is None:
+            raise KeyError(name)
+        if kind != min_keys.CHANNELS:
+            default = getattr(self.dataset, kind.name.lower())
+            if default.object == child:
+                return default
+        # A Blender duplicate can carry the same modifier name as a default.
+        # Resolve this exact child instead of redirecting to its sibling.
+        return MultiChannelObject(min_keys.CHANNELS, obj=child, dataset=self.dataset)
 
 
 class Dataset:
@@ -86,6 +126,35 @@ class Dataset:
         """Source bindings keyed by import node label, independent of bundle entries."""
         return Sources(self)
 
+    @cached_property
+    def objects(self) -> Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]:
+        """Managed volume and mesh objects under this holder, keyed by current Blender name."""
+        return _Objects(self)
+
+    def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject[MeshChannel]]:
+        """Edit a named mesh, creating its empty bundle on first use."""
+        return self._named_object(name, volume=False)
+
+    @contextmanager
+    def _named_object(self, name: str, *, volume: bool):
+        from .import_pipeline import _preserve_selection
+
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("A multichannel object needs a name")
+        if self.holder is None:
+            raise RuntimeError("The dataset has no Blender holder")
+        obj = self.objects.get(name)
+        if obj is None:
+            with _preserve_selection(bpy.context):
+                obj = MultiChannelObject(min_keys.CHANNELS, dataset=self)
+                obj.init_obj(name=name, volume=volume)
+                obj.set_holder(self.holder.object)
+        elif obj.is_volume != volume:
+            expected = "volume" if volume else "mesh"
+            raise TypeError(f"Object {name!r} is not a {expected}")
+        with obj.edit() as active:
+            yield active
+
     # Cache only the Python handles. Each resolves its current Blender child on access.
     @cached_property
     def volume(self) -> MultiChannelObject[VolumeChannel]:
@@ -113,9 +182,8 @@ class Dataset:
             stream = stream_for_holder(self.holder.object)
             if stream:
                 stream.dataset_origin = -bounds[0]
-            for obj in (self.volume, self.surface, self.labelmask):
-                if obj.exists:
-                    obj.shift_imports(shift)
+            for obj in self.objects.values():
+                obj.shift_imports(shift)
 
     def _initialize_placement(self, model, update_settings):
         self.scene.resolve_auto_import_scale(model)
@@ -225,6 +293,11 @@ class Dataset:
             recipes.add_channels(obj, dataset_model, selected, slice_cube_mode, self.holder,
                                  cube.object if cube else None, append=append,
                                  update_settings=update_settings, initialize=initialize)
+
+        if not append:
+            for obj in self.objects.values():
+                if channel_kind(obj.object) == min_keys.CHANNELS:
+                    recipes.refresh_imports(obj, dataset_model, self.holder, enabled=set())
 
         if stream is not None:
             stream.attach(self)

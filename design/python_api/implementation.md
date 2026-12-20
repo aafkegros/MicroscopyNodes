@@ -81,7 +81,11 @@ The internal helpers work with Blender trees, frames and nodebpy sockets. Defaul
 
 ### One multichannel wrapper and default recipes
 
-[MultiChannelObject](../../microscopynodes/blender_objects/multichannel.py) wraps a holder child selected by its existing modifier name. The dataset keeps three lazy handles. Each resolves the current Blender object on access. The live object type determines whether to accept grid or mesh channels. Python type hints distinguish `MultiChannelObject[VolumeChannel]` from `MultiChannelObject[MeshChannel]`.
+[MultiChannelObject](../../microscopynodes/blender_objects/multichannel.py) wraps a holder child selected by its existing modifier name. The dataset keeps three lazy default handles. Each resolves the current Blender object on access. The live object type determines whether to accept grid or mesh channels. Python type hints distinguish `MultiChannelObject[VolumeChannel]` from `MultiChannelObject[MeshChannel]`.
+
+Named editors use the same wrapper. `ds.volume("Fluorescence")` and `ds.mesh("Annotations")` select an existing child by its Blender name or create a child with the generic channels modifier. The [live mapping](../../microscopynodes/blender_state/dataset.py) reads current holder children and resolves named handles through databpy identity. The default roles still use the existing modifier names so renaming a Blender object does not select a different recipe.
+
+Source discovery, slot reservation, placement updates and the mixed-file reload check include all managed objects. Default handles take precedence in source lookup. Named objects participate in data rebinding without running default graph construction or style updates. [Named object tests](../../tests/test_named_objects.py) cover shared RAM grids, reopening, placement and edits across trees.
 
 The GUI, loaders and dataset appends use [default recipes](../../microscopynodes/blender_objects/recipes.py). Each recipe creates an import, adds the slicing control and calls the same `add_channel()` used by scripts. The volume recipe supplies the histogram and intensity range. The surface recipe runs Grid to Mesh and exposes its threshold. The label recipe imports meshes and remaps object IDs for coloring. The import’s Include control remains shared by its consumers.
 

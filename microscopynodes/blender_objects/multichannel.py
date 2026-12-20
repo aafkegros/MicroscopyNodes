@@ -12,6 +12,7 @@ import bpy
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
 from databpy import BlenderObject
 from databpy.addon import get_uuid
+from databpy.errors import LinkedObjectError
 
 from ..blender_state.sources import ImportedSource
 from ..data_model import (
@@ -19,6 +20,7 @@ from ..data_model import (
 )
 from ..handle_blender_structs.node_handling import (
     channel_frame,
+    get_min_gn,
     insert_slicing,
     remove_slicing,
 )
@@ -38,6 +40,17 @@ if TYPE_CHECKING:
 _ChannelT = TypeVar("_ChannelT", MeshChannel, VolumeChannel)
 
 
+def channel_kind(obj: bpy.types.Object) -> min_keys | None:
+    """Identify the managed modifier independently of the Blender object name."""
+    modifier = get_min_gn(obj)
+    if modifier is None or modifier.type != "NODES" or modifier.node_group is None:
+        return None
+    for kind in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK, min_keys.CHANNELS):
+        if kind.name.lower() in modifier.name.lower():
+            return kind
+    return None
+
+
 class MultiChannelObject(MiNObject, Generic[_ChannelT]):
     """Wrap a holder child, resolving its object, sockets and material from Blender."""
     dataset: "Dataset"
@@ -46,13 +59,29 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
     @property
     def _editing(self) -> _EditSession:
         if self._session is None:
+            if self.min_type == min_keys.CHANNELS:
+                raise RuntimeError("Use 'with obj.edit()' to edit this named graph")
             raise RuntimeError(f"Use 'with ds.{self.min_type.name.lower()}()' to edit this graph")
         return self._session
 
     def edit(self) -> AbstractContextManager[Self]:
         return _edit_representation(self)
 
-    __call__ = edit
+    @overload
+    def __call__(self) -> AbstractContextManager[Self]: ...
+
+    @overload
+    def __call__(
+        self: MultiChannelObject[VolumeChannel], name: str,
+    ) -> AbstractContextManager[MultiChannelObject[VolumeChannel]]: ...
+
+    def __call__(self, name: str | None = None) -> AbstractContextManager:
+        """Edit this tree, or use ds.volume(name) to open another volume."""
+        if name is None:
+            return self.edit()
+        if self.min_type != min_keys.VOLUME or self.dataset is None:
+            raise TypeError("Use ds.volume(name) or ds.mesh(name) to edit a named object")
+        return self.dataset._named_object(name, volume=True)
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         return self._editing.read_grid(channel)
@@ -62,18 +91,33 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
         self.dataset = dataset
         if dataset is None:
             super().__init__(obj)
+        elif kind == min_keys.CHANNELS:
+            # Named handles follow the linked databpy identity through renames.
+            BlenderObject.__init__(self, obj)
         else:
             # Dataset handles can exist before their Blender child is created.
             BlenderObject.__init__(self, dataset._child_object(self.min_type))
 
     @property
     def exists(self) -> bool:
+        if self.min_type == min_keys.CHANNELS:
+            try:
+                self.object
+            except (LinkedObjectError, ReferenceError):
+                return False
+            return True
         return self.dataset is None or self.dataset._child_object(self.min_type) is not None
 
     @MiNObject.object.getter  # type: ignore[attr-defined]  # Retain databpy’s setter.
     def object(self) -> bpy.types.Object:
         if self.dataset is None:
             return super().object
+        if self.min_type == min_keys.CHANNELS:
+            child = super().object
+            holder = self.dataset.holder
+            if holder is None or child.parent != holder.object or channel_kind(child) is None:
+                raise ReferenceError("This object is no longer a multichannel child of the dataset")
+            return child
         child = self.dataset._child_object(self.min_type)
         if child is None:
             raise RuntimeError(f"This dataset has no {self.min_type.name.lower()} representation")
@@ -153,19 +197,21 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
             if mat and mat.use_nodes and mat.node_tree:
                 shaders.ensure_capacity(mat.node_tree, count)
 
-    def init_obj(self):
-        if self.min_type == min_keys.VOLUME:
+    def init_obj(self, *, name: str | None = None, volume: bool = False):
+        if self.min_type == min_keys.VOLUME or volume:
             bpy.ops.object.volume_add(align='WORLD', location=(0, 0, 0), scale=(1, 1, 1))
         else:
             bpy.ops.mesh.primitive_cube_add()
         obj = bpy.context.view_layer.objects.active
-        name = self.min_type.name.lower()
-        obj.name = name
+        role = self.min_type.name.lower()
+        obj.name = name if name is not None else role
+        if self.dataset is not None and self.dataset.holder is not None:
+            obj.parent = self.dataset.holder.object
         self.object = obj
-        node_group = bpy.data.node_groups.new(name, 'GeometryNodeTree')
+        node_group = bpy.data.node_groups.new(obj.name, 'GeometryNodeTree')
         bpy.ops.object.modifier_add(type='NODES')
         obj.modifiers[-1].node_group = node_group
-        obj.modifiers[-1].name = f"[Microscopy Nodes {name}]"
+        obj.modifiers[-1].name = f"[Microscopy Nodes {role}]"
         geometry.initialize(node_group, self.gn_frame())
         for dim in range(3):
             obj.lock_location[dim] = True
@@ -265,7 +311,8 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
 
     def material_name(self):
         owner = self.object.parent or self.object
-        return f"{owner.name} {self.min_type.name.lower()}"
+        label = self.object.name if self.min_type == min_keys.CHANNELS else self.min_type.name.lower()
+        return f"{owner.name} {label}"
 
     def create_import(self, ch, *, mesh=False):
         return geometry.create_import(self.node_tree, self.gn_frame(), name=ch.name,
@@ -338,8 +385,8 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
                      shader: VolumeShader | MeshShader | None = None,
                      defaults: recipes._BranchDefaults | None = None) -> _ChannelT:
         """Create a bundle input and shader. Only the GUI passes an unlinked input."""
-        if defaults is None and self.dataset is not None and self._session is None:
-            raise RuntimeError(f"Use 'with ds.{self.min_type.name.lower()}()' to edit this graph")
+        if defaults is None and self.dataset is not None:
+            self._editing  # Require an active edit for script-created channels.
         if not name or not name.strip():
             raise ValueError("A channel needs a name")
         bundle = self.bundle

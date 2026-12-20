@@ -1,23 +1,6 @@
 import bpy
 from bpy.types import Operator
 
-from ...handle_blender_structs.min_keys import min_keys
-
-
-def _object_type(obj):
-    for modifier in obj.modifiers:
-        if modifier.type != "NODES" or "Microscopy Nodes" not in modifier.name:
-            continue
-        return next(
-            (
-                key
-                for key in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK)
-                if key.name.lower() in modifier.name.lower()
-            ),
-            None,
-        )
-    return None
-
 
 class MIN_OT_Add_Empty_Channel(Operator):
     """Add an empty channel shader to the active Microscopy Nodes object."""
@@ -28,11 +11,12 @@ class MIN_OT_Add_Empty_Channel(Operator):
 
     def execute(self, context):
         from ...blender_objects.factories import MinObjectFactory
+        from ...blender_objects.multichannel import channel_kind
 
         obj = context.object
-        object_type = _object_type(obj) if obj is not None else None
+        object_type = channel_kind(obj) if obj is not None else None
         if object_type is None:
-            self.report({"ERROR"}, "Select a volume, surface, or labelmask object")
+            self.report({"ERROR"}, "Select a Microscopy Nodes channel object")
             return {"CANCELLED"}
 
         min_object = MinObjectFactory(object_type, obj=obj)

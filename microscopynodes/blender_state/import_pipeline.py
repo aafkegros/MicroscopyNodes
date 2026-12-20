@@ -107,9 +107,7 @@ def _reserved_slots(dataset: Dataset) -> set[int]:
     from .streams import stream_for_holder
 
     keys = {source_id(node) for node in dataset.sources.nodes()}
-    for obj in (dataset.volume, dataset.surface, dataset.labelmask):
-        if not obj.exists:
-            continue
+    for obj in dataset.objects.values():
         keys.update(node.name.removeprefix("channel_affine_") for node in obj.node_tree.nodes
                     if node.name.startswith("channel_affine_ch_id"))
         for mat in obj.object.data.materials:

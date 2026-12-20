@@ -60,9 +60,8 @@ class Sources(Mapping[str, ImportedSource]):
         self.dataset = dataset
 
     def nodes(self) -> Iterator[bpy.types.Node]:
-        for obj in (self.dataset.volume, self.dataset.surface, self.dataset.labelmask):
-            if obj.exists:
-                yield from obj.import_nodes
+        for obj in self.dataset.objects.values():
+            yield from obj.import_nodes
 
     def by_id(self, identifier: str) -> ImportedSource | None:
         if any(source_id(node) == identifier and not node.get("_MiN_unloaded") for node in self.nodes()):

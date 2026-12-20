@@ -113,6 +113,33 @@ In a script, you choose the path. For example, you can import a grid into either
 
 For type annotations, use `micn.MultiChannelObject[micn.VolumeChannel]` for volumes or `micn.MultiChannelObject[micn.MeshChannel]` for either mesh tree. These replace the old `Volume`, `Surface`, `Labelmask` and `MeshRepresentation` wrapper types.
 
+## Multiple volumes and meshes
+
+Call `ds.volume(name)` or `ds.mesh(name)` to edit an object by name. On first use Blender creates a new object with an empty bundle and its own material. The [complete example](python_examples.md#named-objects) builds two volumes and an annotation mesh in one dataset.
+
+```python
+from nodebpy import geometry as g
+
+ds = micn.Dataset("Overlay")
+with ds.volume("Fluorescence") as fluorescence:
+    dna = fluorescence.import_grid(micn.Source(path, name="DNA"))
+    signal = fluorescence.add_channel("Signal", grid=dna.o.grid)
+
+with ds.volume("EM") as em:
+    density = em.import_grid(micn.Source(em_path, name="Density"))
+    em.add_channel("Signal", grid=density.o.grid, shader=micn.VolumeShader(emission=False))
+
+with ds.mesh("Annotations") as annotations:
+    grid = annotations.read_grid(signal)
+    annotations.add_channel("Outline", mesh=g.GridToMesh(grid=grid, threshold=.4).o.mesh)
+```
+
+`ds.objects` is a read-only mapping of the holder’s managed volume and mesh objects, including the default objects once created. Its keys follow the current Blender names, including numeric suffixes Blender adds for name collisions. Renaming, removing or reparenting a child changes the mapping immediately. The holder, axes and slice cube are excluded.
+
+Use `with ds.objects["EM"].edit() as em:` to reopen a tree by its current name. A named editor rejects an existing object of the wrong type. Use `import_grid(ds.sources["DNA"])` to reuse a source in another tree, or `read_grid(signal)` to read another volume’s processed output.
+
+Named objects share placement and source data. Their graph, material and visibility are independent. Default GUI recipes still target the default objects. `Dataset.from_holder(holder)` discovers named objects from Blender after reopening a file.
+
 ## Build a custom graph
 
 A source supplies data. A channel pairs a named bundle input with a shader branch. One source can feed several outputs.

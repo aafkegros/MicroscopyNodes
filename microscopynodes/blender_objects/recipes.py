@@ -37,7 +37,9 @@ def frame_color(kind):
         return (0.506, 0.537, 0.663)
     if kind == min_keys.SURFACE:
         return (0.506, 0.663, 0.506)
-    return (0.663, 0.506, 0.663)
+    if kind == min_keys.LABELMASK:
+        return (0.663, 0.506, 0.663)
+    return (0.48, 0.55, 0.56)
 
 
 def configure_material(material, kind):
@@ -102,6 +104,26 @@ def _required_slots(model):
     return max(ch.slot for ch in model.channels) + 1 + buffer
 
 
+def refresh_imports(obj: "MultiChannelObject", model, holder, *, enabled: set[str]):
+    """Rebind scripted imports to prepared data without applying default recipes."""
+    origin = -holder.dataset_intermediate_bbox[0]
+    sources = {ch.identifier: ch for ch in model.channels}
+    for node in obj.import_nodes:
+        key = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
+        # A script can use a grid in any tree, independently of the default recipe.
+        if _scripted_import(node):
+            source = sources.get(key)
+            grid = source.products.get("grid") if source is not None else None
+            if grid is not None and grid.constructors:
+                obj.update_ch_data(source, grid, origin, preserve_include=True)
+                continue
+        elif key in enabled:
+            continue
+        # Omitted imports must never sample a recycled RAM offset.
+        node["_MiN_unloaded"] = True
+        set_included(obj, node, False)
+
+
 def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, holder, slice_cube,
                  *, append, update_settings, initialize):
     """Bind one prepared batch. Only a reload can unload omitted sources."""
@@ -110,22 +132,7 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
     obj.ensure_channel_capacity(count)
     origin = -holder.dataset_intermediate_bbox[0]
     if not append:
-        enabled = {ch.identifier for ch, _ in channels}
-        sources = {ch.identifier: ch for ch in model.channels}
-        for node in obj.import_nodes:
-            key = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
-            # A script can use a grid in any tree, independently of the default recipe.
-            if _scripted_import(node):
-                source = sources.get(key)
-                grid = source.products.get("grid") if source is not None else None
-                if grid is not None and grid.constructors:
-                    obj.update_ch_data(source, grid, origin, preserve_include=True)
-                    continue
-            elif key in enabled:
-                continue
-            # Omitted imports must never sample a recycled RAM offset.
-            node["_MiN_unloaded"] = True
-            set_included(obj, node, False)
+        refresh_imports(obj, model, holder, enabled={ch.identifier for ch, _ in channels})
 
     for ch, viz in channels:
         node = obj.import_node(ch)

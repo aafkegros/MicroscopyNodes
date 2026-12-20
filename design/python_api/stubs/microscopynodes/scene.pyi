@@ -100,7 +100,10 @@ class MultiChannelObject(ObjectHandle, Generic[_ChannelT]):
     @property
     def bundle_socket(self) -> BundleSocket: ...
 
+    @overload
     def __call__(self) -> AbstractContextManager[Self]: ...
+    @overload
+    def __call__(self: MultiChannelObject[VolumeChannel], name: str) -> AbstractContextManager[MultiChannelObject[VolumeChannel]]: ...
     def edit(self) -> AbstractContextManager[Self]: ...
     @property
     def dataset(self) -> Dataset: ...
@@ -155,6 +158,8 @@ class Dataset:
 
     scene: Scene
     sources: Mapping[str, ImportedSource]
+    objects: Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]
+    def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject[MeshChannel]]: ...
     holder: Holder
     axes: ObjectHandle
     slicecube: ObjectHandle

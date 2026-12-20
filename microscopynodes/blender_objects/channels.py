@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import bpy
 from nodebpy.builder import FloatSocketGrid, GeometrySocket, Socket
 
+from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import modifier_input
 from .channel_inputs import (
     ChannelInput, ChannelInputs, expose_input, input_panel, is_animated, managed_input, remove_input,
@@ -70,7 +71,9 @@ class _Channel:
 
     @property
     def identifier(self) -> str:
-        return f"{self._representation.min_type.name.lower()}:{self._socket_id}"
+        obj = self._representation
+        owner = obj.uuid if obj.min_type == min_keys.CHANNELS else obj.min_type.name.lower()
+        return f"{owner}:{self._socket_id}"
 
     @property
     def inputs(self) -> Mapping[str, ChannelInput]:
