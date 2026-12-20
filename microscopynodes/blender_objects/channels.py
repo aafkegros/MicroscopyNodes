@@ -6,6 +6,7 @@ import bpy
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
 from ..handle_blender_structs.node_handling import modifier_input
+from .styles import MeshBranch, VolumeBranch
 
 if TYPE_CHECKING:
     from ..data_model import SourceModel
@@ -170,11 +171,19 @@ class _Channel:
 
 class VolumeChannel(_Channel):
     @property
+    def shader(self) -> VolumeBranch:
+        return VolumeBranch(self)
+
+    @property
     def grid(self) -> FloatSocketGrid:
         return FloatSocketGrid(self._upstream)
 
 
 class MeshChannel(_Channel):
+    @property
+    def shader(self) -> MeshBranch:
+        return MeshBranch(self)
+
     @property
     def mesh(self) -> GeometrySocket:
         return GeometrySocket(self._upstream)

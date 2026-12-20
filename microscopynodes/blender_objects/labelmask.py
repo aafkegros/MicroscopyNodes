@@ -2,7 +2,6 @@ from nodebpy import TreeBuilder, shader as s
 
 from .base import MeshChannelObject
 from ..handle_blender_structs.min_keys import min_keys
-from .colormap import set_color_ramp_from_ch
 from ..nodes.shader import RemapObjectID
 
 class LabelmaskObject(MeshChannelObject):
@@ -34,27 +33,12 @@ class LabelmaskObject(MeshChannelObject):
             remap.node.parent = frame
             tree.link(remap.o.fac, color_lut.inputs[0])
 
-    def update_material(self, mat, ch):
+    def update_material(self, branch, ch):
+        super().update_material(branch, ch)
+        metadata = ch.import_for(self.min_type).metadata
         try:
-            metadata = ch.import_for(self.min_type).metadata
-            nodes =  mat.node_tree.nodes
-            color_lut = nodes.get(f'[color_lut_{ch.identifier}]')
-            remap = nodes.get(f'[remap_oid_{ch.identifier}]')
-            idnode = nodes.get(f'[oid_{ch.identifier}]')
-            set_color_ramp_from_ch(ch, color_lut)
-            if idnode is not None:
-                idnode.attribute_type = 'INSTANCER'
-            if remap is not None and color_lut is not None:
-                if 'max' in metadata:
-                    remap.inputs.get('# Objects').default_value = metadata['max']
-                remap.inputs.get('Revolving Colormap').default_value = (color_lut.color_ramp.interpolation == 'CONSTANT')
-                remap.inputs.get('# Colors').default_value = max(len(color_lut.color_ramp.elements), 5)
-            princ = mat.node_tree.nodes.get(f"[{ch.identifier}] principled")
-            if princ is not None and ch.viz.emission and princ.inputs[29].default_value == 0.0:
-                princ.inputs[29].default_value = 0.5
-            elif princ is not None and not ch.viz.emission and princ.inputs[29].default_value == 0.5:
-                princ.inputs[29].default_value = 0
-        except Exception as e:
-            print(e)
-            pass
-        return
+            remap = branch._node("remap_oid")
+        except KeyError:
+            return
+        if "max" in metadata:
+            remap.inputs["# Objects"].default_value = metadata["max"]

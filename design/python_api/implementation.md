@@ -124,6 +124,8 @@ Implemented in [image adapters](../../microscopynodes/api/adapters.py), [model f
 
 ### 6. Share shader editing and finish GUI reload integration
 
+Implemented in [live branches](../../microscopynodes/blender_objects/styles.py), [scoped edits](../../microscopynodes/blender_objects/shader_edit.py) and the [shared representation builders](../../microscopynodes/blender_objects/base.py). The [shader tests](../../tests/test_shader_api.py) cover GUI reloads, material edits, saved graphs and static display samples. The [intensity workflows](workflows.md) describe the limits of quantitative interpretation.
+
 Use the [shared shader group classes](node_rewrite.md#3-convert-the-shader-groups) for individual nodes. Channel handles remain responsible for finding and editing branches in a shared material.
 
 - Build the GUI's default shader branches through the same live handles used by scripts. Keep a single material per representation. Associate a managed frame with its output socket. Follow the actual Add Shaders connection and allocate a free input only for new branches. Preserve mesh filtering when coloring from a projected attribute.

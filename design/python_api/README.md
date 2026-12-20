@@ -115,7 +115,7 @@ For multiple branches, use `ms.AddShaders(count=2, shaders=[a.o.shader, b.o.shad
 
 ## Prototype scope
 
-Array loading, file loading, geometry editing and initial `VolumeShader` and `MeshShader` settings are implemented. The remaining sections and `.pyi` files also describe planned features, including live shader branch editors and style copies. Use `stubs/` only as an editor type search path for the prototype.
+Array loading, file loading, geometry editing, live shader editing and style copies are implemented. Use `stubs/` only as an editor type search path for the prototype.
 
 See the [implementation plan](implementation.md) for the shared GUI and scripting hooks, migration sequence and acceptance tests.
 
@@ -178,7 +178,7 @@ Native `DatasetModel.from_array` and `SourceModel.from_array` share one calibrat
 - Read spatial scale and translation in array order, skipping C and T. Map by axis name into the XYZ diagonal and translation column. Missing Z has scale 1 and translation 0. Validate vector lengths and positive spacing. For ZYX, `scale=(0.4, 0.1, 0.1)` and `translate=(1, 2, 3)` give XYZ spacing `(0.1, 0.1, 0.4)` and origin `(3, 2, 1)`.
 - Share a single lazy array across channels. Wrap NumPy once with Dask and retain existing Dask chunks. Keep `source_axes_order` intact and remove C from each channel's view. Building a model must not compute the whole image.
 - Apply native defaults once, then explicit arguments. Broadcast one palette, one opacity or one contrast specification. A sequence of palettes or strengths must match the channel count. A nonempty name list must also match. Retain the source label and use the existing name sanitation and disambiguation rules for bundle keys.
-- Use named palettes or solid colors. Interpret contrast limits in the grid's shader input range, normally normalized to 0–1. Opacity is a nonnegative strength factor relative to the default Volume Alpha multiplier, with 1 preserving the default. Omitted values retain native histogram and style defaults.
+- Use named palettes or solid colors. Interpret contrast limits in the grid's shader input range, normally normalized to 0–1. Opacity is a strength factor from 0 to 100 relative to the default Volume Alpha multiplier, with 1 preserving the default. Omitted values retain native histogram and style defaults.
 
 ### Contrast curves
 
@@ -296,7 +296,27 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 **Source inclusion.** New graphs use the import node's own `Include` input. For example, `imported.node.inputs["Include"].default_value = False` excludes that instance for all its consumers. RAM streaming counts a source once while any eligible import instance is present and included, even if its output is disconnected. Exclude or remove unused imports to free their budget. Existing modifier switches remain connected in older files.
 
-## Shared material and planned branch editing
+## Shared materials and live branch editing
+
+Each channel exposes a live `.shader` handle. For example, copy the current settings to another branch, then adjust only that branch.
+
+```python
+nucleus = ds.volume.bundle["Nucleus"].shader
+signal = ds.volume.bundle["Signal"].shader
+signal.apply(nucleus.copy())
+signal.colormap = "inferno"
+signal.contrast_limits = [(0., 0.), (.25, .6), (1., 1.)]
+signal.alpha_limits = (.05, .95)
+signal.alpha_mode = "Constant Alpha"
+signal.opacity = .8
+
+with signal.edit() as branch:
+    branch.contrast_input = branch.intensity ** 2
+```
+
+A copy reads the actual ramp stops, including manual edits. Applying a style changes only its specified settings. Use `signal.volume_alpha.inputs["Alpha Multiplier"]` for direct keyframing. Opacity 1 sets this multiplier to 10. The supported range is 0–100. Constant alpha still clips values at the limits. Linked inputs keep their links, so the socket default can differ from the evaluated value.
+
+**GUI reloads** use the same branch controls. Update Data leaves styling alone. Update Settings reapplies panel colors and emission, even if the panel values are unchanged. Custom links, derived branches, keyframes and controls omitted by the panel remain in place. Add Empty Channel creates a disconnected bundle entry and matching shader. Connect it in Geometry Nodes or with `replace_channel`.
 
 The [shader contract](stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Identify each managed output by representation and socket identifier. Find its frame and read its current Add Shaders slot from the links. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Grow the shader group when full, preserving links. Never reuse an occupied slot.
 

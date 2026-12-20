@@ -6,8 +6,8 @@ def diverging(data: np.ndarray, *, data_range: tuple[float, float] | None = None
               color_range: tuple[float, float] | None = None):
     """Return display data, physical range and contrast stops for a diverging LUT.
 
-    Keep the raw array for measurements. A later importer must preserve the
-    display domain [0, 1] for these stops to apply unchanged.
+    Keep the raw array for measurements. Use unit_display_range on the loaded
+    channel to preserve the display domain before applying the color ramp.
     """
     raw = np.asarray(data, dtype=np.float64)
     if not raw.size or not np.isfinite(raw).all():
@@ -55,3 +55,18 @@ if __name__ == "__main__":
     assert stops == [(0.125, 0.0), (0.25, 0.5), (0.625, 1.0)]
     rgb = linear_rgb(np.array([[[255, 64, 0]]]), white=255, srgb=False)
     np.testing.assert_allclose(rgb[:, 0, 0], [1, 64 / 255, 0])
+
+
+def unit_display_range(channel):
+    """Keep a static float image prepared in [0, 1] on a common display scale.
+
+    Apply after loading each source, and again after data reload. The importer
+    divided these values by the source peak before building its grid.
+    """
+    inputs = channel.import_node.inputs
+    peak = inputs["Original Maximum"].default_value
+    if not 0.0001 <= peak <= 1:
+        raise ValueError("Expected a static unit image with a representable reciprocal peak")
+    inputs["VDB Minimum"].default_value = 0.
+    inputs["VDB Maximum"].default_value = 1. / peak
+    inputs["Normalized"].default_value = True

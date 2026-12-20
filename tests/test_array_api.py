@@ -233,7 +233,7 @@ def test_array_cache_switch_and_cancellation(sources, tmp_path):
     assert ds.volume.import_node(ch).inputs["Source"].default_value == "VDB"
 
 
-@pytest.mark.parametrize("script", ["calibrated", "multiple_sources", "masking", "quickstart", "projection"])
+@pytest.mark.parametrize("script", ["calibrated", "multiple_sources", "masking", "quickstart", "projection", "shading"])
 def test_array_examples(script, sources, monkeypatch):
     examples = Path(__file__).parents[1] / "design/python_api/examples"
     monkeypatch.syspath_prepend(str(examples))

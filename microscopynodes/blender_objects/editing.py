@@ -1,18 +1,16 @@
 """Scoped edits to a live representation. No persistent Python graph or registry."""
 from contextlib import contextmanager
-from uuid import uuid4
 
 import bpy
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
-from ..data_model import SourceModel, ChannelVizModel, validate_channel_name
+from ..data_model import SourceModel, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
-from .colormap import set_color_ramp_from_ch
 from .channels import VolumeChannel
-from .styles import MeshShader, Output, VolumeShader, apply_style
+from .styles import MeshShader, VolumeShader
 
 
 def _wrap_import(node: bpy.types.Node) -> ImportMicroscopyVolume:
@@ -107,21 +105,11 @@ class _EditSession:
             source = local
         else:
             local = None
-        slot = len(self.obj.bundle)
-        viz = source.viz if source else ChannelVizModel(ix=slot, name=name)
-        metadata = {"threshold": 0.0, "max": 1}
-        if source is not None:
-            metadata.update(source.import_for(self.obj.min_type).metadata)
-        output = Output(name, "out_" + uuid4().hex[:12], slot, viz, metadata)
-        mat = self.obj.add_material(output)
-        add = mat.node_tree.nodes["Add Shaders"]
-        self.obj.shader_count = len(add.inputs)
-        output.slot = next((i for i, inp in enumerate(add.inputs) if not inp.is_linked), 0)
-        entry = self.obj.publish(output, socket)
-        set_color_ramp_from_ch(output, mat.node_tree.nodes[f"[color_lut_{output.identifier}]"])
+        entry = self.obj.publish_output(name, socket, source)
         if local is not None:
             entry._branch[2]["_MiN_import_id"] = local.identifier
-        apply_style(entry, shader)
+        if shader is not None:
+            entry.shader.apply(shader)
         return entry
 
     def replace(self, name, value, shader):
@@ -129,7 +117,8 @@ class _EditSession:
         entry = self.obj.bundle[name]
         target = entry._input
         self.node_tree.links.new(socket, target)
-        apply_style(entry, shader)
+        if shader is not None:
+            entry.shader.apply(shader)
         return entry
 
     def _commit_imports(self):

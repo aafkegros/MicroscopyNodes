@@ -6,14 +6,13 @@ from nodebpy.builder import FloatSocketGrid
 
 from .channels import VolumeChannel
 from .editing import _GridImport
-from .styles import VolumeShader, apply_volume_limits
+from .styles import VolumeShader
 from ..data_model import SourceModel
 from .base import ChannelObject
 from ..handle_blender_structs.node_handling import expand_node_ui
 from ..handle_blender_structs.min_keys import min_keys
 from ..nodes.geometry import ActiveGridPositions
 from ..nodes import shader as ms
-from .colormap import set_color_ramp_from_ch
 
 
 class VolumeObject(_GridImport, ChannelObject):
@@ -115,22 +114,11 @@ class VolumeObject(_GridImport, ChannelObject):
             nodes.remove(old)
             new.name = name
 
-    def update_material(self, mat, ch):
-        nodes = mat.node_tree.nodes
+    def update_material(self, branch, ch):
+        super().update_material(branch, ch)
         metadata = ch.import_for(self.min_type).metadata
-
-        color_lut = nodes.get(f'[color_lut_{ch.identifier}]')
-        if color_lut is not None:
-            set_color_ramp_from_ch(ch, color_lut)
-
-        if metadata:
+        if "histogram" in metadata:
             self.update_histogram(ch, metadata["histogram"])
-
-        apply_volume_limits(nodes, ch.identifier, ch.viz.contrast_limits, ch.viz.opacity)
-        microscopy_shading = nodes.get(f'[microscopy_shading_{ch.identifier}]')
-        if microscopy_shading is not None:
-            microscopy_shading.inputs["Emission / Scattering"].default_value = float(not ch.viz.emission)
-        return
 
     def init_channel_shader(self, mat, ch):
         mat.use_nodes = True
@@ -165,7 +153,6 @@ class VolumeObject(_GridImport, ChannelObject):
                 color=lut.o.color,
                 alpha=alpha.o.alpha,
                 alpha_intensity_coupling=alpha.o.alpha_intensity_coupling,
-                emission_scattering=float(not ch.viz.emission),
             ).props(width=300)
             shading.node.name = f"[microscopy_shading_{ch.identifier}]"
             shading.node.location = (150, y)
@@ -173,7 +160,6 @@ class VolumeObject(_GridImport, ChannelObject):
                 socket.socket.hide_value = True
             expand_node_ui(shading.node)
 
-        apply_volume_limits(mat.node_tree.nodes, ch.identifier, ch.viz.contrast_limits, ch.viz.opacity)
         frame, _ = self.add_ch_to_shader(mat, ch, shading.o.shader.socket)
         for branch in (attribute, contrast, limits, alpha, lut, shading):
             branch.node.parent = frame

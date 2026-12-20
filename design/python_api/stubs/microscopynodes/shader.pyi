@@ -1,11 +1,14 @@
 """Configuration values and live handles into a representation's shared material."""
 from contextlib import AbstractContextManager
+from typing import Literal
 from bpy.types import (
     Material, NodeFrame, ShaderNodeAttribute, ShaderNodeGroup,
     ShaderNodeTree, ShaderNodeValToRGB,
 )
 from nodebpy.builder import ColorSocket, FloatSocket, ShaderSocket
 from .models import Contrast, Limits, Palette
+
+AlphaMode = Literal["Linear Alpha", "Constant Alpha"]
 
 class VolumeShader:
     """Detached settings. Unspecified fields inherit the source or native defaults."""
@@ -14,10 +17,11 @@ class VolumeShader:
     alpha_limits: Limits | None
     opacity: float | None
     emission: bool | None
+    alpha_mode: AlphaMode | None
     def __init__(
         self, *, colormap: Palette | None = None, contrast_limits: Contrast | None = None,
         alpha_limits: Limits | None = None, opacity: float | None = None,
-        emission: bool | None = None,
+        emission: bool | None = None, alpha_mode: AlphaMode | None = None,
     ) -> None: ...
 
 class MeshShader:
@@ -45,6 +49,8 @@ class VolumeBranch(_Branch):
     alpha_limits: Limits
     opacity: float
     emission: bool
+    alpha_mode: AlphaMode
+    def apply(self, style: VolumeShader) -> None: ...
     def copy(self) -> VolumeShader:
         """Snapshot managed settings without copying links or custom nodes."""
         ...
@@ -52,6 +58,7 @@ class VolumeBranch(_Branch):
 
 class MeshBranch(_Branch):
     signal_attribute: ShaderNodeAttribute | None
+    def apply(self, style: MeshShader) -> None: ...
     def copy(self) -> MeshShader: ...
     def edit(self) -> AbstractContextManager[ShaderEdit]: ...
 

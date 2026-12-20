@@ -1,4 +1,4 @@
-"""Opt-in EM settings for one file channel using today's default node names."""
+"""Opt-in EM settings for one file channel using the shared live shader controls."""
 from cmap import Colormap
 import microscopynodes as micn
 
@@ -15,8 +15,8 @@ def open_em(path: str, density: float = 1.0) -> micn.Dataset:
     channel.viz.cmap = Colormap(["black", "white"])
     ds = micn.load(model)
     output = next(iter(ds.volume.bundle.values()))
-    nodes = ds.volume.material.node_tree.nodes
-    alpha = nodes[f"[volume_alpha_{output.source_id}]"]
-    alpha.inputs["Alpha Mode"].default_value = "Constant Alpha"
-    alpha.inputs["Alpha Multiplier"].default_value = density
+    output.shader.apply(micn.VolumeShader(
+        alpha_mode="Constant Alpha", alpha_limits=(0., 1.), opacity=density / 10,
+        contrast_limits=(0., 1.), emission=False,
+    ))
     return ds

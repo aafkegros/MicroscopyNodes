@@ -1,8 +1,6 @@
 import bpy
-import numpy as np
 from bpy.types import Operator
 
-from ...data_model import ChannelDataModel, SourceModel, ChannelVizModel
 from ...handle_blender_structs.min_keys import min_keys
 
 
@@ -19,40 +17,6 @@ def _object_type(obj):
             None,
         )
     return None
-
-
-def _next_channel_index(material):
-    indices = [
-        int(node.name.removeprefix("[frame_ch_id").removesuffix("]"))
-        for node in material.node_tree.nodes
-        if node.name.startswith("[frame_ch_id") and node.name.endswith("]")
-    ]
-    return max(indices, default=-1) + 1
-
-
-def _channel_model(channel_index, object_type):
-    name = f"Channel {channel_index}"
-    channel = SourceModel(
-        cache_path="",
-        data=ChannelDataModel(
-            dataset_resolution=0,
-            ix=channel_index,
-            axes_order="xyz",
-            unit=1.0,
-            source="empty channel",
-        ),
-        viz=ChannelVizModel(
-            ix=channel_index,
-            name=name,
-            emission=True,
-        ),
-    )
-    channel.import_for(object_type).metadata = {
-        "histogram": np.ones(2, dtype=float),
-        "threshold": 0.0,
-        "max": 1,
-    }
-    return channel
 
 
 class MIN_OT_Add_Empty_Channel(Operator):
@@ -73,13 +37,13 @@ class MIN_OT_Add_Empty_Channel(Operator):
 
         min_object = MinObjectFactory(object_type, obj=obj)
         material = min_object.add_material(None)
-        if material.node_tree.nodes.get("Add Shaders") is None:
-            min_object.init_shader(material)
+        if not material.node_tree or material.node_tree.nodes.get("Add Shaders") is None:
+            self.report({"ERROR"}, "This material has no managed Add Shaders node")
+            return {"CANCELLED"}
 
-        channel_index = _next_channel_index(material)
-        min_object.shader_count = max(min_object.shader_count, channel_index + 1)
-        min_object.ensure_channel_capacity()
-        channel = _channel_model(channel_index, object_type)
-        min_object.init_channel_shader(material, channel)
-        min_object.update_material(material, channel)
+        channels = min_object.bundle
+        index = len(channels)
+        while f"Channel {index}" in channels:
+            index += 1
+        min_object.publish_output(f"Channel {index}")
         return {"FINISHED"}

@@ -2,12 +2,6 @@ import bpy
 from cmap import Color, Colormap
 
 
-def set_color_ramp_from_ch(ch, ramp_node):
-    lut, linear = colormap_to_lut(ch.viz.cmap)
-    set_color_ramp(ramp_node, lut, linear, "Colormap")
-    return
-
-
 def colormap_to_lut(colormap, max_values=32):
     n_colors = min(max(len(colormap.color_stops), 1), max_values)
     lut = colormap.lut(n_colors)

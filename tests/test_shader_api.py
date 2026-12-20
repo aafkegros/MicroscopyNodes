@@ -1,0 +1,215 @@
+"""Public shader controls and GUI reloads against real Blender node trees."""
+import bpy
+import numpy as np
+import pytest
+from nodebpy import geometry as g, shader as s
+
+import microscopynodes as micn
+from .test_dataset_state import sources
+
+
+def pair():
+    return micn.add_image(np.arange(1024, dtype='f4').reshape(2, 8, 8, 8),
+                          channel_axis=0, channel_names=["A", "B"])
+
+
+def test_live_style_copy_and_growth(sources):
+    ds = pair()
+    a, b = ds.volume.bundle.values()
+    branch = a.shader
+    assert isinstance(branch, micn.VolumeBranch)
+    b.shader.apply(branch.copy())
+    branch.colormap = "inferno"
+    branch.color_lut.color_ramp.elements[1].position = .017
+    branch.contrast_limits = [(0., 0.), (.2, .4), (.7, .8), (1., 1.)]
+    branch.alpha_limits = (.1, .9)
+    branch.alpha_mode = "Constant Alpha"
+    branch.opacity = .7
+    branch.emission = False
+    style = branch.copy()
+    b.shader.apply(style)
+    assert b.shader.material == branch.material
+    assert b.shader.contrast_limits == branch.contrast_limits
+    assert b.shader.alpha_limits == pytest.approx((.1, .9))
+    assert b.shader.alpha_mode == "Constant Alpha"
+    assert not b.shader.emission and b.shader.opacity == pytest.approx(.7)
+    assert b.shader.color_lut.color_ramp.elements[1].position == pytest.approx(.017)
+    branch.contrast_limits = (.25, .75)
+    branch.colormap = "viridis"
+    assert b.shader.contrast_limits == style.contrast_limits
+    assert b.shader.color_lut.color_ramp.elements[1].position == pytest.approx(.017)
+    tree = branch.node_tree
+    add = tree.nodes["Add Shaders"]
+    count = len(add.inputs)
+    src = add.inputs[0].links[0].from_socket
+    tree.links.remove(add.inputs[0].links[0])
+    tree.links.new(src, add.inputs[-1])
+    a.visible = False
+    assert branch.slot == count - 1
+    with ds.volume() as volume:
+        for i in range(count - 1):
+            volume.add_channel(f"Copy {i}", grid=a.grid, shader=style)
+    assert len(ds.volume.object.data.materials) == 1
+    assert branch.slot == count - 1 and not a.visible
+    assert len({c.shader.slot for c in ds.volume.bundle.values()}) == count + 1
+
+
+def test_scoped_volume_edits(sources):
+    ds = pair()
+    a, b = ds.volume.bundle.values()
+    tree = a.shader.node_tree
+    original = b.shader.microscopy_shading
+    count = len(tree.nodes)
+    with pytest.raises(TypeError):
+        with a.shader.edit() as edit:
+            edit.contrast_input = edit.intensity ** 2
+            edit.alpha = edit.color
+    assert len(tree.nodes) == count
+    assert a.shader.contrast.inputs["Fac"].links[0].from_node == a.shader.attribute
+    a.visible = False
+    with a.shader.edit() as edit:
+        edit.contrast_input = edit.intensity ** 2
+        edit.alpha = edit.intensity
+        edit.output = s.VolumeAbsorption(color=edit.color, density=edit.alpha).o.volume
+    assert not a.visible
+    assert a.shader.microscopy_shading.inputs["Alpha"].links[0].from_node == a.shader.attribute
+    with a.shader.edit() as edit:
+        assert edit.output.socket.node.type == 'VOLUME_ABSORPTION'
+        assert edit.contrast_input.socket.node.parent == a.shader.frame
+    assert b.shader.microscopy_shading == original
+
+
+def test_mesh_filter_and_copy(sources):
+    with micn.Dataset().surface() as surface:
+        a = surface.add_channel("A", mesh=g.Cube().o.mesh,
+                                shader=micn.MeshShader(attribute="mean", colormap="magma"))
+        b = surface.add_channel("B", mesh=a.mesh, shader=a.shader.copy())
+    shader = a.shader
+    assert isinstance(shader, micn.MeshBranch)
+    assert b.shader.signal_attribute.attribute_name == "mean"
+    assert b.shader.signal_attribute != shader.signal_attribute
+    with shader.edit() as edit:
+        edit.output = s.Emission(color=edit.color).o.emission
+    assert shader.filter.inputs["Shader"].links[0].from_node.type == 'EMISSION'
+    assert shader.filter.inputs["Attribute"].links[0].from_node == shader.attribute
+    assert shader.attribute.attribute_name == "A"
+    assert shader.signal_attribute.attribute_name == "mean"
+    assert b.shader.filter.inputs["Shader"].links[0].from_node == b.shader.principled
+
+
+@pytest.mark.parametrize("data,settings", [(True, False), (False, True), (True, True)])
+def test_panel_round_trip(sources, tmp_path, data, settings):
+    scene = bpy.context.scene
+    scene.MiN_input_file = str(sources[0])
+    scene.MiN_cache_option = "PATH"
+    scene.MiN_cache_path = str(tmp_path)
+    row = scene.MiN_channelList[0]
+    row.name = "DNA"
+    row.volume = True
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    ds = micn.Dataset.from_holder(scene.MiN_reload)
+    channel = ds.volume.bundle["DNA"]
+    shader = channel.shader
+    original = shader.emission
+    shader.emission = not original
+    shader.opacity = .3
+    multiplier = shader.volume_alpha.inputs["Alpha Multiplier"]
+    multiplier.keyframe_insert("default_value", frame=1)
+    shader.opacity = .8
+    multiplier.keyframe_insert("default_value", frame=2)
+    with shader.edit() as edit:
+        edit.contrast_input = edit.intensity ** 2
+        edit.output = s.VolumeAbsorption(color=edit.color, density=edit.alpha).o.volume
+    row.name = "Renamed"
+    scene.MiN_update_data = data
+    scene.MiN_update_settings = settings
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    name = "Renamed" if settings else "DNA"
+    assert channel.name == shader.attribute.attribute_name == name
+    assert shader.emission == (original if settings else not original)
+    assert shader.contrast.inputs["Fac"].links[0].from_node.type == 'MATH'
+    assert len(ds.volume.object.data.materials) == 1
+    if data and settings:
+        path = str(tmp_path / "edited.blend")
+        holder = ds.holder.object.name
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        ds = micn.Dataset.from_holder(bpy.data.objects[holder])
+        shader = ds.volume.bundle[name].shader
+    with shader.edit() as edit:
+        assert edit.output.socket.node.type == 'VOLUME_ABSORPTION'
+    for frame, opacity in [(1, .3), (2, .8)]:
+        bpy.context.scene.frame_set(frame)
+        assert shader.opacity == pytest.approx(opacity)
+
+
+def test_gui_empty_channel(sources):
+    ds = pair()
+    bpy.context.view_layer.objects.active = ds.volume.object
+    assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}
+    empty = ds.volume.bundle["Channel 2"]
+    assert empty.source_id is None and empty.shader.material == ds.volume.material
+    assert empty.shader.attribute.attribute_name == empty.name
+    with ds.volume() as volume:
+        volume.replace_channel(empty.name, grid=volume.bundle["A"].grid)
+    assert empty.grid.socket == ds.volume.bundle["A"].grid.socket
+
+
+@pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
+def test_display_samples(sources, tmp_path, storage, monkeypatch):
+    from pathlib import Path
+    from nodebpy import TreeBuilder
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "design/python_api/examples"))
+    from intensity import diverging, linear_rgb, unit_display_range
+    from rgb import shade_rgb
+
+    signed, _, stops = diverging(np.array([-2, 0, 1, 6]), color_range=(-1, 3))
+    rgb = linear_rgb(np.array([[[0, 0, 0], [255, 64, 0], [64, 32, 0], [0, 0, 0]]]),
+                     white=255, srgb=False)
+    values = np.vstack([signed, rgb[:, 0]])
+    data = np.tile(values[:, None, None, :], (1, 4, 4, 1))
+    model = micn.DatasetModel.from_image(data, channel_axis=0, channel_names=["Signed", "R", "G", "B"])
+    model.cache_option = storage
+    model.cache_path = str(tmp_path)
+    ds = micn.load(model)
+    signed_channel, red, green, blue = ds.volume.bundle.values()
+    signed_channel.shader.contrast_limits = stops
+    unit_display_range(signed_channel)
+    shade_rgb(red, green, blue)
+    assert red.visible and not green.visible and not blue.visible
+    assert green.included and blue.included
+    assert red.shader.microscopy_shading.inputs["Color"].links[0].from_node.type == 'MIX'
+
+    with TreeBuilder.geometry(ds.volume.node_tree, arrange=None, split_inputs=False) as builder:
+        points = g.Points(count=4).o.points
+        for name, channel in ds.volume.bundle.items():
+            sample = g.SampleGridIndex.float(grid=channel.grid, x=g.Index().o.index, y=1, z=1)
+            points = g.StoreNamedAttribute.point.float(
+                geometry=points, name=name, value=sample.o.value,
+            ).o.geometry
+        builder.link(points, ds.volume.node_tree.nodes["Group Output"].inputs["Geometry"])
+    bpy.context.view_layer.update()
+    obj = ds.volume.object.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    geometry = obj.evaluated_geometry()
+    cloud = geometry.pointcloud
+    for name, row in zip(ds.volume.bundle, values):
+        sampled = np.empty(4, dtype='f4')
+        cloud.attributes[name].data.foreach_get("value", sampled)
+        np.testing.assert_allclose(sampled, row * .9999, atol=1e-5, err_msg=name)
+
+
+def test_em_preset(sources, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "design/python_api/examples"))
+    from em import open_em
+
+    ds = open_em(str(sources[0]), density=.5)
+    shader = next(iter(ds.volume.bundle.values())).shader
+    assert shader.alpha_mode == "Constant Alpha"
+    assert shader.opacity == pytest.approx(.05) and not shader.emission
+    assert shader.alpha_limits == shader.contrast_limits == (0., 1.)
+    stops = shader.color_lut.color_ramp.elements
+    np.testing.assert_allclose(stops[0].color[:3], (0., 0., 0.))
+    np.testing.assert_allclose(stops[-1].color[:3], (1., 1., 1.))

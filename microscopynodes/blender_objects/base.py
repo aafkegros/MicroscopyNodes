@@ -1,13 +1,14 @@
 from contextlib import AbstractContextManager
 from types import MappingProxyType
 from typing import Self
+from uuid import uuid4
 
 import bpy
 from nodebpy import TreeBuilder, geometry as g, shader as s
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
 from .editing import _EditSession, _edit_representation
-from .styles import MeshShader
-from ..data_model import SourceModel
+from .styles import MeshShader, Output
+from ..data_model import ChannelVizModel, SourceModel
 from .channels import MeshChannel, VolumeChannel, find_import_node, set_included
 from ..handle_blender_structs.node_handling import (
     expand_node_ui,
@@ -32,7 +33,7 @@ def apply_volume_metadata(node, metadata):
 
 class MiNObject(BlenderObject):
     exists = True
-    min_type = None # needs to be of type min_keys
+    min_type: min_keys
 
     def __init__(self, obj=None):
         super().__init__(obj) 
@@ -354,6 +355,12 @@ class ChannelObject(MiNObject):
         if "_MiN_source_id" in node and "_MiN_bundle_socket" not in node:
             # A script owns publication and styling downstream of this import.
             return
+        socket = self.channel_bundle_input(ch)
+        if socket is None:
+            return
+        entry = self.bundle[socket.name]
+        if entry._branch:
+            entry.shader.frame["_MiN_bundle_socket"] = socket.identifier
         self.update_channel_bundle_name(ch)
         for socket in self.node_group.interface.items_tree:
             if (isinstance(socket, bpy.types.NodeTreeInterfaceSocket)
@@ -361,9 +368,10 @@ class ChannelObject(MiNObject):
                 set_name_socket(socket, ch.name.replace("-", "_"))
 
         self.update_gn(ch)
-        mat = self.add_material(ch)
-        self.update_channel_shader_attribute(mat, ch)
-        self.update_material(mat, ch)
+        if entry._branch:
+            branch = entry.shader
+            branch.frame.label = entry.name
+            self.update_material(branch, ch)
 
 
     def update_import_node(self, import_node, inputs, ch):
@@ -410,9 +418,9 @@ class ChannelObject(MiNObject):
     def ch_present(self, ch):
         return self.import_node(ch) is not None
 
-    def update_material(self, mat, ch):
-        return
-    
+    def update_material(self, branch, ch):
+        branch.apply_defaults(ch.viz)
+
     def update_gn(self, ch):
         return
 
@@ -521,6 +529,18 @@ class ChannelObject(MiNObject):
                 min_y_loc = min(min_y_loc, node.location[1])
         return in_node.location[0] + 400, min_y_loc - 300
 
+    def publish_output(self, name, socket=None, source=None):
+        """Create a derived output, optionally leaving its bundle input open for the GUI."""
+        mat = self.add_material(None)
+        inputs = mat.node_tree.nodes["Add Shaders"].inputs
+        slot = next((i for i, inp in enumerate(inputs) if not inp.is_linked), len(inputs))
+        viz = source.viz if source else ChannelVizModel(ix=slot, name=name)
+        metadata = {"threshold": 0.0, "max": 1}
+        if source is not None:
+            metadata.update(source.import_for(self.min_type).metadata)
+        output = Output(name, "out_" + uuid4().hex[:12], slot, viz, metadata)
+        return self.publish(output, socket)
+
     def publish(self, ch, socket, node=None):
         """Connect the bundle input and bind its branch in the shared material."""
         combine = self.node_tree.nodes["Channel Bundle"]
@@ -529,12 +549,15 @@ class ChannelObject(MiNObject):
         target = combine.inputs[item.name]
         if node is not None:
             node["_MiN_bundle_socket"] = target.identifier
-        self.node_tree.links.new(socket, target)
+        if socket is not None:
+            self.node_tree.links.new(socket, target)
         mat = self.add_material(ch)
         self.init_channel_shader(mat, ch)
         frame = mat.node_tree.nodes[f"[frame_{ch.identifier}]"]
         frame["_MiN_bundle_socket"] = target.identifier
-        return self.bundle[item.name]
+        entry = self.bundle[item.name]
+        entry.shader.apply_defaults(ch.viz)
+        return entry
 
     def update_channel_bundle_name(self, ch):
         combine = self.node_group.nodes["Channel Bundle"]
@@ -547,12 +570,6 @@ class ChannelObject(MiNObject):
         node = self.import_node(ch)
         node["_MiN_source_id"] = ch.identifier
         node["_MiN_bundle_socket"] = socket.identifier
-
-    def update_channel_shader_attribute(self, mat, ch):
-        channel_attribute = mat.node_tree.nodes.get(f"[channel_load_{ch.identifier}]")
-        if channel_attribute is not None:
-            channel_attribute.attribute_name = ch.name.replace("-", "_")
-            channel_attribute.label = ch.name.replace("-", "_")
 
     def new_slice_cube_mask(self, ch, import_node):
         source = self.slice_cube_source(import_node)
@@ -590,7 +607,6 @@ class ChannelObject(MiNObject):
     def add_ch_to_shader(self, mat, ch, shader_socket):
         nodes = mat.node_tree.nodes
         links = mat.node_tree.links
-        y_offset = -self.shader_y_step * ch.slot
         add_shaders = nodes["Add Shaders"]
 
         frame = nodes.new("NodeFrame")
@@ -605,11 +621,11 @@ class ChannelObject(MiNObject):
         if master_frame is not None:
             frame.parent = master_frame
 
-        target = add_shaders.inputs[ch.slot]
-        if target.is_linked:
+        target = add_shaders.inputs[ch.slot] if ch.slot < len(add_shaders.inputs) else None
+        if target is None or target.is_linked:
             target = next((s for s in add_shaders.inputs if not s.is_linked), None)
             if target is None:
-                self.shader_count += 1
+                self.shader_count = len(add_shaders.inputs) + 1
                 self.ensure_channel_capacity()
                 target = add_shaders.inputs[-1]
         links.new(shader_socket, target)

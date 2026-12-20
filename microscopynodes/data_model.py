@@ -359,7 +359,7 @@ class ChannelVizModel(BaseModel):
     cmap: Colormap | None = None
     surf_resolution: int = 0 # will be deprecated?
     contrast_limits: Contrast | None = None
-    opacity: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    opacity: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
 
     @field_validator("contrast_limits")
     @classmethod

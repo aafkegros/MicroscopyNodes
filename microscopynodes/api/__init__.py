@@ -7,9 +7,9 @@ from ..blender_objects.channels import MeshChannel, VolumeChannel
 from ..blender_objects.labelmask import LabelmaskObject as Labelmask
 from ..blender_objects.surface import SurfaceObject as Surface
 from ..blender_objects.volume import VolumeObject as Volume
-from ..blender_objects.styles import MeshShader, VolumeShader
+from ..blender_objects.styles import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 __all__ = [
     "add_image", "add_labels", "Contrast", "PerChannel", "Source", "load", "open", "Dataset", "MeshChannel", "MeshRepresentation", "Volume", "VolumeChannel",
-    "MeshShader", "VolumeShader", "Surface", "Labelmask",
+    "MeshBranch", "VolumeBranch", "MeshShader", "VolumeShader", "Surface", "Labelmask",
 ]

@@ -4,15 +4,15 @@ These examples separate what the extension knows about a dataset from work a scr
 
 | Workflow | What works today | Main constraint |
 | --- | --- | --- |
-| [Signed intensities](#1-signed-intensities) | NumPy mapping | High difficulty for exact values across both backends |
-| [Processed overlay](#2-processed-overlay) | External processing and file imports | Direct arrays need phase 5 |
-| [EM display](#3-em-display) | Model settings and a shader menu | Low difficulty for an opt-in preset |
+| [Signed intensities](#1-signed-intensities) | Static display mapping in RAM and VDB | Quantitative values across frames and levels remain unverified |
+| [Processed overlay](#2-processed-overlay) | Direct array imports and external processing | Crops and resampling need correct affines |
+| [EM display](#3-em-display) | Opt-in scattering and constant alpha | Needs scene lighting |
 | [Per-object measurements](#4-per-object-measurements) | Read evaluated attributes | Requires real object IDs and a sampling definition |
 | [Tracks](#5-tracks) | Independent nodebpy group | Time and coordinate conversion |
 | [Class layout](#6-class-layout) | Independent nodebpy group | ID lookup and instance origins |
 | [Camera](#7-camera) | Evaluated surface and bpy | Threshold and sampling affect the estimate |
 | [Map and structure](#8-map-and-structure) | Two separate loaders | Physical registration needs verification |
-| [RGB](#9-rgb) | NumPy conversion and shader group | One shared scale through import and shading |
+| [RGB](#9-rgb) | Three live grids mixed in one branch | Requires a common static display range |
 | [Mesh prompts](#10-mesh-prompts) | Coordinate conversion is feasible | Defer inference and annotation integration |
 
 ### Reproduce the small checks
@@ -25,18 +25,22 @@ Use [diverging](examples/intensity.py) to measure the full finite array once. Se
 
 ```python
 import numpy as np
-from intensity import diverging
+from intensity import diverging, unit_display_range
 
 raw = np.array([[-2., -1., 0.], [1., 3., 6.]])
 limits = (float(raw.min()), float(raw.max()))
 display, bounds, stops = diverging(raw, data_range=limits, color_range=(-1, 3))
-# Proposed array adapter, conditional on preserving the supplied display scale.
-ds = micn.add_image(display, colormap="coolwarm", contrast_limits=stops)
+ds = micn.add_image(display, colormap="coolwarm",
+                    contrast_limits=[(x * .9999, y) for x, y in stops])
+channel = next(iter(ds.volume.bundle.values()))
+unit_display_range(channel)
 ```
 
 Zero sits at 0.25 of the input range. The contrast stops are `[(0.125, 0), (0.25, 0.5), (0.625, 1)]`. The middle stop maps zero to the neutral color. Values beyond the outer stops saturate. Set opacity independently if zero should disappear.
 
-**Open design question for phases 5–6.** A color ramp cannot recover lost intensity information. The current [grid group](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) remaps and clamps before multiplying by the original maximum on its unnormalized path. That operation can lose the signed offset. [RAM scaling](../../microscopynodes/io/volume.py) can depend on the sampled view. Define a fixed physical range per source, carry gain and offset through both backends, and verify background and sparse voxels separately. Check the same values across frames and levels. Avoid scanning a lazy dataset unless requested.
+**Static display range.** The [helper](examples/intensity.py) sets display bounds on the live import node after loading float data prepared in [0, 1]. Both storage paths divide by a peak before storing values. The helper compensates using the actual Original Maximum. It accepts peaks from 0.0001 through 1 because the VDB Maximum socket is capped at 10000. Normalized grids end at 0.9999. Multiply display stop positions by 0.9999 for exact alignment. Repeat the helper after a data reload, which refreshes the import metadata. This example assumes a single static full-resolution image. The [sampling tests](../../tests/test_shader_api.py) check evaluated grid values before rendering and color management.
+
+**Quantitative measurements.** A color ramp cannot recover lost intensity information. The current [grid group](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) remaps and clamps before multiplying by the original maximum on its unnormalized path. That operation can lose the signed offset. [RAM scaling](../../microscopynodes/io/volume.py) can depend on the sampled view. Define a fixed physical range per source, carry gain and offset through both backends, and verify background and sparse voxels separately. Check the same values across frames and levels. Avoid scanning a lazy dataset unless requested.
 
 ## 2. Processed overlay
 
@@ -47,12 +51,11 @@ from intensity import raw_and_smoothed
 from sample import specimen
 
 pair = raw_and_smoothed(specimen()[1])
-# Phase 5
 ds = micn.add_image(pair, channel_axis=0, channel_names=["Raw", "Smoothed"],
                     scale=(0.4, 0.1, 0.1), colormap=["cyan", "magenta"])
 ```
 
-Today, write a calibrated multichannel file externally and use `micn.open`, or import two calibrated files as [one model](README.md#combine-files). For a cropped or resampled result, give it its own affine. Compare an aligned landmark in both channels. Keep scikit-image optional and outside the extension.
+For file input, use `micn.open`, or import two calibrated files as [one model](README.md#combine-files). For a cropped or resampled result, give it its own affine. Compare an aligned landmark in both channels. Keep scikit-image optional and outside the extension.
 
 ## 3. EM display
 
@@ -63,7 +66,7 @@ ds = open_em("tomogram.mrc", density=0.5)
 
 [open_em](examples/em.py) uses the first channel, a black-to-white palette, scattering and the existing [Constant Alpha mode](../../microscopynodes/nodes/shader/volume_alpha.py). Constant density applies **inside** the alpha limits. The group clips the endpoints. Light the scene for scattering. Check that empty space stays clear and two in-range intensities differ in brightness at equal density.
 
-For phase 6, offer an explicit EM preset shared with the GUI. A file extension alone cannot distinguish a tomogram from a probability map. Keep the ordinary open defaults. Replace the helper’s dependency on the current managed node name with a branch handle when available.
+The opt-in helper uses the same live branch as a GUI import. Ordinary file opens keep their defaults because a file extension alone cannot distinguish a tomogram from a probability map.
 
 ## 4. Per-object measurements
 
@@ -75,7 +78,7 @@ ds = micn.Dataset.from_holder(bpy.context.active_object)
 means = object_means(ds.labelmask.object, ids="oid", signal="signal_mean")
 ```
 
-This works on a prepared mesh. Start with the [projection recipe](examples/projection.py) for the planned editor syntax. The current [projection group](../../microscopynodes/nodes/geometry/measure/project_grid_to_mesh.py) averages samples along each point normal. For labels, retain the [imported instance ID](../../microscopynodes/nodes/geometry/utilities/import_microscopy_meshes.py), realize instances and ensure `oid` and `signal_mean` reach the final mesh as integer and float point attributes. A plain isosurface needs a separate connected-component or label assignment. Restrict the input to one label source if IDs repeat.
+This works on a prepared mesh. Start with the [projection recipe](examples/projection.py) for the live editor syntax. The current [projection group](../../microscopynodes/nodes/geometry/measure/project_grid_to_mesh.py) averages samples along each point normal. For labels, retain the [imported instance ID](../../microscopynodes/nodes/geometry/utilities/import_microscopy_meshes.py), realize instances and ensure `oid` and `signal_mean` reach the final mesh as integer and float point attributes. A plain isosurface needs a separate connected-component or label assignment. Restrict the input to one label source if IDs repeat.
 
 [object_means](examples/evaluated.py) reads the [evaluated mesh](https://docs.blender.org/api/current/bpy.types.Object.html#bpy.types.Object.to_mesh), skips nonfinite samples and releases temporary geometry. It returns an unweighted vertex mean per ID. Remeshing can change that statistic. For an area mean, weight triangle means by world-space area. For voxel statistics, measure the original image with its label array. Record frame, level, units and any normalization. Check IDs 2 and 8 with expected means 1.5 and 5.5.
 
@@ -137,17 +140,18 @@ Map structure coordinates and voxel centers into one physical frame, then apply 
 
 ```python
 from intensity import linear_rgb
-from rgb import rgb_group
+from rgb import shade_rgb
 
 planes = linear_rgb(image_yxc, white=255, srgb=True)
-group = rgb_group()
+ds = micn.add_image(planes, channel_axis=0, channel_names=["Red", "Green", "Blue"])
+shade_rgb(*ds.volume.bundle.values())
 ```
 
 [linear_rgb](examples/intensity.py) uses one declared white level across all components. Choose 65535 for full-range 16-bit input or the actual encoding limit. Use the [sRGB transfer function](https://www.w3.org/TR/css-color-4/#color-conversion-code) for encoded pixels. Set `srgb=False` for linear data. Avoid normalizing each channel by its observed peak. A linear (255, 64, 0) pixel must arrive as (1, 64/255, 0).
 
 [rgb_group](examples/rgb.py) adds pure red, green and blue contributions using two Mix Color nodes with factor 1 and Add blending. Feed three aligned scalar attributes into the group in one material, connect its color to one shading branch and choose one opacity policy. Disable duplicate shader contributions while keeping the source grids available. Additive mixing here is equivalent to combining the components directly.
 
-The group is usable today. Automatic array loading and preserving a common numeric range through the importer still need work. Check a dim green component, a constant component, black and white through both storage paths before color management. An ordinary image texture is simpler for a single flat RGB plane.
+The live example uses the static display range above, compensates for the 0.9999 peak in the color path and uses the brightest component for alpha. It mutes the green and blue shader contributions while keeping their imports available. The tests sample black, peak red, dim green and an all-zero blue component from both storage paths. An ordinary image texture is simpler for a single flat RGB plane.
 
 ## 10. Mesh prompts
 
