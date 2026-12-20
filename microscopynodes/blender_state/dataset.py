@@ -108,7 +108,6 @@ class Dataset:
     def _source_model(self, source, name):
         """Validate a local input without preparing or publishing it."""
         from .import_pipeline import build_request
-        from ..file_to_array.options import resolve_cache
         from ..io.artifacts import GeneratedImportsModel
 
         holder = self.holder.object
@@ -133,7 +132,6 @@ class Dataset:
             slice_cube_mode=self.model.slice_cube_mode if self.model else "SHADER",
         )
         model = build_request(model).model
-        resolve_cache(model)
         return model, model.channels[-1]
 
     def _place_sources(self, model):
@@ -167,7 +165,7 @@ class Dataset:
         scene.frame_end = max(scene.frame_end, end)
 
     def add_source(self, source: SourceModel, *, name: str | None = None) -> SourceModel:
-        """Register a file source on this handle, without creating a representation."""
+        """Register a file or array source on this handle, without creating a representation."""
         model, local = self._source_model(source, name)
         if model is not self.model:
             self._place_sources(model)

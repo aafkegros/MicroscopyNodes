@@ -1,4 +1,4 @@
-"""Proposed syntax. Each call creates an independent dataset."""
+"""Each call creates an independent dataset."""
 import microscopynodes as micn
 from sample import specimen
 
@@ -10,9 +10,10 @@ labels = micn.add_labels(image[0].astype("uint16"))
 with micn.Dataset().volume() as volume:
     overlay = volume.dataset
     signal = volume.import_grid(micn.Source(image[1], name="Signal"))
-    volume.add_channel("Signal", grid=signal.o.grid, source=overlay.sources["Signal"])
-
-overlay.volume.bundle["Signal"].shader.colormap = "inferno"
+    volume.add_channel(
+        "Signal", grid=signal.o.grid, source=overlay.sources["Signal"],
+        shader=micn.VolumeShader(colormap="inferno"),
+    )
 
 
 # Choose one of these equivalent file workflows for your own data.

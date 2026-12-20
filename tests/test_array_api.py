@@ -1,0 +1,342 @@
+"""Array constructors, live Blender bindings and session-only data."""
+import gc
+from pathlib import Path
+import runpy
+import weakref
+
+import bpy
+import dask.array as da
+import numpy as np
+import pytest
+from nodebpy import geometry as g
+
+import microscopynodes as micn
+from microscopynodes.blender_state import import_pipeline, streams
+from microscopynodes.io.multiscale import Plan
+from microscopynodes.ui.preferences import addon_preferences
+from .test_dataset_state import sources
+
+
+def test_channel_affine_from_pixel_size():
+    build = micn.ChannelDataModel.affine_from_pixel_size
+    np.testing.assert_array_equal(build(2, axes_order="TYXC"), np.diag([2, 2, 1, 1]))
+    np.testing.assert_array_equal(build((1, 2, 3), axes_order="zyx"), np.diag([1, 2, 3, 1]))
+    for sizes in ((1, 2), (1, 0, 3), (1, 2, np.inf)):
+        with pytest.raises(ValueError, match="pixel sizes"):
+            build(sizes, axes_order="zyx")
+    with pytest.raises(ValueError, match="either pixel_size or affine"):
+        micn.DatasetModel.from_array(np.ones((2, 3)), pixel_size=2, affine=np.eye(4))
+
+
+def test_five_dimensional_axes():
+    data = np.arange(240).reshape(2, 3, 4, 5, 2)
+    for model in (micn.DatasetModel.from_array(data), micn.DatasetModel.from_image(data)):
+        assert len(model.channels) == 3
+        channel = model.channels[1].data
+        assert channel.source_axes_order == "tczyx"
+        assert channel.axes_order == "tzyx" and channel.frame_end == 1
+        np.testing.assert_array_equal(channel.data.compute(), data[:, 1])
+
+    last = micn.DatasetModel.from_image(data, channel_axis=-1)
+    assert last.channels[0].data.source_axes_order == "tzyxc"
+    np.testing.assert_array_equal(last.channels[1].data.data.compute(), data[..., 1])
+    explicit = micn.DatasetModel.from_array(data, axes_order="ctzyx")
+    assert explicit.channels[0].data.source_axes_order == "ctzyx"
+
+
+def test_lazy_calibration_and_defaults():
+    data = da.arange(240, chunks=20).reshape(2, 3, 4, 5, 2)
+    names = ["DNA-1", "DNA.1"]
+    native = micn.DatasetModel.from_array(
+        data, axes_order="TZYXC", pixel_size=(1, 2, 3), channel_names=names, unit="nm",
+    )
+    adapted = micn.DatasetModel.from_image(
+        data, axes_order="tzyxc", channel_axis=-1, scale=(3, 2, 1),
+        channel_names=names, unit="nm",
+    )
+    assert [ch.name for ch in native.channels] == ["DNA_1", "DNA_1_2"]
+    for ix, (left, right) in enumerate(zip(native.channels, adapted.channels)):
+        assert left.viz == right.viz and right.source_name == names[ix]
+        assert right.data.source == adapted.channels[0].data.source
+        assert right.data._source_array is data
+        assert right.data.data.chunks == data.chunks[:-1]
+        assert right.data.axes_order == "tzyx" and right.data.frame_end == 1
+        assert left.data.affine == right.data.affine
+        assert right.data.unit == 1e-9
+        np.testing.assert_array_equal(right.data.data.compute(), data[..., ix].compute())
+
+    xy = micn.DatasetModel.from_image(np.ones((4, 5, 2)), channel_axis=-1,
+                                      scale=(3, 2), translate=(6, 7))
+    assert xy.channels[0].data._source_array is xy.channels[1].data._source_array
+    np.testing.assert_array_equal(xy.channels[0].data.affine, [
+        [2, 0, 0, 7], [0, 3, 0, 6], [0, 0, 1, 0], [0, 0, 0, 1],
+    ])
+
+
+@pytest.mark.parametrize("kwargs", [
+    {}, {"axes_order": "zzyx"}, {"axes_order": "czyx", "channel_axis": 1},
+    {"channel_axis": 4}, {"channel_axis": 0, "scale": (2, 3)},
+    {"channel_axis": 0, "scale": (0, 1, 2)}, {"channel_axis": 0, "translate": (0, np.nan, 0)},
+    {"channel_axis": 0, "channel_names": ["one"]}, {"channel_axis": 0, "colormap": ["red"]},
+    {"channel_axis": 0, "opacity": [-1, 1]}, {"channel_axis": 0, "opacity": [1]},
+    {"channel_axis": 0, "contrast_limits": [(0.8, 1), (0.2, 0)]},
+    {"channel_axis": 0, "contrast_limits": micn.PerChannel([(0, 1)])},
+])
+def test_invalid_image_arguments_do_not_create_objects(kwargs):
+    count = len(bpy.data.objects)
+    with pytest.raises(ValueError):
+        micn.add_image(np.zeros((2, 3, 4, 5)), **kwargs)
+    assert len(bpy.data.objects) == count
+
+
+def test_affine_validation_and_shared_curve():
+    data = np.ones((2, 4, 5))
+    for affine in (np.eye(3), np.zeros((4, 4)), np.diag([1, np.nan, 1, 1]), np.diag([0, 1, 1, 1])):
+        with pytest.raises(ValueError, match="Affine"):
+            micn.DatasetModel.from_array(data, affine=affine)
+    curve = [(0., .9), (1., .2)]
+    model = micn.DatasetModel.from_image(data, channel_axis=0, contrast_limits=curve, opacity=[0, .3])
+    assert [ch.viz.contrast_limits for ch in model.channels] == [curve, curve]
+    assert [ch.viz.opacity for ch in model.channels] == [0, .3]
+
+
+def test_image_branch_settings_and_reload(sources):
+    curve = [(0., 1.), (.2, .4), (.9, .8)]
+    data = np.arange(1024, dtype='f4').reshape(2, 8, 8, 8)
+    ds = micn.add_image(data, channel_axis=0, channel_names=["A", "B"],
+                        colormap=["cyan", "magenta"], opacity=.7,
+                        contrast_limits=micn.PerChannel([(.1, .7), curve]))
+    nodes = ds.volume.material.node_tree.nodes
+
+    def stops(i):
+        ramp = nodes[f"[contrast_limits_ch_id{i}]"].color_ramp
+        return [(p.position, p.color[3]) for p in ramp.elements]
+
+    np.testing.assert_allclose(stops(0), [(.1, 0), (.7, 1)])
+    np.testing.assert_allclose(stops(1), curve)
+    assert nodes["[volume_alpha_ch_id0]"].inputs["Alpha Multiplier"].default_value == 7
+    assert nodes["[volume_alpha_ch_id1]"].inputs["Alpha Multiplier"].default_value == 7
+    assert len(nodes["[alpha_limits_ch_id1]"].color_ramp.elements) == 2
+    nodes["[contrast_limits_ch_id1]"].color_ramp.elements[1].position = .3
+    ds.set_state(ds.model, update_settings=False)
+    assert stops(1)[1][0] == pytest.approx(.3)
+    ds.set_state(ds.model, update_data=False)
+    np.testing.assert_allclose(stops(1), curve)
+
+
+def test_label_export_and_ram_rejection(sources):
+    data = np.zeros((8, 8, 8), dtype="u2")
+    data[2:6, 2:6, 2:6] = 4
+    with pytest.raises(TypeError, match="integer"):
+        micn.add_labels(data.astype(float))
+    with pytest.raises(ValueError, match="IN_RAM"):
+        micn.add_labels(data, cache_option="IN_RAM", visualize=False)
+    ds = micn.add_labels(data, channel_names=["Objects"], colormap="viridis")
+    assert ds.model.cache_option == "TEMPORARY"
+    assert ds.labelmask.exists and not ds.volume.exists and not ds.surface.exists
+    assert ds.sources["Objects"].generated.labelmask.metadata["max"] == 4
+    assert streams.stream_for_holder(ds.holder.object) is None
+
+
+def test_empty_label_frame_is_cached(sources, tmp_path):
+    from microscopynodes.io.labelmask import LabelmaskIO
+
+    data = np.zeros((2, 8, 8), dtype=bool)
+    data[1, 2:6, 2:6] = True
+    ds = micn.add_labels(data, axes_order="tyx", cache_option="PATH", cache_path=tmp_path)
+    artifact = ds.model.channels[0].generated.labelmask
+    assert len(artifact.constructors) == 2
+    assert all(map(LabelmaskIO().cached, artifact.constructors))
+    assert artifact.metadata["max"] == 1
+
+
+def test_array_stream_uses_live_instances(sources, monkeypatch):
+    scene = bpy.context.scene
+    scene.frame_set(0)
+    reads = []
+    read = Plan.read
+
+    def track(self, frame, *args):
+        reads.append((self.level.source["slot"], frame))
+        return read(self, frame, *args)
+
+    monkeypatch.setattr(Plan, "read", track)
+    data = da.ones((2, 2, 8, 8, 8), chunks=(1, 1, 4, 4, 4), dtype="f4")
+    model = micn.DatasetModel.from_image(data, axes_order="tczyx", channel_names=["A", "B"])
+    model.channels[0].viz.surface = True
+    ds = micn.load(model)
+    stream = streams.stream_for_holder(ds.holder.object)
+    a, b = stream.channels
+    assert len(a.nodes) == 2 and len(b.nodes) == 1
+    assert reads == [(0, 0), (1, 0)]
+    initial = stream.last_budget
+    node = ds.volume.bundle["A"].import_node
+    ds.surface.import_node(ds.sources["A"]).inputs["Include"].default_value = False
+    node.inputs["Include"].default_value = False
+    with ds.volume() as volume:
+        # A disconnected but included duplicate remains a consumer.
+        extra = micn.nodes.geometry.ImportMicroscopyVolume(
+            holder=ds.holder.object, source="In RAM", include=True,
+        ).node
+        extra["_MiN_source_id"] = ds.sources["A"].identifier
+    assert a.nodes == [extra] and stream.last_budget == initial
+    scene.frame_set(1)
+    assert reads[-2:] == [(0, 1), (1, 1)]
+    with ds.volume() as volume:
+        volume.node_tree.nodes.remove(extra)
+    assert not a.key and b.key and stream.last_budget == 2 * initial
+    assert set(streams.pool.limits[stream.registration]) == {1}
+    include = node.inputs["Include"]
+    include.keyframe_insert("default_value", frame=1)
+    include.default_value = True
+    include.keyframe_insert("default_value", frame=0)
+    scene.frame_set(0)
+    assert a.enabled and a.key[0] == 0
+    scene.frame_set(1)
+    assert not a.enabled and not a.key
+
+
+def test_array_lifetime_and_cross_object_reads(sources):
+    data = da.ones((6, 6, 6), chunks=3)
+    ref = weakref.ref(data)
+    ds = micn.add_image(data)
+    holder = ds.holder.object
+    with ds.surface() as surface:
+        grid = surface.read_grid(ds.volume.bundle["Channel 0"])
+        surface.add_channel("Shape", mesh=g.GridToMesh(grid=grid).o.mesh)
+    ds.volume.object.hide_set(True)
+    del ds, data, surface
+    gc.collect()
+    streams._refresh_scene(bpy.context.scene)
+    assert ref() is not None
+    assert streams.stream_for_holder(holder).channels[0].visible
+    bpy.data.objects.remove(holder, do_unlink=True)
+    streams._refresh_scene(bpy.context.scene)
+    gc.collect()
+    assert ref() is None
+
+
+def test_array_cache_switch_and_cancellation(sources, tmp_path):
+    ds = micn.add_image(np.ones((5, 6, 7), dtype="f4"))
+    holder = ds.holder.object
+    previous = streams.stream_for_holder(holder)
+    request = import_pipeline.build_request(ds.model, holder=holder)
+    job = import_pipeline.prepare_data(request, modal=True)
+    job.close()
+    assert streams.stream_for_holder(holder) is previous
+    model = ds.model.model_copy(update={"cache_option": "PATH", "cache_path": str(tmp_path)})
+    ds.set_state(model, update_settings=False)
+    assert streams.stream_for_holder(holder) is None
+    ch = ds.model.channels[0]
+    assert ch.generated.volume.file_backed
+    assert Path(ch.cache_path).parent == tmp_path
+    assert ds.volume.import_node(ch).inputs["Source"].default_value == "VDB"
+
+
+@pytest.mark.parametrize("script", ["calibrated", "multiple_sources", "masking", "quickstart", "projection"])
+def test_array_examples(script, sources, monkeypatch):
+    examples = Path(__file__).parents[1] / "design/python_api/examples"
+    monkeypatch.syspath_prepend(str(examples))
+    runpy.run_path(str(examples / f"{script}.py"))
+
+
+def test_dynamic_array_budget_and_undo_rebind(sources, monkeypatch):
+    scene = bpy.context.scene
+    monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 1)
+    model = micn.DatasetModel.from_image(da.ones((48, 48, 48), chunks=8, dtype="f4"))
+    model.dynamic_scale = True
+    ds = micn.load(model)
+    stream = streams.stream_for_holder(ds.holder.object)
+    channel, = stream.channels
+    assert channel.key and channel.step == (2, 2, 2)
+    node = next(ds.volume.import_nodes)
+    node.inputs["Scale Mode"].default_value = "Static Scale"
+    streams._refresh_scene(scene)
+    assert not channel.key and "RAM Limit" in channel.error
+    monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 8)
+    streams._history_changed()
+    streams._refresh_scene(scene)
+    assert streams.stream_for_holder(ds.holder.object) is stream
+    assert channel.key and channel.step == (1, 1, 1)
+
+
+def test_incremental_array_bounds_and_timing(sources):
+    scene = bpy.context.scene
+    scene.frame_set(0)
+    ds = micn.add_image(np.ones((4, 5, 6)), channel_names=["Raw"], scale=(3, 2, 1))
+    holder = ds.holder.object
+    holder.location.x += 3
+    holder.rotation_euler.z = 0.4
+    bpy.context.view_layer.update()
+    matrix = ds.volume.node_tree.nodes["channel_affine_ch_id0"]
+
+    def first_voxel():
+        offset = [matrix.inputs[i].default_value for i in (12, 13, 14)]
+        return np.asarray(holder.matrix_world) @ np.array([*offset, 1])
+
+    original = first_voxel()
+    extra = micn.DatasetModel.from_image(
+        np.ones((3, 2, 3, 4)), axes_order="tzyx", channel_names=["Processed"],
+        translate=(-4, -2, -1),
+    ).channels[0]
+    with pytest.raises(ValueError, match="units"):
+        ds.add_channel(micn.Source(np.ones((5, 6)), unit="nm", name="Other"))
+    added = ds.add_channel(extra)
+    bpy.context.view_layer.update()
+    assert added.data.ix == 0 and added.slot == 1
+    np.testing.assert_allclose(first_voxel(), original, atol=1e-5)
+    np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[0], [-1.5, -2.5, -4.5])
+    np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[1], [5.5, 9, 10.5])
+    stream = streams.stream_for_holder(holder)
+    assert stream.frame_end == 2
+    scene.frame_set(2)
+    assert [ch.key[0] for ch in stream.channels] == [0, 2]
+
+
+def test_anonymous_export_stays_local_in_mixed_job(sources, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    model = micn.DatasetModel(
+        channels=[micn.Source(np.ones((4, 4, 4)), name="Computed"), micn.Source(sources[0], name="Raw")],
+        cache_option="PATH", cache_path=str(tmp_path),
+    )
+    request = import_pipeline.build_request(model)
+    sent = []
+
+    def worker(files, **kwargs):
+        sent.extend(ch.data.source for ch in files.channels)
+        return SimpleNamespace(
+            poll=lambda: 0, close=lambda: None,
+            result=lambda: import_pipeline.generate_local_files(files),
+        )
+
+    monkeypatch.setattr(import_pipeline, "LocalFileProcess", worker)
+    job = import_pipeline.prepare_data(request, modal=True)
+    try:
+        assert sent == [str(sources[0])]
+        assert job.poll(bpy.context) and job.model.local_files_exist
+        assert job.model.channels[0].data.data is model.channels[0].data.data
+    finally:
+        job.close()
+
+
+def test_excluded_inline_array_defers_first_read(sources):
+    from dask import delayed
+
+    reads = []
+
+    @delayed
+    def pixels():
+        reads.append(True)
+        return np.ones((5, 6), dtype="f4")
+
+    data = da.from_delayed(pixels(), shape=(5, 6), dtype="f4")
+    ds = micn.add_image(data, visualize=False)
+    with ds.volume() as volume:
+        raw = volume.import_grid(ds.sources["Channel 0"])
+        raw.node.inputs["Include"].default_value = False
+    stream = streams.stream_for_holder(ds.holder.object)
+    assert not reads and stream.last_budget == 0
+    with ds.volume():
+        raw.node.inputs["Include"].default_value = True
+    assert reads == [True] and stream.channels[0].key

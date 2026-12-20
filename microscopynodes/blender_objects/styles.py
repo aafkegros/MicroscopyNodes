@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from cmap import Colormap
 from nodebpy import TreeBuilder, shader as s
 
-from ..data_model import ChannelVizModel
+from ..data_model import ChannelVizModel, Contrast, contrast_stops
 from ..io.artifacts import ChannelImportModel
 from .colormap import colormap_to_lut, get_colormap, set_color_ramp
 
@@ -12,7 +12,7 @@ from .colormap import colormap_to_lut, get_colormap, set_color_ramp
 @dataclass
 class VolumeShader:
     colormap: str | Colormap | None = None
-    contrast_limits: tuple[float, float] | list[tuple[float, float]] | None = None
+    contrast_limits: Contrast | None = None
     alpha_limits: tuple[float, float] | None = None
     opacity: float | None = None
     emission: bool | None = None
@@ -73,20 +73,24 @@ def apply_style(entry, style):
                 reader.node.location = (lut.location.x - 230, lut.location.y)
                 builder.link(reader.o.factor, target)
         return
-    for name, limits in (("contrast_limits", style.contrast_limits), ("alpha_limits", style.alpha_limits)):
-        if limits is None:
-            continue
-        stops = limits if isinstance(limits, list) else [(limits[0], 0.), (limits[1], 1.)]
-        if (not 2 <= len(stops) <= 32 or any(not (0 <= x <= 1 and 0 <= y <= 1) for x, y in stops)
-                or any(a[0] >= b[0] for a, b in zip(stops, stops[1:]))):
-            raise ValueError("Use 2–32 increasing stops and values in [0, 1]")
-        ramp = tree.nodes[f"[{name}_{key}]"].color_ramp
-        _set_stops(ramp, [(x, (1., 1., 1., y)) for x, y in stops], "LINEAR")
-    if style.opacity is not None:
-        if style.opacity < 0:
-            raise ValueError("Opacity must be nonnegative")
-        socket = tree.nodes[f"[volume_alpha_{key}]"].inputs["Alpha Multiplier"]
-        socket.default_value = 10 * style.opacity
+    apply_volume_limits(tree.nodes, key, style.contrast_limits, style.opacity, style.alpha_limits)
     if style.emission is not None:
         socket = tree.nodes[f"[microscopy_shading_{key}]"].inputs["Emission / Scattering"]
         socket.default_value = float(not style.emission)
+
+
+def apply_volume_limits(nodes, key, contrast, opacity, alpha=None):
+    """Apply explicit overrides only, leaving histogram defaults and linked controls intact."""
+    for name, limits in (("contrast_limits", contrast), ("alpha_limits", alpha)):
+        if limits is None:
+            continue
+        stops = contrast_stops(limits)
+        node = nodes.get(f"[{name}_{key}]")
+        if node is not None:
+            _set_stops(node.color_ramp, [(x, (1., 1., 1., y)) for x, y in stops], "LINEAR")
+    if opacity is not None:
+        if opacity < 0:
+            raise ValueError("Opacity must be nonnegative")
+        node = nodes.get(f"[volume_alpha_{key}]")
+        if node is not None:
+            node.inputs["Alpha Multiplier"].default_value = 10 * opacity

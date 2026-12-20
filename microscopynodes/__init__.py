@@ -35,6 +35,7 @@ from .handle_blender_structs import dependent_props, props
 
 from . import nodes
 from .api import (
+    add_image, add_labels, Contrast, PerChannel,
     Dataset, Labelmask, MeshChannel, MeshRepresentation, MeshShader, Source, Surface,
     Volume, VolumeChannel, VolumeShader, load, open,
 )

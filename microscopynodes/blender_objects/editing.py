@@ -133,21 +133,28 @@ class _EditSession:
         return entry
 
     def _commit_imports(self):
-        if not self._pending:
-            return
         from ..blender_state.import_pipeline import build_request, prepare_data
-        from ..blender_state.streams import stream_for_holder
+        from ..blender_state import streams
 
         ds = self.dataset
+        holder = ds.holder.object
+        # Only prepare imports still present when the editor closes.
+        pending = {node["_MiN_source_id"]: node for node in self.obj.import_nodes
+                   if node.get("_MiN_source_id") in self._pending}
+        if not pending:
+            # Even an edit without new sources can delete or exclude an import.
+            if streams.stream_for_holder(holder) is not None:
+                streams._refresh_scene(ds.scene.scene)
+            return
+
         model = ds.model
         ram = model.cache_option == "IN_RAM"
-        holder = ds.holder.object
-        previous = stream_for_holder(holder) if ram else None
+        previous = streams.stream_for_holder(holder) if ram else None
         active = {c.channel.identifier: c.channel for c in previous.channels} if previous else {}
         channels = []
         for source in model.channels:
             key = source.identifier
-            if not ram and key not in self._pending:
+            if not ram and key not in pending:
                 continue
             old = active.get(key)
             viz = source.viz.model_copy(update={
@@ -155,7 +162,7 @@ class _EditSession:
                 "surface": bool(old and old.viz.surface),
                 "labelmask": False,
             })
-            if key in self._pending:
+            if key in pending:
                 setattr(viz, self.obj.min_type.name.lower(), True)
             ch = source.model_copy(update={"viz": viz})
             if old:
@@ -164,10 +171,10 @@ class _EditSession:
                 ch.generated = old.generated.model_copy(update={"volume": artifact, "surface": artifact})
             channels.append(ch)
         request = build_request(model.model_copy(update={"channels": channels}), holder=holder)
-        job = prepare_data(request, reuse_stream=previous is not None)
+        job = prepare_data(request, pending_imports=set(pending.values()))
         try:
             for ch in job.model.channels:
-                if ch.identifier in self._pending:
+                if ch.identifier in pending:
                     self.obj.update_ch_data(ch, model.dataset_origin_world, preserve_include=True)
                     ds.sources[ch.name].generated = ch.generated
             if job.stream:

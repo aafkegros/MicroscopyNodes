@@ -189,7 +189,10 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
 
     budgets = _rebalance()
     for stream in ready:
-        if budget_only and stream.last_budget == budgets[stream]:
+        # Registering a replacement can exchange visible sources without
+        # changing the total budget. Replan whenever the live selection differs.
+        if (budget_only and stream.last_budget == budgets[stream]
+                and all(bool(c.last_view) == c.visible for c in stream.channels)):
             continue
         try:
             stream.refresh(interactive=interactive,

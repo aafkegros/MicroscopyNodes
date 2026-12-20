@@ -1,7 +1,7 @@
 """File selection and calibration shared by scripts and the import panel."""
 from pathlib import Path
 
-from ..data_model import DatasetModel
+from ..data_model import DatasetModel, apply_pixel_sizes
 from .rescaling import with_default_rescalings
 from .sources import get_loader
 
@@ -28,9 +28,7 @@ def calibrated_data(channel_data, axes_order=None, *, pixel_size=None, **overrid
     data = channel_data.model_dump(by_alias=True)
     data.update(overrides)
     if pixel_size is not None:
-        for axis, size in enumerate(pixel_size):
-            if size is not None:
-                data["affine"][axis][axis] = float(size)
+        apply_pixel_sizes(data["affine"], pixel_size)
     if axes_order is not None:
         data["axes_order"] = axes_order.replace("c", "")
         data["source_axes_order"] = axes_order

@@ -57,7 +57,9 @@ def add_labels(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette] | None = None, visualize: bool = True,
+    colormap: Palette | Sequence[Palette] | None = None,
+    cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
+    visualize: bool = True,
 ) -> Dataset:
     """Load DatasetModel.from_labels(data, ...)."""
     ...

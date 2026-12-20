@@ -1,8 +1,9 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from os import PathLike
 from uuid import uuid4
 from dask import array as da
-from typing import Annotated, Tuple, List, Dict, Any, Literal
+from typing import Annotated, Tuple, List, Dict, Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 import numpy as np
 from cmap import Color, Colormap
@@ -77,6 +78,55 @@ FilePath = str | PathLike[str]
 Image = np.ndarray | da.Array
 PixelSize = float | tuple[float, float] | tuple[float, float, float]
 Affine = Sequence[Sequence[float]] | np.ndarray
+Palette = str | Colormap
+Contrast = tuple[float, float] | list[tuple[float, float]]
+_T = TypeVar("_T")
+
+
+@dataclass(frozen=True)
+class PerChannel(Generic[_T]):
+    """Disambiguate per-channel contrast specifications from a single list of stops."""
+    values: Sequence[_T]
+
+
+def _array_axes(data: Image, axes_order: str | None, channel_axis: int | None = None) -> str:
+    """Infer YX, ZYX or TCZYX, honoring an explicit channel position."""
+    if not isinstance(data, (np.ndarray, da.Array)):
+        raise TypeError("Expected a NumPy or Dask array")
+    if any(not np.isfinite(n) or n <= 0 for n in data.shape):
+        raise ValueError("Array dimensions must have known, positive lengths")
+    if channel_axis is not None:
+        if not isinstance(channel_axis, (int, np.integer)) or not -data.ndim <= channel_axis < data.ndim:
+            raise ValueError("channel_axis must index an array dimension")
+        channel_axis %= data.ndim
+    if axes_order is None:
+        if data.ndim == 5:
+            axes = "tzyx"
+            if channel_axis is None:
+                channel_axis = 1
+        else:
+            axes = {2: "yx", 3: "zyx"}.get(data.ndim - int(channel_axis is not None))
+        if axes is None:
+            raise ValueError("Specify axes_order for layouts other than YX, ZYX or TCZYX")
+        if channel_axis is not None:
+            axes = axes[:channel_axis] + "c" + axes[channel_axis:]
+        return axes
+    axes = axes_order.lower()
+    if len(axes) != data.ndim or not {"x", "y"} <= set(axes):
+        raise ValueError("axes_order must match the array rank and include X and Y")
+    if channel_axis is not None and axes[channel_axis] != "c":
+        raise ValueError("channel_axis disagrees with axes_order")
+    return axes
+
+
+def apply_pixel_sizes(affine, sizes):
+    """Override only specified XYZ spacings, preserving the reader's other coefficients."""
+    for axis, size in enumerate(sizes):
+        if size is not None:
+            size = float(size)
+            if not np.isfinite(size) or size <= 0:
+                raise ValueError("Expected finite positive pixel sizes in XYZ order")
+            affine[axis][axis] = size
 
 
 class ChannelDataModel(BaseModel):
@@ -100,6 +150,22 @@ class ChannelDataModel(BaseModel):
     _source_array_cache: Any = PrivateAttr(default=None)
     _data_cache: Any = PrivateAttr(default=None) # check if necessary?
     _mask_cache: Any = PrivateAttr(default=None)
+
+    @staticmethod
+    def affine_from_pixel_size(pixel_size: PixelSize, *, axes_order: str) -> list[list[float]]:
+        """Build an XYZ transform from XY or XYZ spacing, or one size for all spatial axes."""
+        axes = _validate_axis_order(axes_order.lower(), "tcxyz", "axes_order")
+        if not {"x", "y"} <= set(axes):
+            raise ValueError("axes_order must include X and Y")
+        ndim = 3 if "z" in axes else 2
+        sizes = np.asarray(pixel_size, dtype=float)
+        if sizes.ndim == 0:
+            sizes = np.full(ndim, sizes.item())
+        if sizes.shape != (ndim,):
+            raise ValueError(f"Expected {ndim} positive pixel sizes in XYZ order")
+        result = np.eye(4).tolist()
+        apply_pixel_sizes(result, sizes)
+        return result
 
     def model_post_init(self, context):
         # Time-axis validation needs the array shape before the model is returned.
@@ -201,11 +267,18 @@ class ChannelDataModel(BaseModel):
         a = np.asarray(v, dtype=float)
         if a.shape != (4, 4):
             raise ValueError('Affine must be 4×4.')
+        if not np.isfinite(a).all() or not np.array_equal(a[3], [0, 0, 0, 1]):
+            raise ValueError("Affine must be finite with homogeneous last row [0, 0, 0, 1]")
+        if np.linalg.slogdet(a[:3, :3])[0] == 0:
+            raise ValueError("Affine must be invertible")
         return a.tolist()
 
     @field_validator("unit", mode="before")
     def parse_unit_scale(cls, v):
-        return unit_value(v)
+        scale = unit_value(v)
+        if not np.isfinite(scale) or scale <= 0:
+            raise ValueError("Unit must be a positive finite scale")
+        return scale
 
     @model_validator(mode="after")
     def validate_frame_order(self):
@@ -235,10 +308,12 @@ class ChannelDataModel(BaseModel):
     # should implement transforms for Zarr RFC-5, will then turn to floats
     @property
     def intrinsic_bbox(self) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
-        upper_bound = [self.data_shape[self.axes_order.find(dim)] if dim in self.axes_order else 1 for dim in 'xyz']
+        sizes = dict(zip(self.axes_order, self.data_shape))
         # Index coordinates denote voxel centers. Transform the outer faces
         # so the first and last half voxels are included in the box.
-        return tuple((-0.5, float(u) - 0.5) for u in upper_bound)
+        def bounds(axis):
+            return -0.5, float(sizes.get(axis, 1)) - 0.5
+        return bounds("x"), bounds("y"), bounds("z")
 
     @property
     def affine_matrix(self):
@@ -264,6 +339,15 @@ class ChannelDataModel(BaseModel):
         return (mins[0], maxs[0]), (mins[1], maxs[1]), (mins[2], maxs[2])
 
 
+def contrast_stops(limits: Contrast) -> list[tuple[float, float]]:
+    """Expand a range and check Blender ramp capacity and normalized coordinates."""
+    stops = limits if isinstance(limits, list) else [(limits[0], 0.), (limits[1], 1.)]
+    if (not 2 <= len(stops) <= 32 or any(not (0 <= x <= 1 and 0 <= y <= 1) for x, y in stops)
+            or any(a[0] >= b[0] for a, b in zip(stops, stops[1:]))):
+        raise ValueError("Use 2–32 increasing stops and values in [0, 1]")
+    return stops
+
+
 class ChannelVizModel(BaseModel):
     """Default representations and material settings for one channel."""
     ix: int = 0 
@@ -274,6 +358,15 @@ class ChannelVizModel(BaseModel):
     emission: bool = True
     cmap: Colormap | None = None
     surf_resolution: int = 0 # will be deprecated?
+    contrast_limits: Contrast | None = None
+    opacity: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @field_validator("contrast_limits")
+    @classmethod
+    def validate_contrast(cls, limits):
+        if limits is not None:
+            contrast_stops(limits)
+        return limits
 
     @field_validator("name")
     @classmethod
@@ -320,34 +413,11 @@ class SourceModel(BaseModel):
         affine: Affine | None = None, unit: str | float = "µm",
     ) -> "SourceModel":
         """Select one lazy array channel. Pixel sizes are in native XYZ order."""
-        if not isinstance(data, (np.ndarray, da.Array)):
-            raise TypeError("Expected a NumPy or Dask array")
-        if axes_order is None:
-            axes_order = {2: "yx", 3: "zyx"}.get(data.ndim)
-            if axes_order is None:
-                raise ValueError("Specify axes_order for arrays outside YX or ZYX")
-        axes = _validate_axis_order(axes_order.lower(), "tcxyz", "axes_order")
-        if len(axes) != data.ndim or not {"x", "y"} <= set(axes):
-            raise ValueError("axes_order must match the array rank and include X and Y")
-        count = data.shape[axes.index("c")] if "c" in axes else 1
-        if not 0 <= channel < count:
-            raise ValueError(f"No channel {channel} in array")
-        if pixel_size is not None and affine is not None:
-            raise ValueError("Supply either pixel_size or affine")
-        transform = np.eye(4) if affine is None else np.asarray(affine, dtype=float)
-        if pixel_size is not None:
-            ndim = 3 if "z" in axes else 2
-            sizes = np.asarray(pixel_size, dtype=float)
-            if sizes.ndim == 0:
-                sizes = np.full(ndim, sizes.item())
-            if sizes.shape != (ndim,) or not np.all(np.isfinite(sizes) & (sizes > 0)):
-                raise ValueError(f"Expected {ndim} positive pixel sizes in XYZ order")
-            transform[:ndim, :ndim] = np.diag(sizes)
-        array = data if isinstance(data, da.Array) else da.from_array(data, chunks="auto")
         model = DatasetModel.from_array(
-            array, source=f"array://{uuid4().hex}", name=name or "Array",
-            axes_order=axes, affine=transform.tolist(), unit=unit,
+            data, axes_order=axes_order, pixel_size=pixel_size, affine=affine, unit=unit,
         )
+        if not 0 <= channel < len(model.channels):
+            raise ValueError(f"No channel {channel} in array")
         result = model.channels[channel]
         if name is not None:
             result.viz.name = validate_channel_name(name)
@@ -384,15 +454,12 @@ class SourceModel(BaseModel):
         self.data._mask_cache = mask
 
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
-        if not defaults:
-            return
-
         ix = self.data.ix
-        template = defaults[ix % len(defaults)]
+        template = defaults[ix % len(defaults)] if defaults else self.viz
         if self.source_name and self.source_name.strip():
             name = sanitize_channel_name(self.source_name.strip())
-        elif ix < len(defaults):
-            name = template.name
+        elif not defaults or ix < len(defaults):
+            name = template.name or f"Channel {ix}"
         else:
             name = f"Channel {ix}"
 
@@ -431,31 +498,94 @@ class DatasetModel(BaseModel):
 
     @classmethod
     def from_array(
-        cls, array, *, name, source, axes_order, affine, unit,
-        channel_names=(), dataset_resolution=0, internal_path=None,
-    ):
-        """Create one resolution with all channels sharing the same lazy Dask array."""
-        count = array.shape[axes_order.index("c")] if "c" in axes_order else 1
+        cls, data: Image, *, axes_order: str | None = None, name: str | None = None,
+        pixel_size: PixelSize | None = None, affine: Affine | None = None,
+        unit: str | float = "µm", channel_names: Sequence[str] = (),
+        source: FilePath | None = None, dataset_resolution: int = 0,
+        internal_path: str | None = None,
+    ) -> "DatasetModel":
+        """Build lazy channels with XYZ pixel sizes or a homogeneous XYZ affine.
+
+        Defaults are YX, ZYX and TCZYX for 2D, 3D and 5D arrays. File readers supply a
+        reopenable source and may provide partial labels from their metadata.
+        """
+        axes = _array_axes(data, axes_order)
+        if pixel_size is not None and affine is not None:
+            raise ValueError("Supply either pixel_size or affine")
+        if affine is None:
+            transform = ChannelDataModel.affine_from_pixel_size(
+                1.0 if pixel_size is None else pixel_size, axes_order=axes,
+            )
+        else:
+            transform = np.asarray(affine, dtype=float).tolist()
+        count = data.shape[axes.index("c")] if "c" in axes else 1
+        if source is None and (isinstance(channel_names, str) or len(channel_names) not in (0, count)):
+            raise ValueError(f"channel_names requires one name per channel ({count})")
+        array = data if isinstance(data, da.Array) else da.from_array(data, chunks="auto")
+        uri = str(source) if source is not None else f"array://{uuid4().hex}"
         channels = []
         for ix in range(count):
-            data = ChannelDataModel.model_validate({
-                "ix": ix,
-                "source": str(source),
-                "source_axes_order": axes_order,
-                "axes_order": axes_order.replace("c", ""),
-                "affine": affine,
-                "unit": unit,
-                "dataset_resolution": dataset_resolution,
-                "internal_path": internal_path,
+            channel_data = ChannelDataModel.model_validate({
+                "ix": ix, "source": uri, "source_axes_order": axes,
+                "axes_order": axes.replace("c", ""), "affine": transform, "unit": unit,
+                "dataset_resolution": dataset_resolution, "internal_path": internal_path,
             }, context={"source_array": array})
-            source_name = channel_names[ix] if ix < len(channel_names) else None
+            label = channel_names[ix] if ix < len(channel_names) else None
             channels.append(SourceModel(
-                data=data,
-                viz=ChannelVizModel(ix=ix),
-                source_name=source_name or None,
-                cache_path="",
+                data=channel_data, viz=ChannelVizModel(ix=ix),
+                source_name=label or None, cache_path="",
             ))
-        return cls(name=name, channels=channels)
+        model = cls(name=name, channels=channels)
+        if source is None:
+            model.apply_viz_defaults([])
+        return model
+
+    @classmethod
+    def from_image(
+        cls, data: Image, *, name: str | None = None,
+        channel_axis: int | None = None, axes_order: str | None = None,
+        channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
+        translate: Sequence[float] | None = None, unit: str | float = "µm",
+        colormap: Palette | Sequence[Palette] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
+        opacity: float | Sequence[float] | None = None,
+    ) -> "DatasetModel":
+        """Map scale and translation in array order, skipping time and channel axes."""
+        from .api.adapters import apply_image_settings, spatial_affine
+
+        axes = _array_axes(data, axes_order, channel_axis)
+        model = cls.from_array(
+            data, name=name, axes_order=axes, channel_names=channel_names, unit=unit,
+            affine=spatial_affine(axes, scale, translate),
+        )
+        apply_image_settings(model, colormap, contrast_limits, opacity)
+        return model
+
+    @classmethod
+    def from_labels(
+        cls, data: Image, *, name: str | None = None,
+        channel_axis: int | None = None, axes_order: str | None = None,
+        channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
+        translate: Sequence[float] | None = None, unit: str | float = "µm",
+        colormap: Palette | Sequence[Palette] | None = None,
+        cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
+    ) -> "DatasetModel":
+        """Build integer labelmask meshes using temporary files by default."""
+        if cache_option == "IN_RAM":
+            raise ValueError("Label masks require file storage, not IN_RAM")
+        if not isinstance(data, (np.ndarray, da.Array)) or data.dtype.kind not in "iub":
+            raise TypeError("Labels must be an integer or boolean NumPy or Dask array")
+        model = cls.from_image(
+            data, name=name, channel_axis=channel_axis, axes_order=axes_order,
+            channel_names=channel_names, scale=scale, translate=translate, unit=unit, colormap=colormap,
+        )
+        model.cache_option = cache_option
+        model.cache_path = str(cache_path or "")
+        for ch in model.channels:
+            ch.viz.volume = False
+            ch.viz.surface = False
+            ch.viz.labelmask = True
+        return model
 
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
         # Blender's name callback only runs in the UI. Keep source_name

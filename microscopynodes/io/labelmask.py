@@ -92,6 +92,9 @@ class LabelmaskIO(DataIO):
                 with open(str(fname_ids), "ab+") as ofs:
                     ofs.write(f"{obj_id}\n".encode("utf-8"))
                 mesher.erase(obj_id)
+            if vertex_offset == 0:
+                # A background-only frame is a valid, empty member of the sequence.
+                fname.write_text("# No labels in this frame\n", encoding="utf-8")
             mesher.clear()
         return
 

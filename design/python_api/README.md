@@ -115,7 +115,7 @@ For multiple branches, use `ms.AddShaders(count=2, shaders=[a.o.shader, b.o.shad
 
 ## Prototype scope
 
-The remaining sections and `.pyi` files also describe planned features, including live shader branch editors, style copies and array adapters. File-based geometry editing and initial `VolumeShader` and `MeshShader` settings are implemented. Use `stubs/` only as an editor type search path for the prototype.
+Array loading, file loading, geometry editing and initial `VolumeShader` and `MeshShader` settings are implemented. The remaining sections and `.pyi` files also describe planned features, including live shader branch editors and style copies. Use `stubs/` only as an editor type search path for the prototype.
 
 See the [implementation plan](implementation.md) for the shared GUI and scripting hooks, migration sequence and acceptance tests.
 
@@ -153,7 +153,7 @@ ds = micn.load(model)  # Nucleus now has both volume and surface outputs.
 | [Calibration](examples/calibrated.py) | The same model expressed with native XYZ and adapter ZYX inputs |
 | [Scene and sampling](examples/scales.py) | Physical pixel size, scene units, streaming and file export |
 | [Independent sources](examples/multiple_sources.py) | Begin with an empty dataset and import a different source inside an edit |
-| [Masking](examples/masking.py) | Two source imports, two derived channels and a copied style |
+| [Masking](examples/masking.py) | Two source imports and two independently styled derived channels |
 | [Projection](examples/projection.py) | A named grid crossing into a surface tree, then a named mesh attribute crossing into shading |
 | [Shading](examples/shading.py) | Edit controls, insert a node and replace a single shader output |
 | [Animation](examples/animation.py) | Use bpy for an orthographic camera and holder keyframes |
@@ -170,19 +170,19 @@ The [public calls](stubs/microscopynodes/__init__.pyi) pass all arguments except
 | `add_image` | `DatasetModel.from_image` | Convert array arguments and call `from_array`, then apply visualization overrides. |
 | `add_labels` | `DatasetModel.from_labels` | Same spatial conversion for integer data, with labelmask enabled and volume and surface disabled. |
 
-Native `DatasetModel.from_array` and `SourceModel.from_array` share one calibration helper. Supply the full lowercase axis order and **either** `pixel_size` **or** a 4×4 affine acting on voxel centers. Reject both together. Native spacing is always XYZ, even for ZYX data. A positive scalar is isotropic over the present spatial dimensions. Use an XY pair for 2D (Z spacing 1) or an XYZ triple for 3D. For example, `pixel_size=(0.1, 0.1, 0.4)` expands to `diag(0.1, 0.1, 0.4, 1)`. The adapter's equivalent is `scale=(0.4, 0.1, 0.1)` for a ZYX array. Default to identity and micrometers for uncalibrated arrays. Store the unit as meters per unit. Preserve the existing reader metadata for files. The proposed public factory wraps the current internal constructor, supplying a source identity for anonymous arrays and normalizing inputs before constructing channel models.
+Native `DatasetModel.from_array` and `SourceModel.from_array` share one calibration helper. 2D, 3D and 5D arrays default to YX, ZYX and TCZYX. Specify the full axis order for other layouts. Axes are case-insensitive. Supply **either** `pixel_size` **or** a 4×4 affine acting on voxel centers. Reject both together. Native spacing is always XYZ, even for ZYX data. A positive scalar is isotropic over the present spatial dimensions. Use an XY pair for 2D (Z spacing 1) or an XYZ triple for 3D. For example, `pixel_size=(0.1, 0.1, 0.4)` expands to `diag(0.1, 0.1, 0.4, 1)`. The adapter's equivalent is `scale=(0.4, 0.1, 0.1)` for a ZYX array. Default to identity and micrometers for uncalibrated arrays. Store the unit as meters per unit. Preserve the existing reader metadata for files. An anonymous array gets one session-local source identity shared across all its channels.
 
 ### Adapter rules
 
-- Infer YX or ZYX from two or three remaining dimensions after removing the optional channel axis. Normalize negative channel indices. For example, shape `(17, 65, 65, 2)` with `channel_axis=-1` becomes `zyxc`. No implicit RGB or time detection. Use `axes_order="tzyx"` or `"tczyx"` for time. Reject duplicate axes, rank mismatches and disagreement between explicit axes and channel index.
+- Infer YX or ZYX from two or three remaining dimensions after removing the optional channel axis. Normalize negative channel indices. For example, shape `(17, 65, 65, 2)` with `channel_axis=-1` becomes `zyxc`. 5D arrays default to TCZYX. An explicit `channel_axis` places C among the remaining TZYX axes. For 4D time series specify `axes_order="tzyx"`. RGB is never inferred. Reject duplicate axes, rank mismatches and disagreement between explicit axes and channel index.
 - Read spatial scale and translation in array order, skipping C and T. Map by axis name into the XYZ diagonal and translation column. Missing Z has scale 1 and translation 0. Validate vector lengths and positive spacing. For ZYX, `scale=(0.4, 0.1, 0.1)` and `translate=(1, 2, 3)` give XYZ spacing `(0.1, 0.1, 0.4)` and origin `(3, 2, 1)`.
 - Share a single lazy array across channels. Wrap NumPy once with Dask and retain existing Dask chunks. Keep `source_axes_order` intact and remove C from each channel's view. Building a model must not compute the whole image.
 - Apply native defaults once, then explicit arguments. Broadcast one palette, one opacity or one contrast specification. A sequence of palettes or strengths must match the channel count. A nonempty name list must also match. Retain the source label and use the existing name sanitation and disambiguation rules for bundle keys.
-- Use named palettes or solid colors. Interpret contrast limits in the grid's shader input range, normally normalized to 0–1. Opacity is a nonnegative strength factor relative to the default Volume Alpha multiplier, with 1 preserving the default. These are proposed visualization fields. Omitted values retain native histogram and style defaults.
+- Use named palettes or solid colors. Interpret contrast limits in the grid's shader input range, normally normalized to 0–1. Opacity is a nonnegative strength factor relative to the default Volume Alpha multiplier, with 1 preserving the default. Omitted values retain native histogram and style defaults.
 
 ### Contrast curves
 
-Use the same `contrast_limits` values on a channel model, a detached volume style or a live branch. The adapter accepts one shared curve or `micn.PerChannel([...])` in source order. The wrapper must contain exactly one specification per channel.
+Use the same `contrast_limits` values on a channel model or a `VolumeShader` when publishing an output. The adapter accepts one shared curve or `micn.PerChannel([...])` in source order. The wrapper must contain exactly one specification per channel.
 
 ```python
 linear = (0.1, 0.9)
@@ -191,6 +191,21 @@ ds = micn.add_image(data, channel_axis=0, contrast_limits=micn.PerChannel([linea
 ```
 
 A flat pair expands to stops `[(low, 0), (high, 1)]`. A list of pairs always describes one ramp, even with two channels. The first number is the input stop and the second is the LUT coordinate stored in the contrast ramp's Alpha output. Require at least two strictly increasing stop positions with stops and values in [0, 1]. Values may decrease. Use linear interpolation and preserve every point during copies and reloads. Leave the opacity ramp independent.
+
+### Working with image and label arrays
+
+```python
+import numpy as np
+import microscopynodes as micn
+
+image = np.random.default_rng(42).random((8, 32, 32), dtype=np.float32)
+ds = micn.add_image(image, scale=(0.4, 0.1, 0.1), colormap="inferno")
+labels = micn.add_labels((image > 0.9).astype("uint16"), scale=(0.4, 0.1, 0.1))
+```
+
+Images start in RAM at their supplied resolution. To allow coarser sampling under memory pressure, set `model.dynamic_scale = True` on a model from `DatasetModel.from_image` before calling `micn.load(model)`. To export a volume, set `model.cache_option = "PATH"` and `model.cache_path` to a directory, keeping the resolution static.
+
+Label IDs must be nonnegative integers. Zero is background. `add_labels` accepts integer and boolean arrays, exports temporary meshes by default and rejects RAM storage. For persistent meshes, pass `cache_option="PATH", cache_path=directory`. A saved Blender scene cannot reopen an anonymous array from its session ID. Keep the original data for reloading or use a persistent cache for playback.
 
 ## Scene, resolution and storage
 
@@ -212,7 +227,7 @@ File caches default to the last GUI option and require static resolution. Reject
 
 ## Inline sources
 
-`micn.Source(...)` returns a `SourceModel` without creating Blender objects. Paths use `SourceModel.from_file` and preserve reader calibration. NumPy and Dask arrays use `SourceModel.from_array`. Two and three dimensions default to YX and ZYX. Specify `axes_order` for other layouts, such as `"czyx"` or `"tzyx"`. The channel index starts at zero.
+`micn.Source(...)` returns a `SourceModel` without creating Blender objects. Paths use `SourceModel.from_file` and preserve reader calibration. NumPy and Dask arrays use `SourceModel.from_array`. 2D, 3D and 5D arrays default to YX, ZYX and TCZYX. Specify `axes_order` for other layouts, such as `"czyx"` or `"tzyx"`. The channel index starts at zero.
 
 ```python
 from microscopynodes import Source
@@ -302,7 +317,7 @@ Named grid → Attribute ┬→ contrast ramp → Color LUT ──┐
 These are future implementation requirements. The prototype changes no registered classes, file readers or Blender data.
 
 1. **Prepare the model.** Keep GUI input parsing, validation messages, progress, cancellation and modal workers in the GUI. Both callers use the same validated `DatasetModel` and visualization defaults. Keep script loads synchronous. Separate GUI selection and reload-target side effects from shared construction.
-2. **Prepare data.** Reuse the current local-file generation and streaming backends. File-backed sources keep resolution options and lazy reads. The RAM reader currently reopens a path. Anonymous arrays need a session-owned lazy source and in-process block reads, independent of file discovery. Keep that reference while streams are active. RAM currently excludes labels, so use temporary mesh export for labels by default. Generate anonymous array artifacts in process before handing paths to Blender. Fail early on an explicitly incompatible backend.
+2. **Prepare data.** Reopenable sources use the existing file readers and workers. Anonymous arrays stay in the session and use in-process block reads or synchronous exports. A mixed modal export sends only reopenable sources to the worker. Source IDs associate the returned artifacts with the original channels.
 3. **Realize the dataset.** Extract the current dataset state application and representation setup into shared hooks for holder placement, import binding, default processing, publication and branch initialization. The GUI passes its prepared artifacts or pending stream through these hooks. Bind on the Blender main thread. Newly requested representations prepare missing artifacts on demand.
 4. **Reload and reopen.** Keep source IDs and stable bundle socket identifiers on the managed nodes. Read current names and shader slots from Blender. Reconstruct handles from the holder, retaining existing legacy node names and links. Data reload updates source inputs, affine, time and stream registration in place. Settings reload updates only managed controls, preserving manual paths, keyframes and other branches. A saved file cannot recreate anonymous arrays from an in-memory identifier alone. Require reattachment or a persistent export for later data reload.
 

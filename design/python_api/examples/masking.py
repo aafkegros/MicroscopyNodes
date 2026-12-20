@@ -19,13 +19,11 @@ with ds.volume() as volume:
         shader=micn.VolumeShader(colormap="inferno", contrast_limits=(0, 1)),
     )
     outside = volume.add_channel(
-        "Outside", grid=split.o.outside_mask, shader=inside.shader.copy(),
+        "Outside", grid=split.o.outside_mask, shader=micn.VolumeShader(colormap="viridis", contrast_limits=(0, 1)),
     )
 
 assert ds.volume.exists
-outside.shader.colormap = "viridis"
-assert inside.shader.material == outside.shader.material == ds.volume.material
-assert inside.shader.slot != outside.shader.slot
+assert inside.shader_slot != outside.shader_slot
 
 # Replace the link without changing the branch or its animation.
 with ds.volume() as volume:

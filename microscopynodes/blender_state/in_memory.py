@@ -212,10 +212,12 @@ class StreamingDataset:
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
-    def begin_load(self, holder, model, *, interactive=True):
+    def begin_load(self, holder, model, *, interactive=True, pending_imports=()):
         """Plan without changing an existing holder or creating a placeholder."""
         self.holder = holder
         self.frame_start, self.frame_end = dataset_frame_bounds(model)
+        if pending_imports:
+            self.sync_imports(pending_imports=pending_imports)
         if holder is None:
             from .scene import Scene
             scene = Scene(self.scene)
@@ -245,12 +247,11 @@ class StreamingDataset:
         self.holder["_MiN_stream_id"] = self.registration
 
     def _bind_nodes(self, dataset):
-        self.volume = dataset.volume
         cube = dataset.slicecube
         self.slice_cube = cube.object if cube else None
         self.sync_imports()
 
-    def sync_imports(self, render_graph=None):
+    def sync_imports(self, render_graph=None, *, pending_imports=()):
         """One buffer per source, shared by every live RAM import using it."""
         sources = {c.channel.identifier: c for c in self.channels}
         bound = set()
@@ -289,14 +290,20 @@ class StreamingDataset:
             mod = trees[obj]
             tree = mod.node_group
             for node in tree.nodes:
-                if (node.bl_idname != "GeometryNodeGroup" or node.get("_MiN_unloaded")
+                if (node.bl_idname != "GeometryNodeGroup"
                         or "Vertex Offset" not in node.inputs or "Include" not in node.inputs
                         or "Holder" not in node.inputs or node.inputs["Holder"].default_value != self.holder
-                        or "Source" not in node.inputs or node.inputs["Source"].default_value != "In RAM"):
+                        or "Source" not in node.inputs):
+                    continue
+                # During editor preparation the requested nodes still have
+                # placeholder inputs. Their live Include controls already apply.
+                if node not in pending_imports and (
+                        node.get("_MiN_unloaded") or node.inputs["Source"].default_value != "In RAM"):
                     continue
                 key = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
                 channel = sources.get(key)
-                if channel is None and "original_path" in node.inputs and "channel_ix" in node.inputs:
+                if (channel is None and "_MiN_source_id" not in node
+                        and "original_path" in node.inputs and "channel_ix" in node.inputs):
                     # An independently created instance may have no managed ID.
                     matches = [c for c in self.channels
                                if c.channel.data.source == node.inputs["original_path"].default_value
@@ -317,8 +324,10 @@ class StreamingDataset:
                     evaluated_mod = obj.evaluated_get(deps).modifiers[mod.name]
                 control = inclusion_control(evaluated_mod, current)
                 if control is None or getattr(*control):
-                    channel.nodes.append(node)
                     channel.enabled = True
+                    if pending_imports:
+                        continue  # Bind and write sockets only after successful preparation.
+                    channel.nodes.append(node)
                     # A second instance can join while the buffer stays unchanged.
                     if node.as_pointer() not in bound and channel.key:
                         channel.apply_inputs([node])
@@ -387,8 +396,12 @@ class StreamingDataset:
         for kind in ("volume", "surface"):
             if getattr(ch.viz, kind):
                 getattr(ch.generated, kind).metadata = meta.copy()
-        if ch.viz.volume and self.volume.exists and self.volume.object.data.materials:
-            self.volume.update_histogram(ch, meta["histogram"])
+        if ch.viz.volume:
+            # Resolve the current child without retaining the caller's source model.
+            from .dataset import Dataset
+            volume = Dataset.from_holder(self.holder, self.scene).volume
+            if volume.exists and volume.object.data.materials:
+                volume.update_histogram(ch, meta["histogram"])
 
     def _batch(self):
         # Culled channels participate in the commit but need no read.

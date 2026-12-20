@@ -6,7 +6,7 @@ from nodebpy.builder import FloatSocketGrid
 
 from .channels import VolumeChannel
 from .editing import _GridImport
-from .styles import VolumeShader
+from .styles import VolumeShader, apply_volume_limits
 from ..data_model import SourceModel
 from .base import ChannelObject
 from ..handle_blender_structs.node_handling import expand_node_ui
@@ -126,6 +126,7 @@ class VolumeObject(_GridImport, ChannelObject):
         if metadata:
             self.update_histogram(ch, metadata["histogram"])
 
+        apply_volume_limits(nodes, ch.identifier, ch.viz.contrast_limits, ch.viz.opacity)
         microscopy_shading = nodes.get(f'[microscopy_shading_{ch.identifier}]')
         if microscopy_shading is not None:
             microscopy_shading.inputs["Emission / Scattering"].default_value = float(not ch.viz.emission)
@@ -172,6 +173,7 @@ class VolumeObject(_GridImport, ChannelObject):
                 socket.socket.hide_value = True
             expand_node_ui(shading.node)
 
+        apply_volume_limits(mat.node_tree.nodes, ch.identifier, ch.viz.contrast_limits, ch.viz.opacity)
         frame, _ = self.add_ch_to_shader(mat, ch, shading.o.shader.socket)
         for branch in (attribute, contrast, limits, alpha, lut, shading):
             branch.node.parent = frame

@@ -1,4 +1,4 @@
-"""Proposed public subset of the native models, including adapter fields."""
+"""Public subset of native models and array adapter fields."""
 from collections.abc import Sequence
 from os import PathLike
 from typing import Generic, Literal, TypeAlias, TypeVar
@@ -41,6 +41,8 @@ class GeneratedImportsModel(BaseModel):
 
 class ChannelDataModel(BaseModel):
     """Source axes include c if present. The lazy channel view excludes c."""
+    @staticmethod
+    def affine_from_pixel_size(pixel_size: PixelSize, *, axes_order: str) -> list[list[float]]: ...
     ix: int
     source: str
     internal_path: str | None
@@ -63,7 +65,7 @@ class ChannelDataModel(BaseModel):
     def affine_matrix(self) -> ndarray: ...
 
 class ChannelVizModel(BaseModel):
-    """Representation defaults. Contrast and opacity are proposed additions."""
+    """Representation defaults and optional volume controls."""
     ix: int
     name: str
     volume: bool
@@ -136,7 +138,7 @@ class DatasetModel(BaseModel):
         ...
     @classmethod
     def from_array(
-        cls, data: Image, *, axes_order: str, name: str | None = None,
+        cls, data: Image, *, axes_order: str | None = None, name: str | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         unit: str | float = "µm",
         channel_names: Sequence[str] = (), source: Path | None = None,
@@ -163,6 +165,7 @@ class DatasetModel(BaseModel):
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
         colormap: Palette | Sequence[Palette] | None = None,
+        cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
     ) -> DatasetModel:
         """Configure integer label data for labelmask meshes."""
         ...

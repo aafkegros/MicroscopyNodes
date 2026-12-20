@@ -14,7 +14,8 @@ import bpy
 from ..data_model import SourceModel, ChannelVizModel, DatasetModel
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..io.artifacts import GeneratedImportsModel
-from ..io.generate import channel_cache_path, generate_local_files
+from ..file_to_array.options import resolve_cache
+from ..io.generate import generate_local_files
 from ..io.local_file_process import LocalFileProcess
 from .dataset import Dataset
 from .scene import set_background_color, set_render_settings
@@ -72,6 +73,8 @@ def build_request(
         overwrite_render_settings=overwrite_render_settings,
     )
     request.validate_target(context)
+    if update_data:
+        resolve_cache(request.model)
     return request
 
 
@@ -97,7 +100,6 @@ def build_channel_request(dataset: Dataset, channel: SourceModel) -> ImportReque
             slot = max(used) + 1
     added = channel.model_copy(update={
         "dataset_ix": slot,
-        "cache_path": channel_cache_path(model.cache_option, model.cache_path, channel.data.source),
         "generated": GeneratedImportsModel(),
     })
     channels[index:index + 1] = [added]
@@ -111,9 +113,9 @@ def build_channel_request(dataset: Dataset, channel: SourceModel) -> ImportReque
 class ImportJob:
     """Own the pending export or RAM read until the dataset can use its result.
 
-    Once ready, use job.model for the update. A file worker returns a new
-    model with populated channel imports. RAM samples live on job.stream
-    until the dataset writes them to the holder.
+    Once ready, use job.model for the update. A file worker returns generated
+    imports for the reopenable sources. RAM samples live on job.stream until
+    the dataset writes them to the holder.
     """
 
     request: ImportRequest
@@ -133,10 +135,12 @@ class ImportJob:
                 self.ready = self.stream.refresh()
             elif self.worker is not None and self.worker.poll() is not None:
                 result = self.worker.result()
-                if self.request.channel_index is None:
-                    self.model = result
-                else:
-                    self.model.channels[self.request.channel_index] = result.channels[0]
+                # A worker only sees reopenable sources. Merge its artifacts without
+                # losing anonymous arrays or lazy reader state on the original request.
+                generated = {ch.identifier: ch.generated for ch in result.channels}
+                for ch in self.model.channels:
+                    if ch.identifier in generated:
+                        ch.generated = generated[ch.identifier]
                 self.ready = True
         return self.ready
 
@@ -152,7 +156,7 @@ class ImportJob:
 
 
 def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_stream=None,
-                 reuse_stream=False) -> ImportJob:
+                 pending_imports=()) -> ImportJob:
     """Obtain the data needed for this update before editing the dataset's nodes.
 
     File imports need paths, node input values and display metadata for each
@@ -165,6 +169,9 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
     For a build_channel_request, prepare only the selected source. Existing
     RAM channels retain their samples unless the view or shared budget requires
     another level. The complete model remains available for scene placement.
+
+    For an edit, pending_imports identifies the new Blender nodes whose
+    Include controls determine whether their first read is needed.
 
     A synchronous job is ready on return. For a modal job, poll until ready
     before calling apply_import. Close the job if the caller cancels.
@@ -188,11 +195,13 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
                 job.ready = True
             else:
                 previous = None
-                if request.channel_index is not None or reuse_stream:
+                if request.channel_index is not None or pending_imports:
                     from .streams import stream_for_holder
                     previous = stream_for_holder(request.holder)
                 job.stream = StreamingDataset(context, model, previous=previous)
-                job.ready = job.stream.begin_load(request.holder, model, interactive=modal)
+                job.ready = job.stream.begin_load(
+                    request.holder, model, interactive=modal, pending_imports=pending_imports,
+                )
         elif files.local_files_exist and not any(ch.force_remaking_files for ch in files.channels):
             job.ready = True
         elif generate_local_files(files, cached_only=True) is not None:
@@ -201,8 +210,17 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
             generate_local_files(files)
             job.ready = True
         else:
-            job.worker = LocalFileProcess(files, blender_binary=bpy.app.binary_path,
-                                          package_name=__package__.rsplit(".", 1)[0])
+            local = [ch for ch in files.channels if ch.data.is_anonymous]
+            if local:
+                generate_local_files(files.model_copy(update={"channels": local}))
+            reopenable = [ch for ch in files.channels if not ch.data.is_anonymous]
+            if reopenable:
+                job.worker = LocalFileProcess(
+                    files.model_copy(update={"channels": reopenable}),
+                    blender_binary=bpy.app.binary_path, package_name=__package__.rsplit(".", 1)[0],
+                )
+            else:
+                job.ready = True
         return job
     except Exception:
         job.close()

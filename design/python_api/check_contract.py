@@ -18,17 +18,27 @@ def member(tree, name):
 
 
 def signature(function):
+    # The design stubs use shorter names for these two public argument types.
+    aliases = {"FilePath": "Path", "CacheOption": "Cache"}
+    for node in ast.walk(function.args):
+        if isinstance(node, ast.Name):
+            node.id = aliases.get(node.id, node.id)
     return ast.dump(function.args)
 
 
 def check_adapters():
     public = parse(STUBS / "__init__.pyi")
     model = member(parse(STUBS / "models.pyi"), "DatasetModel")
+    runtime = parse(EXT / "api/api.py")
+    dataset = member(parse(EXT / "data_model.py"), "DatasetModel")
+    assert signature(member(dataset, "from_array")) == signature(member(model, "from_array"))
     for shortcut, factory in [
         ("open", "from_file"), ("add_image", "from_image"), ("add_labels", "from_labels")
     ]:
         call = member(public, shortcut)
         constructor = member(model, factory)
+        assert signature(call) == signature(member(runtime, shortcut)), shortcut
+        assert signature(constructor) == signature(member(dataset, factory)), factory
         assert call.args.kwonlyargs.pop().arg == "visualize"
         assert call.args.kw_defaults.pop().value is True
         assert constructor.args.args.pop(0).arg == "cls"

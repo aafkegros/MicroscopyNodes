@@ -1,5 +1,6 @@
 """Public scripting entry points for the registered Blender extension."""
-from .api import Source, load, open
+from .api import Source, add_image, add_labels, load, open
+from ..data_model import Contrast, PerChannel
 from ..blender_state import Dataset
 from ..blender_objects.base import MeshChannelObject as MeshRepresentation
 from ..blender_objects.channels import MeshChannel, VolumeChannel
@@ -9,6 +10,6 @@ from ..blender_objects.volume import VolumeObject as Volume
 from ..blender_objects.styles import MeshShader, VolumeShader
 
 __all__ = [
-    "Source", "load", "open", "Dataset", "MeshChannel", "MeshRepresentation", "Volume", "VolumeChannel",
+    "add_image", "add_labels", "Contrast", "PerChannel", "Source", "load", "open", "Dataset", "MeshChannel", "MeshRepresentation", "Volume", "VolumeChannel",
     "MeshShader", "VolumeShader", "Surface", "Labelmask",
 ]
