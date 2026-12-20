@@ -9,7 +9,7 @@ from ..handle_blender_structs.node_handling import modifier_input
 from .styles import MeshBranch, VolumeBranch
 
 if TYPE_CHECKING:
-    from ..data_model import SourceModel
+    from ..blender_state.sources import ImportedSource
     from .base import ChannelObject
 
 
@@ -98,14 +98,13 @@ class _Channel:
         return node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
 
     @property
-    def source(self) -> "SourceModel | None":
-        """Optional import configuration supplied when loading this dataset."""
+    def source(self) -> "ImportedSource | None":
+        """Live source binding, if this output has one."""
         key = self.source_id
         dataset = self._representation.dataset
         if dataset is None or key is None:
             return None
-        return next((ch for ch in dataset.sources.values()
-                     if ch.identifier == key), None)
+        return dataset.sources.by_id(key)
 
     @property
     def _branch(self):

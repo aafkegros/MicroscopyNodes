@@ -1,6 +1,5 @@
-from collections.abc import Mapping
+from collections.abc import Iterable
 from functools import cached_property
-from types import MappingProxyType
 
 import bpy
 
@@ -9,25 +8,25 @@ from ..blender_objects.labelmask import LabelmaskObject
 from ..blender_objects.surface import SurfaceObject
 from ..blender_objects.volume import VolumeObject
 from ..blender_objects.factories import MinObjectFactory
-from ..data_model import CacheOption, SourceModel, DatasetModel, FilePath, validate_channel_name
+from ..data_model import CacheOption, SourceModel, DatasetModel, FilePath
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from .scene import Scene
+from .sources import Sources
 
 
 class Dataset:
     """Wrap the Blender objects belonging to one microscopy holder.
 
-    A load keeps its input configuration for incremental imports. Attaching
-    to a holder needs only Blender objects and never reconstructs that model.
+    Inputs describe an import operation. The holder and its node trees own
+    the resulting bindings, including changes made through other handles.
     """
 
     def __init__(self, name: str = "Microscopy Dataset", *, cache_option: CacheOption = "IN_RAM",
                  cache_path: FilePath | None = None, dynamic_scale: bool = False,
                  holder=None, dataset_model=None, scene=None, _defer=False):
         self.scene = scene if isinstance(scene, Scene) else Scene(scene=scene)
-        self.model: DatasetModel | None = None
         self.holder: Holder | None = None
         if holder is not None:
             from ..handle_blender_structs.dependent_props import valid_reload_object
@@ -82,11 +81,10 @@ class Dataset:
     def slicecube(self):
         return self._child(min_keys.SLICECUBE)
 
-    @property
-    def sources(self) -> Mapping[str, SourceModel]:
-        """Source configuration supplied at import, empty on attached handles."""
-        channels = self.model.channels if self.model is not None else ()
-        return MappingProxyType({ch.name: ch for ch in channels})
+    @cached_property
+    def sources(self) -> Sources:
+        """Source bindings keyed by import node label, independent of published outputs."""
+        return Sources(self)
 
     # Cache only the Python handles. Each resolves its current Blender child on access.
     @cached_property
@@ -106,71 +104,53 @@ class Dataset:
         obj.object.parent = self.holder.object
         obj.set_holder(self.holder.object)
 
-    def _source_model(self, source, name):
-        """Validate a local input without preparing or publishing it."""
-        from .import_pipeline import build_request
-        from ..io.artifacts import GeneratedImportsModel
+    def _extend_placement(self, model):
+        bounds = self.holder.extended_bounds(model)
+        shift = self._expand_bounds(model, bounds)
+        self.holder.set_data(model, bounds=bounds)
+        if any(shift):
+            from .streams import stream_for_holder
+            stream = stream_for_holder(self.holder.object)
+            if stream:
+                stream.dataset_origin = -bounds[0]
+            for obj in (self.volume, self.surface, self.labelmask):
+                if obj.exists:
+                    obj.shift_imports(shift)
 
-        holder = self.holder.object
-        if self.model is None and self.holder.DATASET_INPUT_SCALE in holder:
-            raise ValueError("Adding a source requires the original import configuration")
-        name = validate_channel_name(source.name if name is None else name)
-        existing = self.sources.get(name)
-        if existing is not None:
-            if (existing.data.source, existing.data.ix, existing.data.dataset_resolution,
-                    existing.data.affine) == (source.data.source, source.data.ix,
-                                               source.data.dataset_resolution, source.data.affine):
-                return self.model, existing
-            raise ValueError(f"Another source is already named {name!r}")
-        local = source.model_copy(update={
-            "viz": source.viz.model_copy(update={"name": name}), "dataset_ix": None,
-            "cache_path": "", "generated": GeneratedImportsModel(),
-        })
-        model = DatasetModel(
-            channels=[*self.sources.values(), local], name=holder.name,
-            cache_option=holder["_MiN_cache_option"], cache_path=holder["_MiN_cache_path"],
-            dynamic_scale=holder["_MiN_scale"] == "DYNAMIC",
-            slice_cube_mode=self.model.slice_cube_mode if self.model else "SHADER",
-        )
-        model = build_request(model).model
-        return model, model.channels[-1]
+    def _initialize_placement(self, model, update_settings):
+        self.scene.resolve_auto_import_scale(model)
+        self.holder.set_data(model)
+        if update_settings:
+            self.holder.set_settings(model)
+            self.scene.update_dataset_scale(self, model)
+        for kind in (min_keys.AXES, min_keys.SLICECUBE):
+            helper = self._child(kind)
+            if helper is not None and not update_settings:
+                continue
+            if helper is None:
+                helper = MinObjectFactory(kind)
+            helper.object.parent = None
+            helper.set_settings(model)
+            helper.object.parent = self.holder.object
+            helper.object.matrix_parent_inverse.identity()
+            if kind == min_keys.AXES:
+                helper.set_holder(self.holder.object)
 
-    def _place_sources(self, model):
+    def _place_imports(self, model):
         """Update physical placement only. No imports, data reads or shader edits."""
         if self.holder.DATASET_INPUT_SCALE not in self.holder.object:
-            self.scene.resolve_auto_import_scale(model)
-            self.holder.set_data(model)
-            self.scene.update_dataset_scale(self, model)
-            for helper in (self.axes, self.slicecube):
-                helper.object.parent = None
-                helper.set_settings(model)
-                helper.object.parent = self.holder.object
-            self.axes.set_holder(self.holder.object)
+            self._initialize_placement(model, True)
+            self.holder.store_reload_settings(model)
         else:
-            shift = self._expand_bounds(model)
-            self.holder.set_data(model)
-            if any(shift):
-                from .streams import stream_for_holder
-                stream = stream_for_holder(self.holder.object)
-                if stream:
-                    stream.dataset_origin = model.dataset_origin_world
-                for obj in (self.volume, self.surface, self.labelmask):
-                    if obj.exists:
-                        obj.shift_imports(shift)
-        self.holder.store_reload_settings(model)
-        self.model = model
+            self._extend_placement(model)
+        self._extend_timeline(model)
+
+    def _extend_timeline(self, model):
         start, end = dataset_frame_bounds(model)
         scene = self.scene.scene
         if any("t" in ch.data.axes_order for ch in model.channels):
             scene.frame_start = min(scene.frame_start, start)
         scene.frame_end = max(scene.frame_end, end)
-
-    def add_source(self, source: SourceModel, *, name: str | None = None) -> SourceModel:
-        """Register a file or array source on this handle, without creating a representation."""
-        model, local = self._source_model(source, name)
-        if model is not self.model:
-            self._place_sources(model)
-        return local
 
     def set_state(self, dataset_model, update_data=True, update_settings=True, *, pending_stream=None):
         """Compatibility entry point for callers that already own this dataset."""
@@ -181,14 +161,18 @@ class Dataset:
         run_import(request, dataset=self, pending_stream=pending_stream)
 
     def add_channel(self, channel: SourceModel) -> SourceModel:
-        """Prepare and bind one source channel to this live dataset."""
-        from .import_pipeline import build_channel_request, run_import
+        """Prepare and bind a single source using the batch import path."""
+        return self.add_channels([channel])[0]
 
-        request = build_channel_request(self, channel)
+    def add_channels(self, channels: Iterable[SourceModel]) -> list[SourceModel]:
+        """Append channels in one import job and return the prepared inputs in order."""
+        from .import_pipeline import build_channels_request, run_import
+
+        request = build_channels_request(self, channels)
         run_import(request, dataset=self)
-        return self.model.channels[request.channel_index]
+        return request.model.channels
 
-    def update_dataset(self, dataset_model, update_data, update_settings, stream, *, channel_index=None):
+    def update_dataset(self, dataset_model, update_data, update_settings, stream, *, append=False):
         """Create or update this dataset's Blender objects and their node links.
 
         For a data update, prepare_data has already supplied file paths and
@@ -199,78 +183,44 @@ class Dataset:
         A settings-only update keeps the existing data and stream. A data-only
         update preserves existing styling and initializes new representations.
         """
-        # Keep the working wrappers only for this update, until new children
-        # are parented and can be found through the holder.
-        objects = {key: self._child(key) for key in min_keys if key != min_keys.HOLDER}
-        objects[min_keys.HOLDER] = self.holder
-        if self.holder and self.holder.DATASET_INPUT_SCALE not in self.holder.object:
-            for kind in (min_keys.AXES, min_keys.SLICECUBE):
-                objects[kind].object.parent = None
-        slicecube = objects[min_keys.SLICECUBE]
-        if self.holder is not None and not update_data:
+        kinds = (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK)
+        if not update_data:
             if update_settings:
-                for kind in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-                    obj = objects[kind]
-                    if obj is not None:
-                        obj.set_settings(dataset_model)
+                objects = {key: self._child(key) for key in min_keys if key != min_keys.HOLDER}
+                for kind in kinds:
+                    if objects[kind] is not None:
+                        objects[kind].set_settings(dataset_model)
                 self._ensure_links(dataset_model, objects)
                 self.holder.set_scene(self.scene.scene_model)
             return
 
-        added = dataset_model.channels[channel_index] if channel_index is not None else None
-        self.scene.resolve_auto_import_scale(dataset_model)
-        if added is not None:
-            shift = self._expand_bounds(dataset_model)
+        if self.holder is None:
+            self.holder = MinObjectFactory(min_keys.HOLDER)
+        extending = append and self.holder.DATASET_INPUT_SCALE in self.holder.object
+        if extending:
+            self._extend_placement(dataset_model)
+        else:
+            update_settings = update_settings or append
+            self._initialize_placement(dataset_model, update_settings)
 
-        required_objects = {min_keys.HOLDER, min_keys.AXES, min_keys.SLICECUBE}
-        for ch in dataset_model.channels:
-            if ch.viz.volume:
-                required_objects.add(min_keys.VOLUME)
-            if ch.viz.surface:
-                required_objects.add(min_keys.SURFACE)
-            if ch.viz.labelmask:
-                required_objects.add(min_keys.LABELMASK)
+        self.holder.enable_packed_volume_data(stream is not None)
+        if stream is not None:
+            stream.holder = self.holder.object
+            stream.dataset_origin = -self.holder.dataset_intermediate_bbox[0]
+            stream.store_volume_data()
 
-        for min_key in min_keys:
-            min_obj = objects[min_key]
-            if min_key not in required_objects and min_obj is None:
-                continue
-            initialize = min_obj is None
-            if min_obj is None:
-                min_obj = objects[min_key] = MinObjectFactory(min_key)
-                if min_key == min_keys.HOLDER:
-                    self.holder = min_obj
-            if added is not None and min_key in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-                # Full set_data also disables omitted imports. Only bind the new
-                # channel here, preserving manual node links and shader settings.
-                min_obj.bind_source(dataset_model, added, self.holder.object, slicecube.object, shift)
-                continue
-            min_obj.set_data(dataset_model)
-            if update_settings or initialize:
-                min_obj.set_settings(dataset_model)
-            if min_key == min_keys.HOLDER:
-                if update_settings or initialize:
-                    self.scene.update_dataset_scale(self, dataset_model)
-                if stream is not None:
-                    stream.holder = min_obj.object
-                min_obj.enable_packed_volume_data(stream is not None)
-                if stream is not None:
-                    stream.store_volume_data()
-            elif not update_settings:
-                # New representations still need their data links on data-only reloads.
-                if initialize:
-                    min_obj.object.parent = self.holder.object
-                    min_obj.object.matrix_parent_inverse.identity()
-                if min_key in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-                    min_obj.set_holder(self.holder.object)
-                    if slicecube is not None:
-                        for ch in dataset_model.channels:
-                            slicer = min_obj.node_group.nodes.get("SLICE_CUBE_" + ch.identifier)
-                            if slicer and slicer.inputs["Object"].default_value is None:
-                                slicer.inputs["Object"].default_value = slicecube.object
+        cube = self.slicecube
+        for kind in kinds:
+            obj = self._child(kind)
+            initialize = obj is None
+            if not any(getattr(ch.viz, kind.name.lower()) for ch in dataset_model.channels):
+                if append or initialize:
+                    continue
+            if initialize:
+                obj = MinObjectFactory(kind)
+            obj._add_channels(dataset_model, self.holder, cube.object if cube else None,
+                              append=append, update_settings=update_settings, initialize=initialize)
 
-        if update_settings:
-            self._ensure_links(dataset_model, objects)
         if stream is not None:
             stream.attach(self)
         elif self.holder.object.get("_MiN_stream_id") is not None:
@@ -278,22 +228,16 @@ class Dataset:
             detach_stream(self.holder.object)
             self.holder.object.pop("_MiN_stream_id", None)
         # Commit only after the data update succeeds, including modal exports.
-        self.holder.store_reload_settings(dataset_model)
-        self.model = dataset_model
-        start_frame, end_frame = dataset_frame_bounds(dataset_model)
-        if start_frame < self.scene.scene.frame_start and any("t" in ch.data.axes_order for ch in dataset_model.channels):
-            self.scene.scene.frame_start = start_frame
-        if end_frame > self.scene.scene.frame_end:
-            self.scene.scene.frame_end = end_frame
-        return
+        if not extending:
+            self.holder.store_reload_settings(dataset_model)
+        self._extend_timeline(dataset_model)
 
-    def _expand_bounds(self, model):
+    def _expand_bounds(self, model, bounds):
         """Keep existing voxels fixed when a new source extends the holder bounds."""
         import numpy as np
         from mathutils import Vector
 
         old_min, _, previous = self.holder.dataset_intermediate_bbox
-        bounds = model.intermediate_bbox
         shift = old_min - bounds[0]
         if np.any(shift):
             obj = self.holder.object
@@ -301,6 +245,8 @@ class Dataset:
             _, offset = self.scene.scene_model.import_placement(model.channels[0].data.unit, bounds)
             obj[self.holder.SCENE_IMPORT_OFFSET] = tuple(offset)
         for helper, factor, padding in ((self.axes, 1, 0), (self.slicecube, 0.5, 1e-5)):
+            if helper is None:
+                continue
             obj = helper.object
             if (np.allclose(obj.location, previous / 2)
                     and np.allclose(obj.scale, previous * factor + padding)):

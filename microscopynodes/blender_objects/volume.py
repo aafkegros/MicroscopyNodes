@@ -5,6 +5,7 @@ import numpy as np
 from nodebpy.builder import FloatSocketGrid
 
 from .channels import VolumeChannel
+from ..blender_state.sources import ImportedSource
 from .editing import _GridImport
 from .styles import VolumeShader
 from ..data_model import SourceModel
@@ -22,7 +23,7 @@ class VolumeObject(_GridImport, ChannelObject[VolumeChannel]):
     gn_frame_label = "Volume"
     frame_color = (0.506, 0.537, 0.663)
 
-    def add_channel(self, name: str, *, grid: FloatSocketGrid, source: SourceModel | None = None,
+    def add_channel(self, name: str, *, grid: FloatSocketGrid, source: SourceModel | ImportedSource | None = None,
                     shader: VolumeShader | None = None) -> VolumeChannel:
         return self._editing.add(name, grid, source, shader)
 

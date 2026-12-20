@@ -38,6 +38,19 @@ FORBIDDEN_CHANNEL_NAME_CHARACTERS = frozenset(
 )
 
 
+def unique_channel_name(name: str, used) -> str:
+    """Take the first free suffix. Blender bundle keys require underscores."""
+    if name not in used:
+        return name
+    base, _, suffix = name.rpartition("_")
+    if not (base and len(suffix) >= 3 and suffix.isascii() and suffix.isdigit()):
+        base = name
+    index = 1
+    while (candidate := f"{base}_{index:03d}") in used:
+        index += 1
+    return candidate
+
+
 def sanitize_channel_name(name: str) -> str:
     return "".join(
         "_" if character in FORBIDDEN_CHANNEL_NAME_CHARACTERS else character
@@ -593,11 +606,7 @@ class DatasetModel(BaseModel):
         used = set()
         for channel in self.channels:
             channel.apply_viz_defaults(defaults)
-            name = channel.name
-            suffix = 2
-            while channel.name in used:
-                channel.viz.name = f"{name}_{suffix}"
-                suffix += 1
+            channel.viz.name = unique_channel_name(channel.name, used)
             used.add(channel.name)
 
     @property
@@ -614,10 +623,14 @@ class DatasetModel(BaseModel):
         return unit_label_from_value(self.channels[0].data.unit) or "unit"
 
     @field_validator("channels")
-    def no_duplicate_channel_names(cls, channels):
-        names = [ch.name for ch in channels]
-        if len(names) != len(set(names)):
-            raise ValueError("No duplicate channel names allowed")
+    def deduplicate_channel_names(cls, channels):
+        used = set()
+        for i, ch in enumerate(channels):
+            name = unique_channel_name(ch.name, used)
+            if name != ch.name:
+                # The same SourceModel may be supplied more than once.
+                channels[i] = ch.model_copy(update={"viz": ch.viz.model_copy(update={"name": name})})
+            used.add(name)
         return channels
 
     # TODO this doesnt have to be here and could be parsed in gn    

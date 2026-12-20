@@ -1,4 +1,5 @@
 """Integration boundaries shared by the GUI, background operator and Python."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import microscopynodes as min
@@ -96,11 +97,11 @@ def test_gui_background_and_direct_parity(scene):
         channel.viz.volume = channel.viz.surface = channel.data.ix == 0
         channel.viz.labelmask = channel.data.ix == 1
     ds = min.load(model)
-    assert signature(ds, ds.model) == expected
+    assert signature(ds, model) == expected
     assert scene.MiN_reload is None and not scene.MiN_channelList
-    assert ds.model is not model
+    assert not hasattr(ds, "model")
     first, second = ds.sources
-    assert ds.volume.bundle[first].source is ds.sources[first]
+    assert ds.volume.bundle[first].source == ds.sources[first]
     assert ds.volume.bundle[first].visible
     assert ds.volume.material == ds.volume.object.data.materials[0]
     assert ds.volume.bundle_socket.node.id_data == ds.volume.node_tree
@@ -288,7 +289,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
 
     monkeypatch.setattr(streams.pool, "read_sync", track_read)
     monkeypatch.setattr(generate, "prepare_channel_files", track_files)
-    added = dataset.add_channel(source)
+    added = min.Dataset.from_holder(holder).add_channel(source)
     assert reads and set(reads) == {str(other)}
     assert added.data.ix == source.data.ix == 0
     assert added.identifier == "ch_id1" and source.identifier == "ch_id0"
@@ -311,10 +312,11 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
         scene.frame_set(1)
         assert all(ch.key[0] == 1 for ch in stream.channels)
     else:
-        assert dataset.model.channels[0].cache_path != added.cache_path
-    with pytest.raises(ValueError, match="duplicate channel names"):
-        dataset.add_channel(source)
-    assert len(dataset.model.channels) == 2
+        assert Path(added.cache_path).is_dir()
+    duplicate = dataset.add_channel(source)
+    assert duplicate.name == "Second_001" and source.name == "Second"
+    assert dataset.sources[duplicate.name].identifier == duplicate.identifier
+    assert dataset.volume.bundle[duplicate.name].shader_slot != dataset.volume.bundle["Second"].shader_slot
 
 
 def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
@@ -323,9 +325,9 @@ def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
     scene.MiN_channelList[1].labelmask = False
     dataset = pipeline.run_import(ops.gui_request(bpy.context))
     first = dataset.volume.node_group.nodes["IMPORT_ch_id0"]
-    source = dataset.model.channels[1].model_copy(deep=False)
+    source = ops.gui_request(bpy.context).model.channels[1].model_copy(deep=False)
     source.viz = source.viz.model_copy(update={"labelmask": True})
-    request = pipeline.build_channel_request(dataset, source)
+    request = pipeline.build_channels_request(dataset, [source])
 
     def start_worker(model, **kwargs):
         assert [ch.data.ix for ch in model.channels] == [1]
@@ -340,6 +342,16 @@ def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
         pipeline.apply_import(job, dataset=dataset)
     finally:
         job.close()
-    assert len(dataset.model.channels) == 2
+    assert len(dataset.sources) == 2
     assert dataset.volume.node_group.nodes["IMPORT_ch_id0"] == first
     assert dataset.labelmask.node_group.nodes["IMPORT_ch_id1"].inputs["Holder"].default_value == dataset.holder.object
+
+
+def test_duplicate_gui_names(scene):
+    from microscopynodes.ui.channel_list import update_channel_name
+
+    first, second = scene.MiN_channelList
+    first.name = second.name = "DNA"
+    update_channel_name(second, bpy.context)
+    assert second.name == "DNA_001"
+    assert [ch.name for ch in ops.gui_request(bpy.context).model.channels] == ["DNA", "DNA_001"]

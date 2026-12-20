@@ -5,13 +5,14 @@ Blender's import nodes will use. apply_import selects the target and hands
 those inputs to Dataset.update_dataset, which builds or updates the live
 Blender objects and connects their nodes.
 """
+from collections.abc import Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import bpy
 
-from ..data_model import SourceModel, ChannelVizModel, DatasetModel
+from ..data_model import SourceModel, ChannelVizModel, DatasetModel, unique_channel_name
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..io.artifacts import GeneratedImportsModel
 from ..file_to_array.options import resolve_cache
@@ -33,7 +34,7 @@ class ImportRequest:
     update_settings: bool
     overwrite_background_color: bool
     overwrite_render_settings: bool
-    channel_index: int | None = None
+    append: bool = False
 
     def validate_target(self, context):
         if context.scene != self.scene:
@@ -44,7 +45,7 @@ class ImportRequest:
 
 def build_request(
     model: DatasetModel, *, context=None, holder=None, update_data=True, update_settings=True,
-    overwrite_background_color=False, overwrite_render_settings=False,
+    overwrite_background_color=False, overwrite_render_settings=False, append=False, reserved_slots=(),
 ) -> ImportRequest:
     """Freeze caller options and editable fields without copying lazy arrays or reading data."""
     context = context or bpy.context
@@ -62,6 +63,7 @@ def build_request(
     used = {ch.dataset_ix for ch in channels if ch.dataset_ix is not None}
     if len(used) != sum(ch.dataset_ix is not None for ch in channels):
         raise ValueError("Duplicate dataset source ID")
+    used.update(reserved_slots)
     for ch in channels:
         if ch.dataset_ix is None:
             ch.dataset_ix = ch.data.ix if ch.data.ix not in used else max(used) + 1
@@ -70,7 +72,7 @@ def build_request(
         model=DatasetModel(**{**dict(model), "channels": channels}), scene=context.scene, holder=holder,
         update_data=update_data, update_settings=update_settings,
         overwrite_background_color=overwrite_background_color,
-        overwrite_render_settings=overwrite_render_settings,
+        overwrite_render_settings=overwrite_render_settings, append=append or holder is None,
     )
     request.validate_target(context)
     if update_data:
@@ -78,35 +80,62 @@ def build_request(
     return request
 
 
-def build_channel_request(dataset: Dataset, channel: SourceModel) -> ImportRequest:
-    """Request one new or previously disabled source, retaining all other bindings."""
-    model = dataset.model
-    if model is None or dataset.holder is None:
-        raise ValueError("Adding a channel requires a loaded dataset with its source model")
-    if not (channel.viz.volume or channel.viz.surface or channel.viz.labelmask):
-        raise ValueError("Select a representation for the new channel")
+def _reserved_slots(dataset: Dataset) -> set[int]:
+    """Reserve orphaned helpers and shader branches as well as unloaded nodes."""
+    from .sources import source_id
+    from .streams import stream_for_holder
 
-    channels = list(model.channels)
-    index = len(channels)
-    slot = channel.data.ix
-    for i, current in enumerate(channels):
-        if (current.data.source == channel.data.source and current.data.ix == channel.data.ix
-                and not (current.viz.volume or current.viz.surface or current.viz.labelmask)):
-            index, slot = i, current.slot
-            break
-    else:
-        used = {ch.slot for ch in channels}
-        if slot in used:
-            slot = max(used) + 1
-    added = channel.model_copy(update={
-        "dataset_ix": slot,
-        "generated": GeneratedImportsModel(),
+    keys = {source_id(node) for node in dataset.sources.nodes()}
+    for obj in (dataset.volume, dataset.surface, dataset.labelmask):
+        if not obj.exists:
+            continue
+        keys.update(node.name.removeprefix("channel_affine_") for node in obj.node_tree.nodes
+                    if node.name.startswith("channel_affine_ch_id"))
+        for mat in obj.object.data.materials:
+            if mat and mat.node_tree:
+                keys.update(node["_MiN_source_id"] for node in mat.node_tree.nodes if "_MiN_source_id" in node)
+    stream = stream_for_holder(dataset.holder.object)
+    if stream:
+        keys.update(c.channel.identifier for c in stream.channels)
+    return {int(key[5:]) for key in keys if key.startswith("ch_id") and key[5:].isdigit()}
+
+
+def new_source_input(dataset: Dataset, source: SourceModel, name: str, *, slot=None) -> SourceModel:
+    """Prepare a local input for either a default channel or a custom import node."""
+    holder = dataset.holder.object
+    if dataset.holder.DATASET_INPUT_SCALE in holder and source.data.unit != holder[dataset.holder.DATASET_INPUT_SCALE]:
+        raise ValueError("All sources must use the same spatial units as the holder")
+    return source.model_copy(update={
+        "dataset_ix": slot, "generated": GeneratedImportsModel(),
+        "viz": source.viz.model_copy(update={"name": name}),
     })
-    channels[index:index + 1] = [added]
-    # Revalidate names and units across both old and new channels.
-    combined = DatasetModel(**{**dict(model), "channels": channels})
-    request = build_request(combined, holder=dataset.holder.object, update_settings=False)
-    return replace(request, channel_index=index)
+
+
+def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel]) -> ImportRequest:
+    """Allocate dataset IDs from Blender, leaving file indices and old bindings alone."""
+    holder = dataset.holder.object
+    names = set(dataset.sources)
+    representations = (dataset.volume, dataset.surface, dataset.labelmask)
+    geometry = any(node.name.startswith("SLICE_CUBE_ch_id")
+                   for obj in representations if obj.exists for node in obj.node_tree.nodes)
+    incoming = []
+    for ch in channels:
+        if not (ch.viz.volume or ch.viz.surface or ch.viz.labelmask):
+            raise ValueError("Select a representation for the new channel")
+        used = names.copy()
+        for obj in representations:
+            if obj.exists and getattr(ch.viz, obj.min_type.name.lower()):
+                used.update(obj.bundle)
+        name = unique_channel_name(ch.name, used)
+        names.add(name)
+        incoming.append(new_source_input(dataset, ch, name))
+    model = DatasetModel(
+        channels=incoming, name=holder.name, cache_option=holder["_MiN_cache_option"],
+        cache_path=holder["_MiN_cache_path"], dynamic_scale=holder["_MiN_scale"] == "DYNAMIC",
+        slice_cube_mode="GEOMETRY" if geometry else "SHADER",
+    )
+    return build_request(model, holder=holder, update_settings=False, append=True,
+                         reserved_slots=_reserved_slots(dataset))
 
 
 @dataclass
@@ -166,9 +195,9 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
     metadata on a stream. Settings-only updates reuse the existing bindings
     and skip both paths.
 
-    For a build_channel_request, prepare only the selected source. Existing
+    An append request contains only the incoming sources. Existing
     RAM channels retain their samples unless the view or shared budget requires
-    another level. The complete model remains available for scene placement.
+    another level.
 
     For an edit, pending_imports identifies the new Blender nodes whose
     Include controls determine whether their first read is needed.
@@ -180,10 +209,6 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
     request.validate_target(context)
     model = request.model
     job = ImportJob(request, model)
-    # File workers need only the new source. The Blender update still needs
-    # every channel so existing outputs keep their bindings and bounds.
-    files = model if request.channel_index is None else model.model_copy(
-        update={"channels": [model.channels[request.channel_index]]})
     try:
         if not request.update_data:
             job.ready = True
@@ -195,28 +220,33 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
                 job.ready = True
             else:
                 previous = None
-                if request.channel_index is not None or pending_imports:
+                if request.append and request.holder is not None:
                     from .streams import stream_for_holder
                     previous = stream_for_holder(request.holder)
+                    if previous is None and any(
+                            not node.get("_MiN_unloaded") and "Source" in node.inputs
+                            and node.inputs["Source"].default_value == "In RAM"
+                            for node in Dataset.from_holder(request.holder).sources.nodes()):
+                        raise ValueError("Reload the existing RAM sources before adding channels")
                 job.stream = StreamingDataset(context, model, previous=previous)
                 job.ready = job.stream.begin_load(
-                    request.holder, model, interactive=modal, pending_imports=pending_imports,
+                    request.holder, model, interactive=modal, pending_imports=pending_imports, append=request.append,
                 )
-        elif files.local_files_exist and not any(ch.force_remaking_files for ch in files.channels):
+        elif model.local_files_exist and not any(ch.force_remaking_files for ch in model.channels):
             job.ready = True
-        elif generate_local_files(files, cached_only=True) is not None:
+        elif generate_local_files(model, cached_only=True) is not None:
             job.ready = True
         elif not modal:
-            generate_local_files(files)
+            generate_local_files(model)
             job.ready = True
         else:
-            local = [ch for ch in files.channels if ch.data.is_anonymous]
+            local = [ch for ch in model.channels if ch.data.is_anonymous]
             if local:
-                generate_local_files(files.model_copy(update={"channels": local}))
-            reopenable = [ch for ch in files.channels if not ch.data.is_anonymous]
+                generate_local_files(model.model_copy(update={"channels": local}))
+            reopenable = [ch for ch in model.channels if not ch.data.is_anonymous]
             if reopenable:
                 job.worker = LocalFileProcess(
-                    files.model_copy(update={"channels": reopenable}),
+                    model.model_copy(update={"channels": reopenable}),
                     blender_binary=bpy.app.binary_path, package_name=__package__.rsplit(".", 1)[0],
                 )
             else:
@@ -264,6 +294,11 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     elif (dataset.scene.scene != request.scene or
           (dataset.holder.object if dataset.holder else None) != request.holder):
         raise ValueError("The dataset does not match the prepared import target")
+    if request.append and request.holder is not None:
+        # A modal export can outlive another append to this same holder.
+        occupied = _reserved_slots(dataset)
+        if any(ch.slot in occupied or ch.name in dataset.sources for ch in job.model.channels):
+            raise ValueError("The dataset changed during import. Retry adding these channels.")
     if request.update_settings:
         if request.overwrite_background_color:
             set_background_color([ch.viz for ch in job.model.channels])
@@ -271,7 +306,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
             set_render_settings()
     with _preserve_selection(context):
         dataset.update_dataset(job.model, request.update_data, request.update_settings, job.stream,
-                               channel_index=request.channel_index)
+                               append=request.append)
         job.stream = None  # The scene now owns the attached stream.
     job.close()
     return dataset

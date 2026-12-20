@@ -44,13 +44,15 @@ def test_live_views(sources, storage):
     holder.name = "Renamed"
     assert "_MiN_dataset" not in holder
     attached = min.Dataset.from_holder(holder)
-    assert attached.model is None and not attached.sources
+    assert not hasattr(attached, "model")
+    assert list(attached.sources) == ["DNA", "Signal"]
+    assert len(attached.sources["DNA"].import_nodes) == 2
     assert attached.volume.node_tree == ds.volume.node_tree
     assert attached.volume.material == ds.volume.material
-    assert attached.volume.bundle["Signal"].source is None
+    assert attached.volume.bundle["Signal"].source == attached.sources["Signal"]
     for i, path in enumerate(sources):
         entry = ds.volume.bundle[path.stem]
-        assert entry.source is ds.sources[path.stem]
+        assert entry.source == ds.sources[path.stem]
         assert entry.source_id == f"ch_id{i}"
         assert entry.import_node.inputs["channel_ix"].default_value == 0
         assert entry.import_node.inputs["original_path"].default_value == str(path)
@@ -68,7 +70,7 @@ def test_live_views(sources, storage):
     bundle = tree.nodes["Channel Bundle"]
     bundle.bundle_items[0].name = "Renamed in Blender"
     assert ds.volume.bundle["Renamed in Blender"].identifier == output_id
-    assert entry.source is ds.sources["DNA"]
+    assert entry.source == ds.sources["DNA"]
     shader = ds.volume.material.node_tree
     inputs = shader.nodes["Add Shaders"].inputs
     branch = inputs[0].links[0].from_socket
@@ -150,9 +152,12 @@ def test_reopen_offline(sources, tmp_path, monkeypatch):
     monkeypatch.setattr("microscopynodes.file_to_array.sources.open_source_array",
                         lambda *a, **k: pytest.fail("Reading source on attach"))
     restored = min.Dataset.from_holder(holder)
-    assert restored.model is None
+    assert restored.sources["Signal"].path == str(sources[1])
     signal = restored.volume.bundle["Signal"]
     assert signal.import_node.inputs["original_path"].default_value == str(sources[1])
+    assert signal.shader_slot == 1
+    restored.add_channel(min.Source(np.ones((4, 4, 4)), name="New"))
+    assert set(restored.sources) == {"DNA", "Signal", "New"}
     assert signal.shader_slot == 1
 
 
@@ -196,3 +201,105 @@ def test_legacy_recovery_is_read_only(sources):
     assert entry.source_id == "ch_id0"
     assert entry.shader_slot == 0
     assert "_MiN_source_id" not in entry.import_node
+
+
+@pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
+def test_batch_from_empty_and_attached_handles(sources, storage):
+    ds = min.Dataset("Batch", cache_option=storage, cache_path=sources[0].parent)
+    attached = min.Dataset.from_holder(ds.holder.object)
+    live = attached.sources
+    assert not live
+    inputs = [min.Source(path, name=path.stem) for path in sources]
+    inputs[0].viz.surface = True
+    prepared = ds.add_channels(iter(inputs))
+    assert [ch.slot for ch in prepared] == [0, 1]
+    assert [ch.slot for ch in inputs] == [0, 0]
+    assert list(live) == ["DNA", "Signal"]
+    assert len(live["DNA"].import_nodes) == 2
+    signal = live["Signal"]
+    node, = signal.import_nodes
+    node.label = "Edited"
+    assert signal.name == "Edited" and "Signal" not in ds.sources
+    assert ds.volume.bundle["Signal"].source.name == "Edited"
+    node.inputs["Include"].default_value = False
+    extra = [min.Source(np.ones((4, 4, 4)), name=name) for name in ("X", "Y")]
+    with pytest.raises(ValueError, match="units"):
+        attached.add_channels([extra[0], min.Source(np.ones((4, 4, 4)), unit="nm")])
+    assert "X" not in live
+    assert [ch.slot for ch in attached.add_channels(extra)] == [2, 3]
+    assert set(ds.sources) == {"DNA", "Edited", "X", "Y"}
+    assert not node.inputs["Include"].default_value
+    if storage == "IN_RAM":
+        stream, = streams._streams
+        assert [c.enabled for c in stream.channels] == [True, False, True, True]
+    ds.volume.node_tree.nodes.remove(node)
+    assert "Edited" not in live
+    # The orphaned shader frame and affine still own ch_id1.
+    another = min.Source(np.ones((2, 4, 4, 4)), axes_order="czyx", channel=1, name="Z")
+    assert attached.add_channel(another).slot == 4
+    assert ds.volume.bundle["Signal"].source is None
+    assert ds.volume.bundle["Z"].source == ds.sources["Z"]
+
+
+def test_append_preserves_edited_timing(sources):
+    from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
+    from microscopynodes.handle_blender_structs.keyframe_handling import REQUESTED_PATH
+
+    ds = min.open(sources[0])
+    holder = ds.holder.object
+    bag = animdata_get_channelbag_for_assigned_slot(holder.animation_data)
+    curve = bag.fcurves.find(REQUESTED_PATH)
+    curve.keyframe_points[1].co.x = 20
+    added = min.Source(np.ones((5, 4, 4, 4)), axes_order="tzyx", name="Long")
+    min.Dataset.from_holder(holder).add_channel(added)
+    assert tuple(holder["_MiN_frame_range"]) == (0, 4)
+    assert bag.fcurves.find(REQUESTED_PATH).keyframe_points[1].co.x == 20
+
+
+def test_edit_inputs_only_become_sources_after_binding(sources, monkeypatch):
+    ds = min.Dataset()
+    attached = min.Dataset.from_holder(ds.holder.object)
+    live = attached.sources
+    with ds.volume() as volume:
+        node = volume.import_grid(min.Source(sources[0], name="DNA")).node
+        assert not live and not ds.sources
+    assert live["DNA"].import_nodes == (node,)
+    with attached.volume() as volume:
+        assert volume.import_grid(live["DNA"]).node == node
+        unused = volume.import_grid(min.Source(sources[1], name="Unused"))
+        volume.node_tree.nodes.remove(unused.node)
+    assert list(ds.sources) == ["DNA"]
+    assert len(streams.stream_for_holder(ds.holder.object).channels) == 1
+    monkeypatch.setattr(streams, "stream_for_holder", lambda *_: pytest.fail("Reading stream registry"))
+    assert attached.sources["DNA"].path == str(sources[0])
+    assert live["DNA"].channel_index == 0
+
+
+def test_append_requires_existing_ram_reader(sources):
+    ds = min.open(sources[0])
+    streams.stop_streams()
+    attached = min.Dataset.from_holder(ds.holder.object)
+    before = list(attached.sources)
+    with pytest.raises(ValueError, match="Reload"):
+        attached.add_channel(min.Source(sources[1], name="Extra"))
+    assert list(ds.sources) == before
+
+
+def test_duplicate_sources_and_custom_outputs(sources):
+    ds = min.Dataset()
+    inputs = [min.Source(path, name="Signal") for path in sources]
+    names = [ch.name for ch in ds.add_channels(inputs)]
+    assert names == ["Signal", "Signal_001"]
+    assert [ch.name for ch in inputs] == ["Signal", "Signal"]
+    with ds.volume() as volume:
+        copy = volume.add_channel("Signal", grid=volume.bundle["Signal"].grid)
+    assert copy.name == "Signal_002"
+    attached = min.Dataset.from_holder(ds.holder.object)
+    added = attached.add_channel(inputs[1])
+    assert added.name == "Signal_003"
+    assert ds.sources[added.name].path == str(sources[1])
+    assert ds.volume.bundle[added.name].shader.attribute.attribute_name == added.name
+    node, = ds.sources["Signal_001"].import_nodes
+    node.label = "Signal"
+    assert ds.sources["Signal_001"].name == "Signal_001"
+    assert node.label == "Signal"

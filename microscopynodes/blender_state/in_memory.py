@@ -202,25 +202,41 @@ class StreamingDataset:
         self.channels = []
         if any(ch.viz.labelmask for ch in model.channels):
             raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
-        reusable = {c.channel.identifier: c for c in previous.channels} if previous else {}
+        if previous is not None:
+            # Retain readers and packed offsets only for live bindings. A staged
+            # job must not edit the active stream or its metadata on cancellation.
+            from .dataset import Dataset
+            from .sources import source_id
+            live = {source_id(n) for n in Dataset.from_holder(previous.holder).sources.nodes()
+                    if not n.get("_MiN_unloaded") and "Source" in n.inputs
+                    and n.inputs["Source"].default_value == "In RAM"}
+            self.dataset_origin = previous.dataset_origin
+            for old in previous.channels:
+                if old.channel.identifier in live:
+                    ch = old.channel.model_copy(update={"generated": old.channel.generated.model_copy(deep=True)})
+                    self.channels.append(old.for_replacement(ch))
         options_by_source = {}
         for ch in model.channels:
             if ch.viz.volume or ch.viz.surface:
-                old = reusable.get(ch.identifier)
-                if old is not None:
-                    self.channels.append(old.for_replacement(ch))
-                else:
-                    self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source))
+                self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source))
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
-    def begin_load(self, holder, model, *, interactive=True, pending_imports=()):
+    def begin_load(self, holder, model, *, interactive=True, pending_imports=(), append=False):
         """Plan without changing an existing holder or creating a placeholder."""
+        # A blank Dataset already has a holder, but its transform and frame
+        # input are placeholders until the first batch is applied.
         self.holder = holder
-        self.frame_start, self.frame_end = dataset_frame_bounds(model)
-        if pending_imports:
-            self.sync_imports(pending_imports=pending_imports)
-        if holder is None:
+        self.frame_start, self.frame_end = dataset_frame_bounds(model, holder if append else None)
+        if append and holder is not None:
+            self.sync_imports(pending_imports=pending_imports, staging=True)
+            if not pending_imports:
+                incoming = {ch.identifier for ch in model.channels}
+                for channel in self.channels:
+                    if channel.channel.identifier in incoming:
+                        channel.enabled = True
+        if holder is None or (append and Holder.DATASET_INPUT_SCALE not in holder):
+            self.holder = None
             from .scene import Scene
             scene = Scene(self.scene)
             scene.resolve_auto_import_scale(model)
@@ -253,7 +269,7 @@ class StreamingDataset:
         self.slice_cube = cube.object if cube else None
         self.sync_imports()
 
-    def sync_imports(self, render_graph=None, *, pending_imports=()):
+    def sync_imports(self, render_graph=None, *, pending_imports=(), staging=False):
         """One buffer per source, shared by every live RAM import using it."""
         sources = {c.channel.identifier: c for c in self.channels}
         bound = set()
@@ -327,7 +343,9 @@ class StreamingDataset:
                 control = inclusion_control(evaluated_mod, current)
                 if control is None or getattr(*control):
                     channel.enabled = True
-                    if pending_imports:
+                    if staging:
+                        if node not in pending_imports:
+                            channel.mode = node.inputs["Scale Mode"].default_value
                         continue  # Bind and write sockets only after successful preparation.
                     channel.nodes.append(node)
                     # A second instance can join while the buffer stays unchanged.

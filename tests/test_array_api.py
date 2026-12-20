@@ -53,7 +53,7 @@ def test_lazy_calibration_and_defaults():
         data, axes_order="tzyxc", channel_axis=-1, scale=(3, 2, 1),
         channel_names=names, unit="nm",
     )
-    assert [ch.name for ch in native.channels] == ["DNA_1", "DNA_1_2"]
+    assert [ch.name for ch in native.channels] == ["DNA_1", "DNA_1_001"]
     for ix, (left, right) in enumerate(zip(native.channels, adapted.channels)):
         assert left.viz == right.viz and right.source_name == names[ix]
         assert right.data.source == adapted.channels[0].data.source
@@ -102,9 +102,10 @@ def test_affine_validation_and_shared_curve():
 def test_image_branch_settings_and_reload(sources):
     curve = [(0., 1.), (.2, .4), (.9, .8)]
     data = np.arange(1024, dtype='f4').reshape(2, 8, 8, 8)
-    ds = micn.add_image(data, channel_axis=0, channel_names=["A", "B"],
+    model = micn.DatasetModel.from_image(data, channel_axis=0, channel_names=["A", "B"],
                         colormap=["cyan", "magenta"], opacity=.7,
                         contrast_limits=micn.PerChannel([(.1, .7), curve]))
+    ds = micn.load(model)
     nodes = ds.volume.material.node_tree.nodes
 
     def stops(i):
@@ -117,9 +118,9 @@ def test_image_branch_settings_and_reload(sources):
     assert nodes["[volume_alpha_ch_id1]"].inputs["Alpha Multiplier"].default_value == 7
     assert len(nodes["[alpha_limits_ch_id1]"].color_ramp.elements) == 2
     nodes["[contrast_limits_ch_id1]"].color_ramp.elements[1].position = .3
-    ds.set_state(ds.model, update_settings=False)
+    ds.set_state(model, update_settings=False)
     assert stops(1)[1][0] == pytest.approx(.3)
-    ds.set_state(ds.model, update_data=False)
+    ds.set_state(model, update_data=False)
     np.testing.assert_allclose(stops(1), curve)
 
 
@@ -129,11 +130,11 @@ def test_label_export_and_ram_rejection(sources):
     with pytest.raises(TypeError, match="integer"):
         micn.add_labels(data.astype(float))
     with pytest.raises(ValueError, match="IN_RAM"):
-        micn.add_labels(data, cache_option="IN_RAM", visualize=False)
+        micn.add_labels(data, cache_option="IN_RAM")
     ds = micn.add_labels(data, channel_names=["Objects"], colormap="viridis")
-    assert ds.model.cache_option == "TEMPORARY"
+    assert ds.holder.object["_MiN_cache_option"] == "TEMPORARY"
     assert ds.labelmask.exists and not ds.volume.exists and not ds.surface.exists
-    assert ds.sources["Objects"].generated.labelmask.metadata["max"] == 4
+    assert ds.sources["Objects"].import_nodes == (ds.labelmask.bundle["Objects"].import_node,)
     assert streams.stream_for_holder(ds.holder.object) is None
 
 
@@ -142,8 +143,9 @@ def test_empty_label_frame_is_cached(sources, tmp_path):
 
     data = np.zeros((2, 8, 8), dtype=bool)
     data[1, 2:6, 2:6] = True
-    ds = micn.add_labels(data, axes_order="tyx", cache_option="PATH", cache_path=tmp_path)
-    artifact = ds.model.channels[0].generated.labelmask
+    model = micn.DatasetModel.from_labels(data, axes_order="tyx", cache_option="PATH", cache_path=tmp_path)
+    ds = micn.Dataset(cache_option="PATH", cache_path=tmp_path)
+    artifact = ds.add_channel(model.channels[0]).generated.labelmask
     assert len(artifact.constructors) == 2
     assert all(map(LabelmaskIO().cached, artifact.constructors))
     assert artifact.metadata["max"] == 1
@@ -216,19 +218,19 @@ def test_array_lifetime_and_cross_object_reads(sources):
 
 
 def test_array_cache_switch_and_cancellation(sources, tmp_path):
-    ds = micn.add_image(np.ones((5, 6, 7), dtype="f4"))
+    model = micn.DatasetModel.from_image(np.ones((5, 6, 7), dtype="f4"))
+    ds = micn.load(model)
     holder = ds.holder.object
     previous = streams.stream_for_holder(holder)
-    request = import_pipeline.build_request(ds.model, holder=holder)
+    request = import_pipeline.build_request(model, holder=holder)
     job = import_pipeline.prepare_data(request, modal=True)
     job.close()
     assert streams.stream_for_holder(holder) is previous
-    model = ds.model.model_copy(update={"cache_option": "PATH", "cache_path": str(tmp_path)})
+    model = model.model_copy(update={"cache_option": "PATH", "cache_path": str(tmp_path)})
     ds.set_state(model, update_settings=False)
     assert streams.stream_for_holder(holder) is None
-    ch = ds.model.channels[0]
-    assert ch.generated.volume.file_backed
-    assert Path(ch.cache_path).parent == tmp_path
+    ch = model.channels[0]
+    assert Path(ds.volume.import_node(ch).inputs["cache_dir"].default_value) == tmp_path
     assert ds.volume.import_node(ch).inputs["Source"].default_value == "VDB"
 
 
@@ -371,12 +373,28 @@ def test_excluded_inline_array_defers_first_read(sources):
         return np.ones((5, 6), dtype="f4")
 
     data = da.from_delayed(pixels(), shape=(5, 6), dtype="f4")
-    ds = micn.add_image(data, visualize=False)
+    ds = micn.Dataset()
     with ds.volume() as volume:
-        raw = volume.import_grid(ds.sources["Channel 0"])
+        raw = volume.import_grid(micn.Source(data))
         raw.node.inputs["Include"].default_value = False
     stream = streams.stream_for_holder(ds.holder.object)
     assert not reads and stream.last_budget == 0
     with ds.volume():
         raw.node.inputs["Include"].default_value = True
     assert reads == [True] and stream.channels[0].key
+
+
+def test_interrupted_custom_edit_releases_array(sources):
+    ds = micn.Dataset()
+    data = da.ones((4, 4, 4), chunks=2)
+    ref = weakref.ref(data)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        with ds.volume() as volume:
+            volume.import_grid(micn.Source(data, name="Unfinished"))
+            raise RuntimeError("interrupted")
+    del data
+    gc.collect()
+    assert ref() is None
+    assert not ds.sources and not micn.Dataset.from_holder(ds.holder.object).sources
+    assert streams.stream_for_holder(ds.holder.object) is None
+    assert "_MiN_dataset_intermediate_bbox" not in ds.holder.object

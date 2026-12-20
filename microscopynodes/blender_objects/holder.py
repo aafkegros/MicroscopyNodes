@@ -104,9 +104,15 @@ class Holder(MiNObject):
             self.store_named_attribute(vec3(self.object[transform]), transform)
         self.gn_mod.node_group = holder_node_group(packed=enabled)
 
-    def set_data(self, dataset_model):
+    def extended_bounds(self, model):
+        old_min, old_max, _ = self.dataset_intermediate_bbox
+        low, high, _ = model.intermediate_bbox
+        low, high = np.minimum(old_min, low), np.maximum(old_max, high)
+        return low, high, high - low
+
+    def set_data(self, dataset_model, *, bounds=None):
         self.object[self.DATASET_INTERMEDIATE_BBOX] = tuple(
-            np.asarray(dataset_model.intermediate_bbox).ravel()
+            np.asarray(dataset_model.intermediate_bbox if bounds is None else bounds).ravel()
         )
         self.ensure_gn(packed=dataset_model.cache_option == "IN_RAM")
         mins, maxs, _ = self.dataset_intermediate_bbox
@@ -115,7 +121,7 @@ class Holder(MiNObject):
 
         self.object[self.DATASET_INPUT_SCALE] = float(dataset_model.channels[0].data.unit)
         set_modifier_input(self.gn_mod, "Dataset Input Scale", self.object[self.DATASET_INPUT_SCALE])
-        ensure_dataset_frame_animation(self.object, dataset_model)
+        ensure_dataset_frame_animation(self.object, dataset_model, extend=bounds is not None)
         # Render-hidden holders can skip animation of the time request.
         # Packed holders output a single loose vertex, with no renderable faces.
         self.object.hide_render = REQUESTED_FRAME not in self.object

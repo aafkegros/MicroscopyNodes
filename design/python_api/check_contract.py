@@ -39,8 +39,6 @@ def check_adapters():
         constructor = member(model, factory)
         assert signature(call) == signature(member(runtime, shortcut)), shortcut
         assert signature(constructor) == signature(member(dataset, factory)), factory
-        assert call.args.kwonlyargs.pop().arg == "visualize"
-        assert call.args.kw_defaults.pop().value is True
         assert constructor.args.args.pop(0).arg == "cls"
         assert signature(call) == signature(constructor), shortcut
         assert call.returns.id == "Dataset" and constructor.returns.id == "DatasetModel"

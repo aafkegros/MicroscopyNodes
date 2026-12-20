@@ -53,13 +53,14 @@ def test_inline_sources(sources, storage):
     ds = micn.Dataset("Mixed", cache_option=storage, cache_path=sources[0].parent)
     image = np.arange(512, dtype="f4").reshape(8, 8, 8)
     with ds.volume() as volume:
-        filtered = volume.import_grid(micn.Source(image, name="Filtered"))
+        source = micn.Source(image, name="Filtered")
+        filtered = volume.import_grid(source)
         raw = volume.import_grid(micn.Source(sources[0], name="Raw"))
-        volume.add_channel("Processed", grid=filtered.o.grid, source=ds.sources["Filtered"])
+        volume.add_channel("Processed", grid=filtered.o.grid, source=source)
         volume.add_channel("Original", grid=raw.o.grid)
-    assert ds.volume.bundle["Processed"].source is ds.sources["Filtered"]
-    assert ds.sources["Filtered"].data.axes_order == "zyx"
-    assert ds.sources["Raw"].data.source == str(sources[0])
+    assert ds.volume.bundle["Processed"].source == ds.sources["Filtered"]
+    assert ds.sources["Filtered"].channel_index == 0
+    assert ds.sources["Raw"].path == str(sources[0])
     if storage == "IN_RAM":
         stream = streams.stream_for_holder(ds.holder.object)
         assert len(stream.channels) == 2

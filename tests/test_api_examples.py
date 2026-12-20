@@ -21,8 +21,6 @@ def test_public_api():
         (micn.add_labels, micn.DatasetModel.from_labels),
     ]:
         parameters = list(inspect.signature(shortcut).parameters.values())
-        visualize = parameters.pop()
-        assert visualize.name == "visualize" and visualize.default is True
         assert parameters == list(inspect.signature(factory).parameters.values())
 
 
@@ -102,7 +100,8 @@ def test_class_layout_example(example, tmp_path):
 def test_processed_overlay(example):
     result = example("processed")
     ds = result["ds"]
-    raw, smooth = ds.sources.values()
+    from microscopynodes.blender_state import streams
+    raw, smooth = [c.channel for c in streams.stream_for_holder(ds.holder.object).channels]
     assert raw.data.affine == smooth.data.affine
     np.testing.assert_array_equal(raw.data.data.compute(), result["raw"])
     assert smooth.data.data.compute().var() < result["raw"].var()

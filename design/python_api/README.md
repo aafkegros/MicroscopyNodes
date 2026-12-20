@@ -25,12 +25,12 @@ first.viz.volume = True
 first.viz.surface = True
 ds = micn.load(model)
 
-print(ds.sources["DNA"].data.affine)
+print(first.data.affine, ds.sources["DNA"].path)
 print(ds.volume.bundle["DNA"].grid, ds.surface.bundle["DNA"].mesh)
 print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
 ```
 
-`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` snapshots edits and returns a live dataset. Use `micn.Source(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `SourceModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
+`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` applies the configuration and returns a live dataset. Use `micn.Source(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `SourceModel`, `ChannelDataModel`, `ChannelVizModel` and `SceneModel`.
 
 Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
 
@@ -48,7 +48,19 @@ for name, output in ds.volume.bundle.items():
 
 Each attachment reads Blender’s current children, bundle inputs and shader links. It works without the source file and leaves streaming alone. Reattach after opening another Blender file.
 
-On an attached handle, `ds.model` is `None` and `ds.sources` is empty. Inspect `output.import_node` for the actual Blender inputs. A derived output can have no managed import node. Handles returned by `micn.load` and `micn.open` also retain the input snapshot for `ds.add_channel(channel)`. That snapshot stays local to the handle and does not track GUI edits.
+Every handle exposes the same Blender bindings through `ds.sources`. Each `ImportedSource` reads its name from the first managed import node label, its `path` and `channel_index` from the node inputs, and its `identifier` from the dataset-local source ID. Its `import_nodes` can span multiple representations. A derived output can have no single source. Keep the input model yourself if you need the original arrays, calibration or visualization defaults.
+
+```python
+attached = micn.Dataset.from_holder(ds.holder.object)
+attached.add_channels([
+    micn.Source("signal.tif", name="Signal"),
+    micn.Source("reference.tif", name="Reference"),
+])
+print(ds.sources["Signal"].channel_index)
+```
+
+`ds.add_channel(source)` is the single-source form. Both return prepared input models, individually or as a list in input order. Appends use the holder’s storage, units, bounds and timing. Existing file imports can stay offline. Existing RAM bindings need their active stream, so reload those data first after reopening a scene.
+
 
 ### Combine files
 
@@ -77,8 +89,8 @@ Import microscopy groups from [`microscopynodes.nodes.geometry`](../../microscop
 import bl_ext.blender_org.microscopynodes as micn
 mg = micn.nodes.geometry
 
-ds = micn.open("image.tif", visualize=False)
-source = next(iter(ds.sources.values()))
+ds = micn.Dataset("Masked image")
+source = micn.Source("image.tif", channel=0, name="Signal")
 with ds.volume() as volume:
     raw = volume.import_grid(source)
     split = mg.MaskGrid(grid=raw.o.grid, with_="Box",
@@ -89,14 +101,14 @@ with ds.volume() as volume:
 ds.volume.bundle["Outside"].visible = False
 ```
 
-`visualize=False` reads file metadata and places the holder and helpers. An editor creates its representation on entry and prepares new imports when the block finishes successfully. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
+The editor creates its representation on entry. On successful exit it prepares the new grids together and places the holder and helpers. You can now reuse `ds.sources["Signal"]` in another editor. To read metadata for a multichannel file once, use `model = micn.DatasetModel.from_file(path)` and pass individual `model.channels[i]` to `import_grid`. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
 
 **Two independent controls** govern what is drawn and what is read.
 
 - `output.visible` mutes or unmutes the shader link for one managed output. Its geometry stays available.
 - `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. An included duplicate keeps the shared buffer active even if it is disconnected. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
 
-Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. A handle from `Dataset.from_holder` can publish and replace derived outputs or reuse an unambiguous existing file binding. Adding new file sources to an existing calibrated holder still requires its original input configuration.
+Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. A handle from `Dataset.from_holder` can publish and replace derived outputs or reuse an unambiguous existing file binding.
 
 ### Build a shader group
 
@@ -175,7 +187,7 @@ ds = micn.load(model)  # Nucleus now has both volume and surface outputs.
 
 ## One loading path
 
-The [public calls](stubs/microscopynodes/__init__.pyi) pass all arguments except `visualize` to the corresponding [model factory](stubs/microscopynodes/models.pyi), then call `load(model, visualize=...)`. Each load creates a new dataset. There is no implicit active viewer or napari dependency.
+The [public calls](stubs/microscopynodes/__init__.pyi) pass all arguments to the corresponding [model factory](stubs/microscopynodes/models.pyi), then call `load(model)`. Each load creates a new dataset. There is no implicit active viewer or napari dependency.
 
 | Shortcut | Factory | Native behavior |
 | --- | --- | --- |
@@ -252,15 +264,18 @@ with ds.volume() as volume:
     volume.add_channel("Filtered", grid=filtered.o.grid)
 ```
 
-`import_grid` registers each source in `ds.sources`. Give independent arrays distinct names in the same dataset. Anonymous arrays stay in the Python session. RAM reads compute visible blocks in process, so expensive Dask operations can delay viewport updates. Reopening a saved scene requires the original array or an exported cache to recover those samples.
+`ds.sources` reads bound import nodes directly from Blender. Repeated names receive the first free suffix, such as `Signal_001`. Anonymous arrays stay in the Python session. RAM reads compute visible blocks in process, so expensive Dask operations can delay viewport updates. Reopening a saved scene requires the original array or an exported cache to recover those samples.
 
 ## Starting with no data
 
 ```python
 with micn.Dataset().volume() as volume:
     ds = volume.dataset
-    imported = volume.import_grid(micn.Source("second.ome.zarr", channel=1, name="GFP"))
-    volume.add_channel("GFP", grid=imported.o.grid, source=ds.sources["GFP"])
+    gfp = micn.Source("second.ome.zarr", channel=1, name="GFP")
+    imported = volume.import_grid(gfp)
+    volume.add_channel("GFP", grid=imported.o.grid, source=gfp)
+
+print(ds.sources["GFP"].path)
 ```
 
 Each dataset has one Python wrapper per representation. Calling it opens a temporary editing session and yields that same wrapper. The first edit creates the Blender object if needed. You can continue to access the object, material and channels after the block ends.
@@ -275,7 +290,7 @@ with ds.volume() as volume:
 volume.object.hide_render = True
 
 with ds.surface() as surface:
-    # Build a surface from a registered source or a published volume grid.
+    # Build a surface from a bound source or a published volume grid.
     assert surface is ds.surface
 
 with ds.labelmask() as labels:
@@ -284,18 +299,18 @@ with ds.labelmask() as labels:
 
 For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` directly. Only the managed import, bundle and material workflow needs a dataset. An empty dataset supplies that infrastructure before any pixels exist. Create an empty holder and placeholder axes and slicecube, delaying bounding-box calculations, automatic scale and stream creation until the first source. The current bounds code assumes nonempty channels.
 
-- `ds.add_source(ch)` registers a source without publishing it. `volume.import_grid(ch)` does this on demand. A channel from another model is copied into local ownership, retaining its lazy data and calibration but clearing generated imports and cache paths. Use `name=` to disambiguate a conflicting source label. Reusing the same source reuses its local binding.
+- Pass a `SourceModel` directly to `volume.import_grid` or `surface.import_grid`. Keep that model in a variable to supply visualization defaults with `source=` during the same edit. Only successfully bound imports appear in `ds.sources`, including on a second handle attached to the holder.
 - A source's file index `data.ix` is local to its array. Use the source ID on managed import nodes for stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source.
 - Supply sources in the same unit. Automatic conversion of later affines is future work. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
-- Edits take effect immediately. If an edit raises, Blender keeps the objects, nodes, links and shader changes made so far. The editor restores selection and releases temporary import resources. Retry an unfinished import by calling `volume.import_grid(ds.sources[name])` in a new edit.
+- Edits take effect immediately. If an edit raises, Blender keeps the objects, nodes, links and shader changes made so far. The editor restores selection and releases temporary import resources. To retry an unfinished import, pass the original `SourceModel` to `import_grid` in a new edit.
 
 ## Geometry ownership
 
-[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. Each wrapper exposes its parent dataset through `.dataset`. Use `read_grid`, `add_channel` and `replace_channel` inside the block. Volumes and surfaces also support `import_grid`. Reopen the context for further graph changes. With `visualize=False`, prepare the holder, axes and slicecube and keep inputs on the calling handle, deferring representation creation and source work until requested.
+[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. Each wrapper exposes its parent dataset through `.dataset`. Use `read_grid`, `add_channel` and `replace_channel` inside the block. Volumes and surfaces also support `import_grid`. Reopen the context for further graph changes.
 
 | Handle | Meaning |
 | --- | --- |
-| `ds.sources["Signal"]` | The `SourceModel` selected by name from the ordered `DatasetModel.channels` list. An attached handle has an empty source mapping |
+| `ds.sources["Signal"]` | A live `ImportedSource` selected by import label, also available on attached holders |
 | `volume.import_grid(source).o.grid` | Transformed grid from Import Microscopy Volume, before slice masking |
 | `volume.bundle["Signal"].grid` | Socket currently feeding the named volume entry, after any processing |
 | `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |
@@ -305,7 +320,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 **Publish.** Open nodebpy on the existing tree without clearing it. Default construction applies the configured slice mode before publishing or converting to a surface. A custom build publishes exactly the supplied socket. Adding an entry connects it to Channel Bundle and creates its shader branch. Derived outputs require no dummy source, cache or histogram. An optional source supplies defaults. Without one use a native palette and 0–1 ramps and omit the histogram until measured. Explicit style values override defaults.
 
-**Edit.** Require unique valid names on add and an existing entry on replace. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Use `channel.visible` to hide a shader contribution while keeping its grid or mesh available.
+**Edit.** On add, append `_001`, `_002` and so on to resolve name collisions. Replacement requires an existing entry. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Use `channel.visible` to hide a shader contribution while keeping its grid or mesh available.
 
 **Source inclusion.** New graphs use the import node's own `Include` input. For example, `imported.node.inputs["Include"].default_value = False` excludes that instance for all its consumers. RAM streaming counts a source once while any eligible import instance is present and included, even if its output is disconnected. Exclude or remove unused imports to free their budget. Existing modifier switches remain connected in older files.
 

@@ -8,7 +8,7 @@ from .models import (
     SceneModel as SceneModel, Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path, PixelSize, Resolution,
 )
 from .scene import (
-    Scene as Scene, Dataset as Dataset, Volume as Volume, VolumeChannel as VolumeChannel,
+    ImportedSource as ImportedSource, Scene as Scene, Dataset as Dataset, Volume as Volume, VolumeChannel as VolumeChannel,
     Surface as Surface, Labelmask as Labelmask,
     MeshRepresentation as MeshRepresentation, MeshChannel as MeshChannel,
 )
@@ -28,14 +28,14 @@ def Source(data: Image, *, channel: int = 0, name: str | None = None,
            affine: Affine | None = None, unit: str | float = "µm") -> SourceModel: ...
 
 
-def load(model: DatasetModel, *, visualize: bool = True) -> Dataset:
-    """Prepare sources and holder, optionally building the default representations."""
+def load(model: DatasetModel) -> Dataset:
+    """Build the channels configured on the model."""
     ...
 
 def open(
     path: Path, *, resolution: Resolution | None = None,
     cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
-    axes_order: str | None = None, visualize: bool = True,
+    axes_order: str | None = None,
 ) -> Dataset:
     """Load DatasetModel.from_file(path, ...)."""
     ...
@@ -47,7 +47,7 @@ def add_image(
     translate: Sequence[float] | None = None, unit: str | float = "µm",
     colormap: Palette | Sequence[Palette] | None = None,
     contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-    opacity: float | Sequence[float] | None = None, visualize: bool = True,
+    opacity: float | Sequence[float] | None = None,
 ) -> Dataset:
     """Load DatasetModel.from_image(data, ...)."""
     ...
@@ -59,7 +59,6 @@ def add_labels(
     translate: Sequence[float] | None = None, unit: str | float = "µm",
     colormap: Palette | Sequence[Palette] | None = None,
     cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
-    visualize: bool = True,
 ) -> Dataset:
     """Load DatasetModel.from_labels(data, ...)."""
     ...

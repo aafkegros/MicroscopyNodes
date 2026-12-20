@@ -56,7 +56,17 @@ if ds.volume.exists and ds.volume.bundle:
     print(first.name, first.shader.slot, first.shader.frame)
 ```
 
-Blender owns object placement, channel names, links, material slots and keyframes. A holder attachment reads those objects directly. It has no original input model, so `ds.sources` is empty. Keep the handle returned by a load when you need the original sources for later imports. After reopening a project, attach again. Anonymous arrays need a live Python session or a persistent export for future data reads.
+Blender owns placement, import nodes, channel names, links, material slots and keyframes. After reopening a project, attach again with `micn.Dataset.from_holder(holder)`. The live `ds.sources` mapping groups import nodes by source ID and uses the first import label as the name. Inspect `source.path`, `source.channel_index` and `source.import_nodes`. Keep your input model separately for the original arrays and defaults.
+
+```python
+ds.add_channel(micn.Source("reference.tif", name="Reference"))
+ds.add_channels([
+    micn.Source("nuclei.tif", name="Nuclei"),
+    micn.Source("signal.tif", name="Signal"),
+])
+```
+
+These calls work on empty, loaded and attached holders. Duplicate names become `Signal_001`, `Signal_002` and so on because Blender bundle keys use underscores. Read the returned channel’s `.name` for its assigned label. They prepare the new sources together, keep existing custom paths and extend the holder’s spatial and time bounds. Existing file-backed sources can stay offline. For RAM datasets, reload any missing stream before appending. Anonymous arrays need a live Python session or a persistent export for future reads.
 
 ## Prepare an array
 
@@ -69,21 +79,26 @@ native = micn.DatasetModel.from_array(data, axes_order="czyx", pixel_size=(.1, .
 adapted = micn.DatasetModel.from_image(data, channel_axis=0, scale=(.4, .1, .1))
 ```
 
-Use `micn.load(model, visualize=False)` to prepare a holder and source configuration before publishing any outputs. For a blank scene start with `micn.Dataset()`. The [complete examples](python_examples.md) cover both workflows.
+Use `micn.load(model)` to build the configured channels. To choose the graph yourself, start with `micn.Dataset()` and pass a `micn.Source(...)` or a channel from the input model directly to `import_grid`. The [complete examples](python_examples.md) cover both workflows.
 
-## Edit a live graph
+## Build a custom graph
 
-A source supplies data. A channel publishes a grid or mesh in a representation’s bundle. One source can feed several outputs. This example assumes a dataset opened with `visualize=False` and a source named Signal.
+A source supplies data. A channel publishes a grid or mesh in a representation’s bundle. One source can feed several outputs.
 
 ```python
+ds = micn.Dataset("Overlay")
 with ds.volume() as volume:
-    source = volume.import_grid(ds.sources["Signal"])
-    channel = volume.add_channel("Signal", grid=source.o.grid)
+    source = micn.Source("signal.tif", name="Signal")
+    imported = volume.import_grid(source)
+    channel = volume.add_channel("Signal", grid=imported.o.grid, source=source)
 
+print(ds.sources["Signal"].path)
 channel.shader.opacity = .7
 with channel.shader.edit() as branch:
     branch.contrast_input = branch.intensity ** 2
 ```
+
+The editor prepares new imports together on successful exit. Only bound import nodes appear in `ds.sources`. To reuse a binding later, pass `ds.sources["Signal"]` to `surface.import_grid` or `volume.import_grid`.
 
 Use `replace_channel` to change geometry while retaining the channel’s identity and shader. Use `target.shader.apply(channel.shader.copy())` to copy managed settings between compatible branches. Each representation shares one material. Direct bpy edits are live, and a copied style is independent of later edits.
 

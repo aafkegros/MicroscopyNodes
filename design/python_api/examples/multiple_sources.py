@@ -20,14 +20,14 @@ def specimen() -> np.ndarray:
 mask_data, signal_data = specimen()
 ds = micn.Dataset("Overlay")
 
-# Explicit registration is useful when several representations will use a source.
-mask = ds.add_source(micn.Source(
+# Keep the input model if you want to configure it before importing.
+mask = micn.Source(
     mask_data, name="Nucleus", axes_order="zyx", pixel_size=(0.1, 0.1, 0.4),
-))
+)
 
 with ds.volume() as volume:
     nucleus = volume.import_grid(mask)
-    # A standalone source can also be registered on first use.
+    # One-off inputs can go directly into import_grid.
     signal = volume.import_grid(micn.Source(
         signal_data, name="Signal", axes_order="zyx", pixel_size=(0.1, 0.1, 0.4),
     ))
@@ -43,12 +43,13 @@ with ds.volume() as volume:
         ),
     )
 
-assert ds.sources["Signal"].data.ix == ds.sources["Nucleus"].data.ix == 0
+assert ds.sources["Signal"].channel_index == ds.sources["Nucleus"].channel_index == 0
 assert ds.sources["Signal"].identifier != ds.sources["Nucleus"].identifier
 
 
 def overlay_file(path: str) -> None:
     """Add a spatially registered file later. Its metadata must align with the data."""
     with ds.volume() as volume:
-        imported = volume.import_grid(micn.Source(path, name="Reference"))
-        volume.add_channel("Reference", grid=imported.o.grid, source=ds.sources["Reference"])
+        reference = micn.Source(path, name="Reference")
+        imported = volume.import_grid(reference)
+        volume.add_channel("Reference", grid=imported.o.grid, source=reference)

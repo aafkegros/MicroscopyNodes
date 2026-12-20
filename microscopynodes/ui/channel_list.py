@@ -40,9 +40,10 @@ def update_ix(self, context):
 
 
 def update_channel_name(self, context):
-    from ..data_model import sanitize_channel_name
+    from ..data_model import sanitize_channel_name, unique_channel_name
 
-    sanitized_name = sanitize_channel_name(self.name)
+    used = {ch.name for ch in context.scene.MiN_channelList if ch != self}
+    sanitized_name = unique_channel_name(sanitize_channel_name(self.name), used)
     if sanitized_name != self.name:
         self.name = sanitized_name
         return

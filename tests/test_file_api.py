@@ -44,8 +44,8 @@ def test_open_ram(source, resolution, monkeypatch):
     assert isinstance(ds, min.Dataset)
     assert ds.scene.scene == scene.scene
     assert ds.axes.object and ds.slicecube.object
-    assert ds.model.dynamic_scale == (resolution is None)
-    data = ds.model.channels[0].data
+    assert (ds.holder.object["_MiN_scale"] == "DYNAMIC") == (resolution is None)
+    data = streams.stream_for_holder(ds.holder.object).channels[0].channel.data
     assert data.dataset_resolution == (resolution or 0)
     stream = streams.stream_for_holder(ds.holder.object)
     assert stream.channels[0].mode == ("Multiscale" if resolution is None else "Static Scale")
@@ -53,7 +53,7 @@ def test_open_ram(source, resolution, monkeypatch):
     assert ds.volume.exists and not ds.surface.exists and not ds.surface.bundle
     with pytest.raises(RuntimeError, match="surface"):
         _ = ds.surface.node_tree
-    extent = ds.model.intermediate_bbox[2]
+    extent = ds.holder.dataset_intermediate_bbox[2]
     if resolution is None:
         assert scene.import_scale == import_scale_for_extent(max(extent) * data.unit)
     else:
@@ -87,9 +87,11 @@ def test_cache_locations(source, tmp_path, storage, monkeypatch):
         original = bpy.path.abspath
         monkeypatch.setattr(bpy.path, "abspath", lambda path, **kw: str(root) if path == "//" else original(path, **kw))
     ds = min.open(source, cache_option=storage, cache_path=root if storage == "PATH" else None)
-    assert not ds.model.dynamic_scale
-    assert Path(ds.model.channels[0].cache_path) == root / hash_path(str(source))
-    assert ds.model.local_files_exist
+    assert ds.holder.object["_MiN_scale"] != "DYNAMIC"
+    inputs = next(ds.volume.import_nodes).inputs
+    assert Path(inputs["cache_dir"].default_value) == root
+    assert inputs["dataset_hash"].default_value == hash_path(str(source))
+    assert list((root / hash_path(str(source))).rglob("*.vdb"))
 
 
 def test_invalid_options(source):
@@ -121,19 +123,22 @@ def test_script_edits_are_validated_on_load(source):
     channel.viz.surface = True
     channel.data.affine[0][3] = 15.0
     ds = min.load(model)
-    assert ds.sources["DNA"].data.affine[0][3] == 15.0
-    assert ds.sources["DNA"].viz.cmap.name.endswith("viridis")
-    assert ds.surface.bundle["DNA"].source is ds.volume.bundle["DNA"].source
+    prepared = streams.stream_for_holder(ds.holder.object).channels[0].channel
+    assert prepared.data.affine[0][3] == 15.0
+    assert prepared.viz.cmap.name.endswith("viridis")
+    assert ds.surface.bundle["DNA"].source == ds.volume.bundle["DNA"].source
     assert channel.viz.cmap == "viridis"
 
 
 def test_cache_change_on_reused_model(source, tmp_path):
-    ds = min.open(source, cache_option="PATH", cache_path=tmp_path / "old")
-    model = ds.model.model_copy(update={"cache_path": str(tmp_path / "new")})
+    model = min.DatasetModel.from_file(source, cache_option="PATH", cache_path=tmp_path / "old")
+    ds = min.load(model)
+    model.cache_path = str(tmp_path / "new")
     second = min.load(model)
-    assert Path(second.model.channels[0].cache_path).is_relative_to(tmp_path / "new")
-    assert Path(second.model.channels[0].cache_path).is_dir()
-    assert Path(ds.model.channels[0].cache_path).is_relative_to(tmp_path / "old")
+    for dataset, directory in [(ds, "old"), (second, "new")]:
+        inputs = next(dataset.volume.import_nodes).inputs
+        assert Path(inputs["cache_dir"].default_value) == tmp_path / directory
+        assert (tmp_path / directory / inputs["dataset_hash"].default_value).is_dir()
 
 
 def test_axes_and_rescale_options(source, monkeypatch):

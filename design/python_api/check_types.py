@@ -29,6 +29,9 @@ if TYPE_CHECKING:
         assert_type(labels, micn.Labelmask)
     assert_type(micn.Source("example.zarr", channel=2), micn.SourceModel)
     source = ds.sources["DNA"]
+    assert_type(source, micn.ImportedSource)
+    assert_type(source.path, str)
+    assert_type(ds.add_channels([micn.Source("example.zarr")]), list[micn.SourceModel])
     output = ds.volume.bundle["DNA"]
     assert_type(output, micn.VolumeChannel)
     assert_type(output.shader, micn.VolumeBranch)
@@ -54,5 +57,5 @@ if TYPE_CHECKING:
         volume.import_grid(output)  # type: ignore[arg-type]
 
     output.shader.copy().edit()  # type: ignore[attr-defined]
-    micn.add_image(source.data.data, channel_axis="first")  # type: ignore[arg-type]
+    micn.add_image(micn.Source("example.zarr").data.data, channel_axis="first")  # type: ignore[arg-type]
     micn.load(ds)  # type: ignore[arg-type]

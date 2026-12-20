@@ -1,5 +1,5 @@
 """Live Blender handles. Graph operations require an active editing context."""
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
 from typing import Literal, Self
 from numpy import ndarray
@@ -49,8 +49,8 @@ class _Channel:
     @property
     def name(self) -> str: ...
     @property
-    def source(self) -> SourceModel | None:
-        """Optional source for defaults. Derived outputs may have no single source."""
+    def source(self) -> ImportedSource | None:
+        """Live source binding. Derived outputs may have no single source."""
         ...
     @property
     def included(self) -> bool | None:
@@ -91,7 +91,7 @@ class _Representation(ObjectHandle):
 
 class _GridImport:
     def import_grid(
-        self, source: SourceModel, *, name: str | None = None,
+        self, source: SourceModel | ImportedSource, *, name: str | None = None,
     ) -> ImportMicroscopyVolume:
         """Register a new source if necessary and reuse its local pre-slice import."""
         ...
@@ -100,7 +100,7 @@ class Volume(_Representation, _GridImport):
     bundle: Mapping[str, VolumeChannel]
     def add_channel(
         self, name: str, *, grid: FloatSocketGrid,
-        source: SourceModel | None = None, shader: VolumeShader | None = None,
+        source: SourceModel | ImportedSource | None = None, shader: VolumeShader | None = None,
     ) -> VolumeChannel: ...
     def replace_channel(
         self, name: str, *, grid: FloatSocketGrid, shader: VolumeShader | None = None,
@@ -112,7 +112,7 @@ class MeshRepresentation(_Representation):
     bundle: Mapping[str, MeshChannel]
     def add_channel(
         self, name: str, *, mesh: GeometrySocket,
-        source: SourceModel | None = None, shader: MeshShader | None = None,
+        source: SourceModel | ImportedSource | None = None, shader: MeshShader | None = None,
     ) -> MeshChannel: ...
     def replace_channel(
         self, name: str, *, mesh: GeometrySocket, shader: MeshShader | None = None,
@@ -122,6 +122,20 @@ class Surface(MeshRepresentation, _GridImport): ...
 
 class Labelmask(MeshRepresentation): ...
 
+class ImportedSource:
+    @property
+    def dataset(self) -> Dataset: ...
+    @property
+    def identifier(self) -> str: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def path(self) -> str: ...
+    @property
+    def channel_index(self) -> int: ...
+    @property
+    def import_nodes(self) -> tuple[Node, ...]: ...
+
 class Dataset:
     """Live view of the sources and representations on a Blender holder."""
     @classmethod
@@ -130,8 +144,7 @@ class Dataset:
         ...
 
     scene: Scene
-    model: DatasetModel | None
-    sources: Mapping[str, SourceModel]
+    sources: Mapping[str, ImportedSource]
     holder: Holder
     axes: ObjectHandle
     slicecube: ObjectHandle
@@ -148,7 +161,5 @@ class Dataset:
         """Create an editable holder without computing bounds or reading data."""
         ...
     def add_channel(self, channel: SourceModel) -> SourceModel: ...
+    def add_channels(self, channels: Iterable[SourceModel]) -> list[SourceModel]: ...
     def set_state(self, dataset_model: DatasetModel, update_data: bool = True, update_settings: bool = True) -> None: ...
-    def add_source(self, source: SourceModel, *, name: str | None = None) -> SourceModel:
-        """Return the dataset-local source without publishing a visualization."""
-        ...

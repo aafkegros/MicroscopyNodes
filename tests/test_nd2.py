@@ -54,7 +54,7 @@ def test_nd2_lazy_frames_and_reload(monkeypatch, tmp_path):
     assert reader.closed and not reader.reads
     assert [first.source_name, second.source_name] == ["DAPI-1", "DAPI/1"]
     dataset.apply_viz_defaults([first.viz])
-    assert [first.name, second.name] == ["DAPI_1", "DAPI_1_2"]
+    assert [first.name, second.name] == ["DAPI_1", "DAPI_1_001"]
     data = second.data
     assert data.unit == 1e-6
     assert data.source_axes_order == "tzcyx" and data.frame_end == 1

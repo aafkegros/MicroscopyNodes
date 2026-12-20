@@ -62,7 +62,7 @@ def test_imported_names_are_safe_without_ui_callbacks():
     for _ in range(2):
         dataset.apply_viz_defaults([ChannelVizModel(ix=0)])
         assert [ch.name for ch in dataset.channels] == [
-            "CollagenIV _TxRed_", "Ch2_T1", "Ch2_T1_2", "Ch2_T1_2_2",
+            "CollagenIV _TxRed_", "Ch2_T1", "Ch2_T1_001", "Ch2_T1_2",
         ]
         assert [ch.source_name for ch in dataset.channels] == labels
 
@@ -101,3 +101,11 @@ def test_categorical_colormap_survives_resolution_switch(monkeypatch):
         assert scene.MiN_channelList[0].cmap == "TAB10"
         assert option.channels[0].viz.cmap.interpolation == "nearest"
         assert option.channels[0].viz.cmap.lut(10).tolist() == Colormap("tableau:tab10").lut(10).tolist()
+
+
+def test_duplicate_names_do_not_mutate_input_models():
+    source = _channel(0)
+    source.viz.name = "DNA"
+    dataset = DatasetModel(channels=[source, source, source])
+    assert [ch.name for ch in dataset.channels] == ["DNA", "DNA_001", "DNA_002"]
+    assert source.name == "DNA"

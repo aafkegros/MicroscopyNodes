@@ -7,6 +7,7 @@ from uuid import uuid4
 import bpy
 from nodebpy import TreeBuilder, geometry as g, shader as s
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
+from ..blender_state.sources import ImportedSource
 from .editing import _EditSession, _edit_representation
 from .styles import MeshShader, Output
 from ..data_model import ChannelVizModel, SourceModel
@@ -270,25 +271,47 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         return mat
 
 
-    def set_data(self, dataset_model):
-        self.dataset_name = dataset_model.name
-        self.slice_cube_mode = dataset_model.slice_cube_mode
-        self.set_channel_capacity(dataset_model)
-        # Axes and slice cube span [0, extent] in holder space. Keep the
-        # channel affines intact and move all representations together.
-        origin = dataset_model.dataset_origin_world
-        enabled = {ch.identifier for ch in dataset_model.channels
-                   if getattr(ch.viz, self.min_type.name.lower(), False)}
-        # Offsets are rebuilt when channels change. An omitted channel must
-        # never display another channel's data from a recycled buffer slot.
-        for node in self.import_nodes:
-            identifier = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
-            if identifier not in enabled:
-                node["_MiN_unloaded"] = True
-                set_included(self, node, False)
-        for ch in dataset_model.channels:
-            if ch.identifier in enabled:
-                self.update_ch_data(ch, origin)
+    def _add_channels(self, model, holder, slice_cube, *, append, update_settings, initialize):
+        """Bind one prepared batch. Only a reload can unload omitted sources."""
+        self.dataset_name = model.name
+        self.slice_cube_mode = model.slice_cube_mode
+        self.set_channel_capacity(model)
+        channels = [ch for ch in model.channels if getattr(ch.viz, self.min_type.name.lower())]
+        if not append:
+            enabled = {ch.identifier for ch in channels}
+            # Omitted imports must never sample a recycled RAM offset.
+            for node in self.import_nodes:
+                if node.get("_MiN_source_id", node.name.removeprefix("IMPORT_")) not in enabled:
+                    node["_MiN_unloaded"] = True
+                    set_included(self, node, False)
+
+        origin = -holder.dataset_intermediate_bbox[0]
+        if initialize:
+            self.object.parent = holder.object
+            self.object.matrix_parent_inverse.identity()
+            self.set_holder(holder.object)
+        for ch in channels:
+            self.update_ch_data(ch, origin)
+            node = self.import_node(ch)
+            if node is None:
+                continue
+            node.inputs["Holder"].default_value = holder.object
+            if update_settings or initialize or append:
+                self.update_ch_settings(ch)
+                if initialize or update_settings:
+                    self.set_parent_and_slicer(holder.object, slice_cube, ch)
+                else:
+                    # Appending must preserve existing transforms and shader links.
+                    self.configure_geometry_slicing(ch, slice_cube, self.slice_cube_mode == "GEOMETRY")
+            elif slice_cube is not None:
+                slicer = self.node_group.nodes.get("SLICE_CUBE_" + ch.identifier)
+                if slicer and slicer.inputs["Object"].default_value is None:
+                    slicer.inputs["Object"].default_value = slice_cube
+        if not append:
+            self.set_holder(holder.object)
+        if channels and update_settings:
+            self.object.rotation_euler = (0.0, 0.0, 0.0)
+            self.object.scale = (1.0, 1.0, 1.0)
 
     def shift_imports(self, shift):
         """Keep edited affine matrices aligned when the holder origin changes."""
@@ -298,20 +321,6 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
             if node is not None:
                 for axis, delta in enumerate(shift):
                     node.inputs[12 + axis].default_value += delta
-
-    def bind_source(self, dataset_model, channel, holder, slice_cube, shift):
-        """Bind one newly prepared channel without rebuilding the other branches."""
-        if any(shift):
-            self.shift_imports(shift)
-        if not getattr(channel.viz, self.min_type.name.lower()):
-            return
-        self.dataset_name = dataset_model.name
-        self.slice_cube_mode = dataset_model.slice_cube_mode
-        self.set_channel_capacity(dataset_model)
-        self.update_ch_data(channel, dataset_model.dataset_origin_world)
-        self.update_ch_settings(channel)
-        self.set_holder(holder)
-        self.set_parent_and_slicer(holder, slice_cube, channel)
 
     def update_ch_data(self, ch, origin, *, preserve_include=False):
         artifact = ch.import_for(self.min_type)
@@ -359,6 +368,7 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
         node = self.import_node(ch)
         if node is None or node.get("_MiN_unloaded"):
             return
+        node.label = ch.name
         set_included(self, node, getattr(ch.viz, self.min_type.name.lower()))
         if "_MiN_source_id" in node and "_MiN_bundle_socket" not in node:
             # A script owns publication and styling downstream of this import.
@@ -491,6 +501,7 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
             node = group(include=True, channel_affine_matrix=matrix.o.matrix).node
         affine = matrix.node
         node.name = f"IMPORT_{ch.identifier}"
+        node["_MiN_unloaded"] = True
         node["_MiN_source_id"] = ch.identifier
         node.label = ch.name
         node.location = (x, y + 100)
@@ -696,7 +707,7 @@ class MeshChannelObject(ChannelObject[MeshChannel]):
     _channel_type = MeshChannel
     shader_y_step = 500
 
-    def add_channel(self, name: str, *, mesh: GeometrySocket, source: SourceModel | None = None,
+    def add_channel(self, name: str, *, mesh: GeometrySocket, source: SourceModel | ImportedSource | None = None,
                     shader: MeshShader | None = None) -> MeshChannel:
         return self._editing.add(name, mesh, source, shader)
 

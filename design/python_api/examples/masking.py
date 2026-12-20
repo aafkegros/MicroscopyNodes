@@ -17,14 +17,15 @@ def specimen() -> np.ndarray:
     return np.stack([nucleus, signal]).astype("float32")
 
 
-ds = micn.add_image(
+model = micn.DatasetModel.from_image(
     specimen(), channel_axis=0, channel_names=["Nucleus", "Signal"],
-    scale=(0.4, 0.1, 0.1), visualize=False,
+    scale=(0.4, 0.1, 0.1),
 )
+ds = micn.Dataset()
 assert not ds.volume.exists
 with ds.volume() as volume:
-    nucleus = volume.import_grid(ds.sources["Nucleus"])
-    signal = volume.import_grid(ds.sources["Signal"])
+    nucleus = volume.import_grid(model.channels[0])
+    signal = volume.import_grid(model.channels[1])
     assert ds.holder is not None
     split = mg.MaskGrid(
         grid=signal.o.grid, with_="Grid", mask=nucleus.o.grid, holder=ds.holder.object,

@@ -16,8 +16,10 @@ def test_empty_and_mask(sources, storage):
         assert ds.volume.exists and not ds.surface.exists and not ds.labelmask.exists
         assert "_MiN_dataset_intermediate_bbox" not in ds.holder.object
         assert volume.node_tree == ds.volume.node_tree
-        dna = volume.import_grid(micn.SourceModel.from_file(sources[0], name="DNA"))
-        assert volume.import_grid(ds.sources["DNA"]).node == dna.node
+        source = micn.Source(sources[0], name="DNA")
+        dna = volume.import_grid(source)
+        assert not ds.sources and not micn.Dataset.from_holder(ds.holder.object).sources
+        assert volume.import_grid(source).node == dna.node
         signal = volume.import_grid(micn.SourceModel.from_file(sources[1], name="Signal"))
         mask = mg.MaskGrid(grid=signal.o.grid, with_="Grid", mask=dna.o.grid, holder=ds.holder.object)
         a = volume.add_channel("Inside", grid=mask.o.inside_mask,
@@ -46,10 +48,10 @@ def test_empty_and_mask(sources, storage):
 
 
 def test_lazy_projection(sources):
-    ds = micn.open(sources[0], visualize=False)
+    ds = micn.Dataset()
     handle = ds.volume
     assert not handle.exists and not streams.stream_for_holder(ds.holder.object)
-    source = next(iter(ds.sources.values()))
+    source = micn.Source(sources[0])
     with ds.volume() as volume:
         imported = volume.import_grid(source)
         result = volume.add_channel("Source", grid=imported.o.grid, source=source)
@@ -78,14 +80,16 @@ def test_failed_edit_keeps_blender_changes_and_closes_editor(sources):
     ds = micn.open(sources[0])
     attached = micn.Dataset.from_holder(ds.holder.object)
     entry = next(iter(ds.volume.bundle.values()))
-    with pytest.raises(ValueError, match="already exists"):
+    with pytest.raises(ValueError, match="needs a name"):
         with attached.volume() as volume:
             masked = mg.MaskGrid(grid=entry.grid, with_="Box", object=ds.slicecube.object,
                                  holder=ds.holder.object)
             volume.bundle[entry.name].visible = False
             volume.replace_channel(entry.name, grid=masked.o.inside_mask)
             volume.add_channel("Copy", grid=entry.grid)
-            volume.add_channel("Copy", grid=entry.grid)
+            assert volume.add_channel("Copy", grid=entry.grid).name == "Copy_001"
+            assert volume.add_channel("Copy_001", grid=entry.grid).name == "Copy_002"
+            volume.add_channel("", grid=entry.grid)
     assert entry.grid.socket == masked.o.inside_mask.socket and not entry.visible
     assert ds.volume.bundle["Copy"].grid.socket == entry.grid.socket
     with pytest.raises(RuntimeError, match="with ds.volume"):
@@ -97,7 +101,8 @@ def test_failed_edit_keeps_blender_changes_and_closes_editor(sources):
 
 
 def test_live_ram_imports(sources):
-    ds = micn.open(sources[0])
+    model = micn.DatasetModel.from_file(sources[0])
+    ds = micn.load(model)
     obj = ds.volume
     tree = obj.node_tree
     node = next(obj.import_nodes)
@@ -122,12 +127,13 @@ def test_live_ram_imports(sources):
     tree.links.new(computed.outputs[0], node.inputs["Include"])
     stream.sync_imports()
     assert channel.enabled
-    ds.set_state(ds.model, update_data=False)
+    ds.set_state(model, update_data=False)
     assert node.inputs["Include"].links[0].from_node == computed
 
 
 def test_keyframed_include_and_slice_anchor(sources):
-    ds = micn.open(sources[0])
+    model = micn.DatasetModel.from_file(sources[0])
+    ds = micn.load(model)
     entry = next(iter(ds.volume.bundle.values()))
     node = entry.import_node
     include = node.inputs["Include"]
@@ -142,8 +148,8 @@ def test_keyframed_include_and_slice_anchor(sources):
         volume.replace_channel(entry.name, grid=clipped.o.inside_mask)
     for mode in ("GEOMETRY", "SHADER"):
         bpy.context.scene.frame_set(0)
-        ds.model.slice_cube_mode = mode
-        ds.set_state(ds.model, update_data=False)
+        model.slice_cube_mode = mode
+        ds.set_state(model, update_data=False)
         assert not include.default_value
         stream.sync_imports()
         assert not stream.channels[0].enabled
@@ -179,14 +185,14 @@ def test_reopen_and_cycle(sources, tmp_path):
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
 def test_scoped_source_reuse(sources, storage):
     ds = micn.Dataset("Separate", cache_option=storage, cache_path=sources[0].parent)
-    first = ds.add_source(micn.SourceModel.from_file(sources[0], name="DNA"))
+    first = micn.Source(sources[0], name="DNA")
     assert not ds.volume.exists and not streams.stream_for_holder(ds.holder.object)
     with ds.volume() as volume:
         dna = volume.import_grid(first)
         a = volume.add_channel("DNA", grid=dna.o.grid, source=first)
     assert a.import_node == dna.node and a.included
     with ds.surface() as surface:
-        more = surface.import_grid(first)
+        more = surface.import_grid(ds.sources["DNA"])
         surface.add_channel("Shape", mesh=g.GridToMesh(grid=more.o.grid).o.mesh)
     with ds.volume() as volume:
         extra = volume.import_grid(micn.SourceModel.from_file(sources[1], name="Signal"))
@@ -214,9 +220,10 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
 
     prepare = import_pipeline.prepare_data
     monkeypatch.setattr(import_pipeline, "prepare_data", fail)
+    source = micn.Source(sources[1], name="New")
     with pytest.raises(RuntimeError, match="Unavailable source"):
         with ds.volume() as volume:
-            new = volume.import_grid(micn.SourceModel.from_file(sources[1], name="New"))
+            new = volume.import_grid(source)
             volume.add_channel("Extra", grid=new.o.grid)
             volume.replace_channel(original.name, grid=new.o.grid)
     assert original.grid.node == new.node
@@ -227,7 +234,8 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
 
     monkeypatch.setattr(import_pipeline, "prepare_data", prepare)
     with ds.volume() as volume:
-        assert volume.import_grid(ds.sources["New"]).node == new.node
+        assert "New" not in ds.sources
+        assert volume.import_grid(source).node == new.node
         new.node.inputs["Include"].default_value = False
     assert not new.node.get("_MiN_unloaded")
     assert not new.node.inputs["Include"].default_value

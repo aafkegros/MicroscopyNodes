@@ -27,7 +27,7 @@ The GUI and Python API use the same [Dataset](../../microscopynodes/blender_stat
 
 | Question | Read from | Lifetime |
 | --- | --- | --- |
-| What did the caller request? | Pydantic input, including lazy arrays, calibration and defaults | Import job and optional handle-local snapshot |
+| What did the caller request? | Pydantic input, including lazy arrays, calibration and defaults | Import job or active editor |
 | What exists now? | Holder children, modifiers, node groups, bundle sockets, links, material frames, drivers and keyframes | Blender scene |
 | Which parts can Microscopy Nodes manage? | Existing holder properties and minimal identifiers on the managed nodes and sockets | Saved with those Blender data blocks |
 | Which data can be read now? | File readers, cache artifacts and the active RAM stream | File or active session |
@@ -38,7 +38,7 @@ Do not serialize the model on the holder, maintain a Python registry of datasets
 
 Keep these three operations distinct.
 
-- `ds.add_channel(model)` imports another source with its default representations. It currently needs a handle returned by `micn.open` or `micn.load`. Defer redesign of incremental source loading until the wider API is in place.
+- `ds.add_channels(models)` imports a batch of sources on any holder. `ds.add_channel(model)` delegates to this operation for one source.
 - `volume.import_grid(source)` binds a source in one active tree. Where preparation needs missing input data, require an explicit source. Never reconstruct a dataset model from an attached holder.
 - `volume.add_channel(name, grid=...)` publishes an existing socket, including derived results on attached holders. This needs only Blender resources. The same applies to reading or replacing a published output.
 
@@ -47,10 +47,10 @@ Use the [ten workflow examples](workflows.md) as design checks. Keep domain algo
 | Internal hook | Responsibility | Callers |
 | --- | --- | --- |
 | `build_request` | Snapshot model, target scene and holder, update flags and explicit scene options. Validate without mutating the scene. | Python load, GUI load and reload |
-| `build_channel_request` | Validate a single new or disabled source against the import snapshot and identify which channel needs preparation. | `Dataset.add_channel` |
+| `build_channels_request` | Read storage and reserved IDs from the holder and validate the incoming batch. | `Dataset.add_channels` |
 | `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
-| `ensure_representation`, `bind_source` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | Default recipes and edit contexts |
+| `Dataset.update_dataset`, `ChannelObject._add_channels` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | Default recipes and edit contexts |
 | `publish_channel`, `replace_channel`, `bind_shader` | Edit the actual bundle links and shader branches. Resolve slots from connections. | Default recipes and edit contexts |
 
 The GUI owns panel state, progress, redraw, error display, cancellation, selection and the reload pointer. Python raises exceptions and returns live handles without changing the panel's input file or active selection. Both paths use the same scene placement, cache, source and graph rules. No script should have to populate scene form fields or call a UI operator.
@@ -72,9 +72,9 @@ dataset = run_import(build_request(model))
 added = dataset.add_channel(channel)
 ```
 
-Both operations go through `prepare_data` and `apply_import`. File workers receive only the requested channel on addition. RAM uses one budget across the complete dataset and reuses packed samples when the frame, visible blocks and level still match. A new source can share a file-local channel index with an existing source. Its dataset slot identifies its import nodes and RAM cache. Read the actual shader input from the material links. The existing model requires unique names and matching physical units.
+Both operations go through `prepare_data` and `apply_import`. File workers receive only the requested channel on addition. RAM uses one budget across the complete dataset and reuses packed samples when the frame, visible blocks and level still match. A new source can share a file-local channel index with an existing source. Its dataset slot identifies its import nodes and RAM cache. Read the actual shader input from the material links. The model disambiguates names with `_001`, `_002` and subsequent suffixes and requires matching physical units.
 
-Keep the dataset returned by the import for incremental additions. The proposed geometry editor's `volume.add_channel` will publish an output socket, which can be derived entirely from sources already loaded.
+Initial imports and appends share the same batch binding operation. An explicit reload can also disable omitted imports. Appends only initialize incoming branches.
 
 - Add parity fixtures for a small multichannel time series, a surface and a label mesh. Compare evaluated bounds, frame range, grid names, transforms, switches, shader links and import settings. Exclude incidental Blender names and node positions.
 - Extract the preparation and application decisions from [UI operators](../../microscopynodes/ui/ops.py) and [dataset state](../../microscopynodes/blender_state/dataset.py). Start with the existing graph builders. Make preparation the single owner of cache checks, stream initialization and export. Applying a completed job must never export or read the first frame twice.
@@ -83,7 +83,7 @@ Keep the dataset returned by the import for incremental additions. The proposed 
 
 ### 2. Ship the first shared file workflow
 
-Implemented in [file options](../../microscopynodes/file_to_array/options.py) and the [public API](../../microscopynodes/api/). The [file API tests](../../tests/test_file_api.py) cover placement, level selection, cache locations and model edits. The [operator parity test](../../tests/test_import_pipeline.py) compares both operators with `micn.load`. Public bundles expose the existing default connections. Phase 4 adds editing and `visualize=False`.
+Implemented in [file options](../../microscopynodes/file_to_array/options.py) and the [public API](../../microscopynodes/api/). The [file API tests](../../tests/test_file_api.py) cover placement, level selection, cache locations and model edits. The [operator parity test](../../tests/test_import_pipeline.py) compares both operators with `micn.load`. Public bundles expose the existing default connections. Phase 4 adds editing on an empty `Dataset()` or a loaded holder.
 
 - Move file option discovery, default selection, calibration, naming and cache path resolution out of scene-dependent helpers. Pass preferences and overrides explicitly. Let the GUI adapter and `DatasetModel.from_file` consume the same reader results. Preserve existing reader affines unless calibration was explicitly changed.
 - Expose `micn.open`, `micn.load`, native model types and `Scene.current()`. Return a public dataset handle with read access to existing representations. Add editing in step 4. Keep reader and worker imports free of registration side effects. Preserve an explicit scene scale on the first load. Test auto placement, µm to Blender meters, static options, dynamic RAM and all file cache locations.
@@ -94,7 +94,7 @@ Implemented in [file options](../../microscopynodes/file_to_array/options.py) an
 See the [channel wrappers](../../microscopynodes/blender_objects/channels.py) and [targeted tests](../../tests/test_dataset_state.py).
 
 - `micn.Dataset.from_holder(obj)` validates the holder and wraps its objects without opening files, rebuilding a model or starting streams. Attach again after reopening a scene.
-- `load` and `open` keep an input snapshot for incremental imports. An attached wrapper has no snapshot, so `model` is `None` and `ds.sources` is empty. Both kinds of wrapper expose the live bundles.
+- `ds.sources` resolves managed import nodes by source ID and label on every handle. Only the active edit session holds inputs awaiting preparation. The dataset keeps no source models. A successful edit binds the surviving nodes in one batch, visible to every handle.
 - `data.ix` indexes the original array. A dataset-local source ID distinguishes two files that both supply channel zero. Managed import nodes store that ID and a bundle socket identifier. Shader frames carry the source ID. Older graphs can use their existing node names and bundle mappings.
 - Resolve output names and upstream sockets through the bundle. Read visibility from the Include input or its modifier switch and shader slots from links into Add Shaders. Custom entries can have no source association.
 - Keep the existing holder properties for file reload, cache, scale, placement and streaming. The single-file GUI rejects mixed-file reloads. Data-only updates preserve styling. Update Settings reapplies panel values to managed controls.
@@ -113,7 +113,7 @@ Implemented for files in [Dataset](../../microscopynodes/blender_state/dataset.p
 
 ### 5. Support arrays, independent sources and streaming
 
-Implemented in [image adapters](../../microscopynodes/api/adapters.py), [model factories and calibration](../../microscopynodes/data_model.py), [API entry points](../../microscopynodes/api/api.py) and the existing import and streaming pipeline. The [array API tests](../../tests/test_array_api.py) exercise live bindings, storage changes, model-backed source addition, cancellation and five runnable examples. Session-only arrays stay available while the holder streams them or the caller retains a model. Excluding a source frees its sample budget. Re-enabling it reads from the same lazy array.
+Implemented in [image adapters](../../microscopynodes/api/adapters.py), [model factories and calibration](../../microscopynodes/data_model.py), [API entry points](../../microscopynodes/api/api.py) and the existing import and streaming pipeline. The [array API tests](../../tests/test_array_api.py) exercise live bindings, storage changes, holder-backed source addition, cancellation and five runnable examples. Session-only arrays stay available while the holder streams them or the caller retains a model. Excluding a source frees its sample budget. Re-enabling it reads from the same lazy array.
 
 - `micn.Source` dispatches to `SourceModel.from_file` or `SourceModel.from_array`. Inline NumPy and Dask sources support local RAM reads and synchronous file export. Extend the public dataset array constructor and add the image and label adapters. Share affine validation, XYZ pixel size conversion and axis mapping with the GUI. Preserve Dask chunks and laziness. Use the existing fixed-level and dynamic planners. Default labels to temporary mesh export and reject explicit RAM label imports.
 - Preserve per-source reader discovery in [RAM streaming](../../microscopynodes/blender_state/in_memory.py). Resolve runtime buffer bindings from managed import instances. Hold anonymous arrays in the session and perform their reads or exports in process. Keep existing worker paths for reopenable sources. Release session data when its final owner is removed.
