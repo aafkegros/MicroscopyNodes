@@ -8,9 +8,9 @@ from .models import (
     SceneModel as SceneModel, Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path, PixelSize, Resolution,
 )
 from .scene import (
-    ChannelInput as ChannelInput, ImportedSource as ImportedSource, Scene as Scene, Dataset as Dataset, Volume as Volume, VolumeChannel as VolumeChannel,
-    Surface as Surface, Labelmask as Labelmask,
-    MeshRepresentation as MeshRepresentation, MeshChannel as MeshChannel,
+    ChannelInput as ChannelInput, ImportedSource as ImportedSource, Scene as Scene, Dataset as Dataset, MultiChannelObject as MultiChannelObject,
+    VolumeChannel as VolumeChannel,
+    MeshChannel as MeshChannel,
 )
 from .shader import (
     VolumeShader as VolumeShader, VolumeBranch as VolumeBranch,

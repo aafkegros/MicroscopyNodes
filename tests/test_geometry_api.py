@@ -257,16 +257,13 @@ def test_live_surface_dependency_keeps_hidden_volume(sources):
     stream.sync_imports()
     assert not stream.channels[0].enabled
 
-@pytest.mark.parametrize("kind, cls", [
-    ("volume", micn.Volume), ("surface", micn.Surface), ("labelmask", micn.Labelmask),
-])
-def test_representation_identity(sources, kind, cls):
+@pytest.mark.parametrize("kind", ["volume", "surface", "labelmask"])
+def test_representation_identity(sources, kind):
     ds = micn.Dataset()
     count = len(bpy.data.objects)
     handle = getattr(ds, kind)
-    assert isinstance(handle, cls) and handle.dataset is ds
+    assert type(handle) is micn.MultiChannelObject and handle.dataset is ds
     assert not handle.exists and not handle.bundle
-    assert hasattr(handle, "import_grid") == (kind != "labelmask")
     with pytest.raises(RuntimeError, match="representation"):
         _ = handle.object
     with pytest.raises(RuntimeError, match="with ds"):
@@ -304,3 +301,49 @@ def test_representation_identity(sources, kind, cls):
         assert replacement is active and replacement.object != obj
         assert other.object == replacement.object
         assert not other.bundle
+
+
+def test_custom_mesh_in_label_tree_survives_default_updates(sources):
+    model = micn.DatasetModel.from_file(sources[0])
+    ds = micn.load(model)
+    source = next(iter(ds.sources.values()))
+    with ds.labelmask() as meshes:
+        raw = meshes.import_grid(source)
+        path = g.GridToMesh(grid=raw.o.grid, threshold=.47)
+        channel = meshes.add_channel("Outline", mesh=path.o.mesh)
+        channel.expose_input("Cutoff", path.i.threshold)
+        assert not channel.shader.color_lut.inputs["Fac"].is_linked
+    attached = micn.Dataset.from_holder(ds.holder.object)
+    node = raw.node
+    tree = attached.labelmask.node_tree
+    attached.set_state(model)
+    live = attached.labelmask.bundle["Outline"]
+    assert live.identifier == channel.identifier
+    assert live.mesh.node == path.node and live.shader.frame == channel.shader.frame
+    assert live.inputs["Cutoff"].value == pytest.approx(.47)
+    assert node in attached.sources[source.name].import_nodes
+    assert node.inputs["Include"].default_value and not node.get("_MiN_unloaded")
+    assert attached.labelmask.node_tree == tree
+    assert not any(n.name.startswith("GRID_TO_MESH_") for n in tree.nodes)
+
+
+def test_multichannel_rejects_mixed_inputs_before_mutation(sources):
+    ds = micn.Dataset()
+    with ds.volume() as volume:
+        grid = volume.import_grid(micn.Source(sources[0])).o.grid
+        cube = g.Cube().o.mesh
+        with pytest.raises(TypeError, match="grid="):
+            volume.add_channel("Wrong", mesh=cube)
+        with pytest.raises(TypeError, match="grid="):
+            volume.add_channel("Both", grid=grid, mesh=cube)
+        with pytest.raises(TypeError, match="Shader"):
+            volume.add_channel("Wrong", grid=grid, shader=micn.MeshShader())
+        assert not volume.bundle
+        signal = volume.add_channel("Original", grid=grid)
+        with pytest.raises(TypeError, match="grid="):
+            volume.replace_channel("Original", mesh=cube)
+        assert signal.grid.socket == grid.socket
+    with ds.surface() as meshes:
+        with pytest.raises(TypeError, match="mesh="):
+            meshes.add_channel("Wrong", grid=meshes.read_grid(signal))
+        assert not meshes.bundle

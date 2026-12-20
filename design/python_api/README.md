@@ -294,7 +294,7 @@ with micn.Dataset().volume() as volume:
 print(ds.sources["GFP"].path)
 ```
 
-Each dataset has one Python wrapper per representation. Calling it opens a temporary editing session and yields that same wrapper. The first edit creates the Blender object if needed. You can continue to access the object, material and channels after the block ends.
+Each dataset has three lazy handles of the same `micn.MultiChannelObject` class. Their names select Blender children and the default recipes for loaders. Calling it opens a temporary editing session and yields that same wrapper. The first edit creates the Blender object if needed. You can continue to access the object, material and channels after the block ends.
 
 ```python
 ds = micn.Dataset("Overlay", cache_option="TEMPORARY")  # Supports label meshes too.
@@ -315,14 +315,14 @@ with ds.labelmask() as labels:
 
 For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` directly. Only the managed import, bundle and material workflow needs a dataset. An empty dataset supplies that infrastructure before any pixels exist. Create an empty holder and placeholder axes and slicecube, delaying bounding-box calculations, automatic scale and stream creation until the first source. The current bounds code assumes nonempty channels.
 
-- Pass a `SourceModel` directly to `volume.import_grid` or `surface.import_grid`. Pass `shader=model.channels[0].viz.volume_shader` or `shader=model.channels[0].viz.mesh_shader` to apply its styling to any output. Only successfully bound imports appear in `ds.sources`, including on a second handle attached to the holder.
+- Pass a `SourceModel` directly to `import_grid()` in any of the three editors. Pass `shader=model.channels[0].viz.volume_shader` or `shader=model.channels[0].viz.mesh_shader` to apply its styling to any output. Only successfully bound imports appear in `ds.sources`, including on a second handle attached to the holder.
 - A source's file index `source.ix` is local to its array. Use the source ID on managed import nodes for stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source.
 - Supply sources in the same unit. Automatic conversion of later affines is future work. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
 - Edits take effect immediately. If an edit raises, Blender keeps the objects, nodes, links and shader changes made so far. The editor restores selection and releases temporary import resources. To retry an unfinished import, pass the original `SourceModel` to `import_grid` in a new edit.
 
 ## Geometry ownership
 
-[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. Each wrapper exposes its parent dataset through `.dataset`. Use `read_grid`, `add_channel` and `replace_channel` inside the block. Volumes and surfaces also support `import_grid`. Reopen the context for further graph changes.
+[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.bundle` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. Each wrapper exposes its parent dataset through `.dataset`. Use `read_grid`, `add_channel` and `replace_channel` inside the block. All three handles support `import_grid` for grid sources. A label mesh alone has no grid to reuse. Reopen the context for further graph changes.
 
 | Handle | Meaning |
 | --- | --- |

@@ -99,6 +99,20 @@ assert model.sources["Signal"] is model.channels[0].source
 
 `model.sources` is a read-only view over the current recipes. You can edit the source’s affine or replace a recipe before loading. A change to `recipe.viz.name` only renames the output. To import the same data with a custom graph, use the source directly.
 
+## One wrapper for three default graphs
+
+`ds.volume`, `ds.surface` and `ds.labelmask` are all `micn.MultiChannelObject` handles. The names select separate Blender objects. Accessing a handle is lazy. Opening an edit creates the object if needed and keeps existing nodes intact.
+
+| Handle | Scripted channel input | GUI and loader defaults |
+| --- | --- | --- |
+| `ds.volume` | `grid=` and `VolumeShader` | Grid shading with an intensity range and histogram |
+| `ds.surface` | `mesh=` and `MeshShader` | Grid to Mesh with an exposed threshold |
+| `ds.labelmask` | `mesh=` and `MeshShader` | Imported label meshes colored by object ID |
+
+In a script, you choose the path. For example, you can import a grid into either mesh tree and build your own mesh. Adding a custom mesh to the labelmask tree leaves its colors under your control. An existing label mesh has no grid to read.
+
+For type annotations, use `micn.MultiChannelObject[micn.VolumeChannel]` for volumes or `micn.MultiChannelObject[micn.MeshChannel]` for either mesh tree. These replace the old `Volume`, `Surface`, `Labelmask` and `MeshRepresentation` wrapper types.
+
 ## Build a custom graph
 
 A source supplies data. A channel pairs a named bundle input with a shader branch. One source can feed several outputs.
@@ -117,7 +131,7 @@ with channel.shader.edit() as branch:
 
 The default shader uses the native color for the new channel’s position in the bundle. You can reuse a grid for several outputs and each gets its own color, even if you have rewired the material. The optional `shader=` argument sets appearance independently of the grid or mesh. Each access to `model.channels[0].viz.volume_shader` returns a new volume configuration with the colormap, contrast limits, opacity and emission. Use `model.channels[0].viz.mesh_shader` for a surface or label mask. It carries the colormap and emission. You can set its `attribute` to color a mesh by a projected signal. See the [projection example](python_examples.md#project-onto-a-surface).
 
-The editor prepares new imports together on successful exit. Only bound import nodes appear in `ds.sources`. To reuse a binding later, pass `ds.sources["Signal"]` to `surface.import_grid` or `volume.import_grid`.
+The editor prepares new imports together on successful exit. Only bound import nodes appear in `ds.sources`. To reuse a binding later, pass `ds.sources["Signal"]` to `import_grid()` in the target tree.
 
 In scripts, `add_channel()` requires `grid=` for volumes or `mesh=` for surfaces and label masks. In Blender, **Add Empty Channel** creates a shader and a named bundle input that you can connect later in Geometry Nodes or with `replace_channel()`.
 

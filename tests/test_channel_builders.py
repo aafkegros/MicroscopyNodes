@@ -91,8 +91,16 @@ def test_label_mask_slicing_keeps_object_colors(sources):
     assert remap.node_tree == micn.nodes.shader.RemapObjectID.create_group()
     assert remap.inputs["# Objects"].default_value == 1
 
+    from nodebpy import geometry as g
+
+    with ds.labelmask() as obj:
+        custom = obj.add_channel("Custom", mesh=g.Cube().o.mesh)
+        assert not custom.shader.color_lut.inputs["Fac"].is_linked
+        with pytest.raises(ValueError, match="no volume grid"):
+            obj.import_grid(ds.sources["Objects"])
     model.slice_cube_mode = "SHADER"
     ds.set_state(model, update_data=False)
+    assert not custom.shader.color_lut.inputs["Fac"].is_linked
     assert anchor.inputs[0].links[0].from_node == channel.import_node
     assert channel.shader.color_lut.inputs[0].links[0].from_node == remap
 

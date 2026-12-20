@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from microscopynodes.blender_objects.base import ChannelObject
+from microscopynodes.blender_objects.multichannel import MultiChannelObject
 
 
 class ImportObject:
@@ -19,7 +19,7 @@ def _cache_dir_written_to_import_node(cache_dir):
     )
     constructor = {"cache_dir": cache_dir}
 
-    ChannelObject.update_import_node(
+    MultiChannelObject.update_import_node(
         ImportObject(),
         import_node,
         constructor,
@@ -30,7 +30,7 @@ def _cache_dir_written_to_import_node(cache_dir):
 
 def test_project_root_cache_dir_is_stored_as_blender_relative(monkeypatch):
     monkeypatch.setattr(
-        "microscopynodes.blender_objects.base.bpy.path.relpath",
+        "microscopynodes.blender_objects.multichannel.bpy.path.relpath",
         lambda path: "//." if path == "/project" else "//../cache",
     )
     value, constructor = _cache_dir_written_to_import_node("/project")
@@ -41,7 +41,7 @@ def test_project_root_cache_dir_is_stored_as_blender_relative(monkeypatch):
 
 def test_non_project_cache_dir_remains_absolute(monkeypatch):
     monkeypatch.setattr(
-        "microscopynodes.blender_objects.base.bpy.path.relpath",
+        "microscopynodes.blender_objects.multichannel.bpy.path.relpath",
         lambda path: "//../cache",
     )
     value, _ = _cache_dir_written_to_import_node("/cache")
@@ -54,7 +54,7 @@ def test_cache_dir_on_another_windows_drive_remains_absolute(monkeypatch):
         raise ValueError("path is on mount 'C:', start on mount 'D:'")
 
     monkeypatch.setattr(
-        "microscopynodes.blender_objects.base.bpy.path.relpath",
+        "microscopynodes.blender_objects.multichannel.bpy.path.relpath",
         different_drive,
     )
     value, _ = _cache_dir_written_to_import_node("C:\\cache")

@@ -30,12 +30,12 @@ if TYPE_CHECKING:
 
     assert_type(ds.volume.exists, bool)
     with micn.Dataset().volume() as volume:
-        assert_type(volume, micn.Volume)
+        assert_type(volume, micn.MultiChannelObject[micn.VolumeChannel])
         assert_type(volume.dataset, micn.Dataset)
     with ds.surface() as surface:
-        assert_type(surface, micn.Surface)
+        assert_type(surface, micn.MultiChannelObject[micn.MeshChannel])
     with ds.labelmask() as labels:
-        assert_type(labels, micn.Labelmask)
+        assert_type(labels, micn.MultiChannelObject[micn.MeshChannel])
     assert_type(micn.Source("example.zarr", channel=2), micn.SourceModel)
     model = micn.DatasetModel.from_file("example.zarr")
     assert_type(model.channels[0], micn.ChannelModel)
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
         assert_type(branch.output, ShaderSocket)
 
     with ds.volume.edit() as volume:
-        assert_type(volume, micn.Volume)
+        assert_type(volume, micn.MultiChannelObject[micn.VolumeChannel])
         imported = volume.import_grid(source)
         assert_type(imported, mg.ImportMicroscopyVolume)
         assert_type(imported.i.include, BooleanSocket)
@@ -75,6 +75,10 @@ if TYPE_CHECKING:
         assert_type(mask.o.outside_mask, FloatSocketGrid)
         projected = mg.ProjectGridToMesh(grid=mask.o.inside_mask)
         assert_type(projected.o.mesh, GeometrySocket)
+        assert_type(volume.add_channel("Signal", grid=imported.o.grid), micn.VolumeChannel)
+        assert_type(surface.add_channel("Cells", mesh=projected.o.mesh), micn.MeshChannel)
+        volume.add_channel("Bad", mesh=projected.o.mesh)  # type: ignore[call-arg]
+        surface.replace_channel("Bad", grid=imported.o.grid)  # type: ignore[call-arg]
         volume.read_grid(source)  # type: ignore[arg-type]
         volume.import_grid(output)  # type: ignore[arg-type]
 

@@ -14,7 +14,7 @@ from .styles import MeshBranch, VolumeBranch
 
 if TYPE_CHECKING:
     from ..blender_state.sources import ImportedSource
-    from .base import ChannelObject
+    from .multichannel import MultiChannelObject
 
 
 def find_import_node(tree, source_id: str) -> bpy.types.Node | None:
@@ -53,7 +53,7 @@ def set_included(obj, node, value):
 
 @dataclass
 class _Channel:
-    _representation: "ChannelObject"
+    _representation: "MultiChannelObject"
     _socket_id: str
 
     @property

@@ -50,7 +50,7 @@ Use the [ten workflow examples](workflows.md) as design checks. Keep domain algo
 | `build_channels_request` | Read storage and reserved IDs from the holder and validate the incoming batch. | `Dataset.add_channels` |
 | `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
-| `Dataset.update_dataset`, `ChannelObject._add_channels` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | Default recipes and edit contexts |
+| `Dataset.update_dataset`, `recipes.add_channels` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | Default recipes and edit contexts |
 | `add_channel`, `replace_channel` | Edit the actual bundle links and shader branches. Resolve slots from connections. | Default recipes and edit contexts |
 
 The GUI owns panel state, progress, redraw, error display, cancellation, selection and the reload pointer. Python raises exceptions and returns live handles without changing the panel's input file or active selection. Both paths use the same scene placement, cache, source and graph rules. No script should have to populate scene form fields or call a UI operator.
@@ -77,11 +77,15 @@ The [geometry helpers](../../microscopynodes/nodes/geometry/builders.py) create 
 
 The [shader helpers](../../microscopynodes/nodes/shader/builders.py) use the public [volume_shader and mesh_shader functions](../../microscopynodes/nodes/shader/paths.py) to build the same shading paths available to scripts. Each result references nodebpy nodes in Blender. It holds no copy of their values. The public histogram helpers draw a display from bin counts and refresh it in place. Connecting it is a separate step that checks the live Add Shaders inputs for a free slot. The frame records the bundle socket identifier so moving a shader connection does not change the channel it belongs to. [Histogram refreshes](../../microscopynodes/nodes/shader/histogram.py) update the existing curve in place.
 
-These internal helpers work with Blender trees, frames and nodebpy sockets. The object wrappers still select the defaults, bind prepared data and apply styles. The [builder tests](../../tests/test_channel_builders.py) cover slicing, branch connections and histogram updates.
+The internal helpers work with Blender trees, frames and nodebpy sockets. Default recipes select the paths and settings. The wrapper binds prepared data and connects the resulting channels. The [builder tests](../../tests/test_channel_builders.py) cover slicing, branch connections and histogram updates.
 
-### Next object refactor
+### One multichannel wrapper and default recipes
 
-The current API still exposes volume, surface and label mask objects. The next step is a common multichannel object with default tree builders for the GUI and convenience loaders. Keep grid and mesh inputs and their shader types separate. Reuse channel controls for exposed modifier inputs. The default builders can assume one output per selected source in a tree. Include remains a control on the import node and the threshold belongs to Grid to Mesh.
+[MultiChannelObject](../../microscopynodes/blender_objects/multichannel.py) wraps a holder child selected by its existing modifier name. The dataset keeps three lazy handles. Each resolves the current Blender object on access. The live object type determines whether to accept grid or mesh channels. Python type hints distinguish `MultiChannelObject[VolumeChannel]` from `MultiChannelObject[MeshChannel]`.
+
+The GUI, loaders and dataset appends use [default recipes](../../microscopynodes/blender_objects/recipes.py). Each recipe creates an import, adds the slicing control and calls the same `add_channel()` used by scripts. The volume recipe supplies the histogram and intensity range. The surface recipe runs Grid to Mesh and exposes its threshold. The label recipe imports meshes and remaps object IDs for coloring. The import’s Include control remains shared by its consumers.
+
+A scripted edit starts with the existing graph or an empty bundle. It can import a grid into any tree and choose the processing before adding an output. A mesh added by a script has no implicit threshold or object-ID mapping. On reload, a scripted grid import with a matching prepared grid reuses that data while keeping its Include setting and downstream graph. The recipes read the import’s Blender bundle binding to identify their own paths. No recipe or source configuration is saved on the wrapper.
 
 Use the default node names and existing socket bindings for GUI updates. A custom tree that removes those conventions can fall outside GUI support. Avoid adding a recipe registry or rebuilding a custom tree on reload. Masked file reload already evaluates the default volume bundle in the [GUI operation](../../microscopynodes/ui/gui_to_data_model.py) and restores the original output link.
 

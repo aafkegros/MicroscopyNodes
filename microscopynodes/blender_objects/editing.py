@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import bpy
 from nodebpy import TreeBuilder, geometry as g
-from nodebpy.builder import FloatSocketGrid, GeometrySocket
+from nodebpy.builder import FloatSocketGrid
 
 from ..blender_state.sources import ImportedSource
 from ..io.artifacts import ChannelImportModel
@@ -71,8 +71,7 @@ class _EditSession:
         volume = g.ObjectInfo(object=source.object, transform_space="RELATIVE").o.geometry
         return g.GetNamedGrid.float(volume=volume, name=channel.name, remove=False).o.grid
 
-    def replace(self, name, value, shader):
-        socket = self.obj._channel_socket(value, shader)
+    def replace(self, name, socket, shader):
         entry = self.obj.bundle[name]
         self.node_tree.links.new(socket, entry._input)
         if shader is not None:
@@ -164,6 +163,8 @@ class _EditSession:
         else:
             raise TypeError("import_grid takes a SourceModel or ImportedSource")
         node = self.obj.import_node(local)
+        if node is not None and "Grid" not in node.outputs:
+            raise ValueError("A label mask has no volume grid to reuse")
         if node is None and isinstance(local, SourceImport):
             return _wrap_import(self._new_import(local.data, local.name))
         if node is None and local.import_nodes:
@@ -187,12 +188,6 @@ class _EditSession:
         if node is None or (node.get("_MiN_unloaded") and local.identifier not in self._pending):
             raise ValueError("This source is no longer bound. Pass a SourceModel to import it again.")
         return _wrap_import(node)
-
-
-class _GridImport:
-    def import_grid(self, source: SourceModel | ImportedSource, *, name: str | None = None) -> ImportMicroscopyVolume:
-        """Bind a source or reuse its existing Import Microscopy Volume instance."""
-        return self._editing.import_grid(source, name=name)
 
 
 @contextmanager

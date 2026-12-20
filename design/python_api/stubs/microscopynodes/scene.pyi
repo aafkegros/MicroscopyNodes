@@ -1,7 +1,7 @@
 """Live Blender handles. Graph operations require an active editing context."""
 from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
-from typing import Any, Literal, Self
+from typing import Any, Generic, Literal, Self, TypeVar, overload
 from numpy import ndarray
 from bpy.types import Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
@@ -87,7 +87,9 @@ class MeshChannel(_Channel):
     @property
     def mesh(self) -> GeometrySocket: ...
 
-class _Representation(ObjectHandle):
+_ChannelT = TypeVar("_ChannelT", MeshChannel, VolumeChannel)
+
+class MultiChannelObject(ObjectHandle, Generic[_ChannelT]):
     """Lazy handle. Entering the first edit creates its Blender resources."""
     @property
     def exists(self) -> bool:
@@ -107,38 +109,28 @@ class _Representation(ObjectHandle):
         """Read a named grid into this tree in holder space."""
         ...
 
-class _GridImport:
+    @property
+    def is_volume(self) -> bool: ...
+    @property
+    def bundle(self) -> Mapping[str, _ChannelT]: ...
     def import_grid(
         self, source: SourceModel | ImportedSource, *, name: str | None = None,
     ) -> ImportMicroscopyVolume:
         """Register a new source if necessary and reuse its local pre-slice import."""
         ...
 
-class Volume(_Representation, _GridImport):
-    bundle: Mapping[str, VolumeChannel]
-    def add_channel(
-        self, name: str, *, grid: FloatSocketGrid,
-        shader: VolumeShader | None = None,
-    ) -> VolumeChannel: ...
-    def replace_channel(
-        self, name: str, *, grid: FloatSocketGrid, shader: VolumeShader | None = None,
-    ) -> VolumeChannel:
-        """Keep identity, slot and existing shading unless a new style is supplied."""
-        ...
-
-class MeshRepresentation(_Representation):
-    bundle: Mapping[str, MeshChannel]
-    def add_channel(
-        self, name: str, *, mesh: GeometrySocket,
-        shader: MeshShader | None = None,
-    ) -> MeshChannel: ...
-    def replace_channel(
-        self, name: str, *, mesh: GeometrySocket, shader: MeshShader | None = None,
-    ) -> MeshChannel: ...
-
-class Surface(MeshRepresentation, _GridImport): ...
-
-class Labelmask(MeshRepresentation): ...
+    @overload
+    def add_channel(self: MultiChannelObject[VolumeChannel], name: str, *, grid: FloatSocketGrid,
+                    shader: VolumeShader | None = None) -> VolumeChannel: ...
+    @overload
+    def add_channel(self: MultiChannelObject[MeshChannel], name: str, *, mesh: GeometrySocket,
+                    shader: MeshShader | None = None) -> MeshChannel: ...
+    @overload
+    def replace_channel(self: MultiChannelObject[VolumeChannel], name: str, *, grid: FloatSocketGrid,
+                    shader: VolumeShader | None = None) -> VolumeChannel: ...
+    @overload
+    def replace_channel(self: MultiChannelObject[MeshChannel], name: str, *, mesh: GeometrySocket,
+                    shader: MeshShader | None = None) -> MeshChannel: ...
 
 class ImportedSource:
     @property
@@ -167,11 +159,11 @@ class Dataset:
     axes: ObjectHandle
     slicecube: ObjectHandle
     @property
-    def volume(self) -> Volume: ...
+    def volume(self) -> MultiChannelObject[VolumeChannel]: ...
     @property
-    def surface(self) -> Surface: ...
+    def surface(self) -> MultiChannelObject[MeshChannel]: ...
     @property
-    def labelmask(self) -> Labelmask: ...
+    def labelmask(self) -> MultiChannelObject[MeshChannel]: ...
     def __init__(
         self, name: str = "Microscopy Dataset", *, cache_option: Cache = "IN_RAM",
         cache_path: Path | None = None, dynamic_scale: bool = False,

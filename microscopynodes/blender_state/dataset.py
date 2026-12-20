@@ -3,11 +3,11 @@ from functools import cached_property
 
 import bpy
 
-from ..blender_objects.holder import Holder
-from ..blender_objects.labelmask import LabelmaskObject
-from ..blender_objects.surface import SurfaceObject
-from ..blender_objects.volume import VolumeObject
+from ..blender_objects import recipes
+from ..blender_objects.channels import MeshChannel, VolumeChannel
 from ..blender_objects.factories import MinObjectFactory
+from ..blender_objects.holder import Holder
+from ..blender_objects.multichannel import MultiChannelObject
 from ..data_model import CacheOption, ChannelModel, ChannelVizModel, SourceModel, FilePath
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
@@ -88,16 +88,16 @@ class Dataset:
 
     # Cache only the Python handles. Each resolves its current Blender child on access.
     @cached_property
-    def volume(self) -> VolumeObject:
-        return VolumeObject(dataset=self)
+    def volume(self) -> MultiChannelObject[VolumeChannel]:
+        return MultiChannelObject(min_keys.VOLUME, dataset=self)
 
     @cached_property
-    def surface(self) -> SurfaceObject:
-        return SurfaceObject(dataset=self)
+    def surface(self) -> MultiChannelObject[MeshChannel]:
+        return MultiChannelObject(min_keys.SURFACE, dataset=self)
 
     @cached_property
-    def labelmask(self) -> LabelmaskObject:
-        return LabelmaskObject(dataset=self)
+    def labelmask(self) -> MultiChannelObject[MeshChannel]:
+        return MultiChannelObject(min_keys.LABELMASK, dataset=self)
 
     def _create_representation(self, kind):
         obj = MinObjectFactory(kind)
@@ -188,15 +188,13 @@ class Dataset:
         A settings-only update keeps the existing data and stream. A data-only
         update preserves existing styling and initializes new representations.
         """
-        kinds = (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK)
-        # Keep the display recipe on the Blender side, including settings-only reloads.
+        objects = (self.volume, self.surface, self.labelmask)
         channels = list(zip(dataset_model.channels, visualization, strict=True))
         if not update_data:
             if update_settings:
-                objects = {key: self._child(key) for key in min_keys if key != min_keys.HOLDER}
-                for kind in kinds:
-                    if objects[kind] is not None:
-                        objects[kind].set_settings(dataset_model, channels)
+                for obj in objects:
+                    if obj.exists:
+                        recipes.update_settings(obj, dataset_model, channels)
                 self._ensure_links(channels, objects, slice_cube_mode == "GEOMETRY")
                 self.holder.set_scene(self.scene.scene_model)
             return
@@ -217,17 +215,16 @@ class Dataset:
             stream.store_volume_data()
 
         cube = self.slicecube
-        for kind in kinds:
-            obj = self._child(kind)
-            initialize = obj is None
-            selected = [(item, viz) for item, viz in channels if getattr(viz, kind.name.lower())]
+        for obj in objects:
+            initialize = not obj.exists
+            selected = [(item, viz) for item, viz in channels if getattr(viz, obj.min_type.name.lower())]
             if not selected and (append or initialize):
                 continue
             if initialize:
-                obj = MinObjectFactory(kind)
-            obj._add_channels(dataset_model, selected, slice_cube_mode, self.holder,
-                              cube.object if cube else None,
-                              append=append, update_settings=update_settings, initialize=initialize)
+                self._create_representation(obj.min_type)
+            recipes.add_channels(obj, dataset_model, selected, slice_cube_mode, self.holder,
+                                 cube.object if cube else None, append=append,
+                                 update_settings=update_settings, initialize=initialize)
 
         if stream is not None:
             stream.attach(self)
@@ -268,25 +265,19 @@ class Dataset:
         if self.holder is None:
             return
 
-        for min_key in (min_keys.AXES, min_keys.SLICECUBE, min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-            min_obj = objects[min_key]
-            if min_obj is not None:
-                min_obj.object.parent = self.holder.object
-                min_obj.object.matrix_parent_inverse.identity()
+        axes, slicecube = self.axes, self.slicecube
+        for obj in (axes, slicecube, *objects):
+            if obj is None or not obj.exists:
+                continue
+            obj.object.parent = self.holder.object
+            obj.object.matrix_parent_inverse.identity()
+            if obj is not slicecube:
+                obj.set_holder(self.holder.object)
 
-        for key in (min_keys.AXES, min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-            min_obj = objects[key]
-            if min_obj is not None:
-                min_obj.set_holder(self.holder.object)
-
-        slicecube = objects[min_keys.SLICECUBE]
         if slicecube is not None:
-            for kind in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-                min_obj = objects[kind]
-                if min_obj is None:
+            for obj in objects:
+                if not obj.exists:
                     continue
                 for ch, viz in channels:
-                    if getattr(viz, min_obj.min_type.name.lower(), False):
-                        min_obj.set_parent_and_slicer(self.holder.object, slicecube.object, ch, geometry_mode)
-
-        return
+                    if getattr(viz, obj.min_type.name.lower()):
+                        obj.set_parent_and_slicer(self.holder.object, slicecube.object, ch, geometry_mode)
