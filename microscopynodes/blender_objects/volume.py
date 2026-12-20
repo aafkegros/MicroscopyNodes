@@ -1,137 +1,40 @@
-from nodebpy import TreeBuilder, shader as s
-import numpy as np
-
 from nodebpy.builder import FloatSocketGrid
 
+from .base import ChannelObject, _BranchDefaults
 from .channels import VolumeChannel
 from .editing import _GridImport
 from ..data_model import VolumeShader
-from .base import ChannelObject
-from ..handle_blender_structs.node_handling import expand_node_ui
 from ..handle_blender_structs.min_keys import min_keys
-from ..nodes import shader as ms
+from ..nodes.shader.builders import volume_branch
+from ..nodes.shader.histogram import update_histogram
 
 
 class VolumeObject(_GridImport, ChannelObject[VolumeChannel]):
     _channel_type = VolumeChannel
     min_type = min_keys.VOLUME
-    shader_y_step = 750
     gn_frame_label = "Volume"
     frame_color = (0.506, 0.537, 0.663)
 
-    def add_channel(self, name: str, *, grid: FloatSocketGrid,
-                    shader: VolumeShader | None = None) -> VolumeChannel:
-        return self._editing.add(name, grid, shader)
+    def add_channel(self, name: str, *, grid: FloatSocketGrid | None = None,
+                    shader: VolumeShader | None = None, _defaults: _BranchDefaults | None = None) -> VolumeChannel:
+        """Add a grid and shader to this bundle. Omit grid for an empty channel."""
+        return self._add_channel(name, grid, shader, _defaults)
+
+    def _from_import(self, viz, socket, defaults):
+        return self.add_channel(viz.name, grid=FloatSocketGrid(socket), shader=viz.volume_shader,
+                                _defaults=defaults)
 
     def replace_channel(self, name: str, *, grid: FloatSocketGrid,
                         shader: VolumeShader | None = None) -> VolumeChannel:
         return self._editing.replace(name, grid, shader)
 
-    def draw_histogram(self, tree, loc, width, hist):
-        hist = np.asarray(hist)
-        with TreeBuilder.shader(tree, arrange=None, split_inputs=False):
-            histnode = s.FloatCurve().node
-        histnode.location = loc
-        histmap = histnode.mapping
-        histnode.width = width
-        histnode.label = 'Histogram (non-interactive)' 
-        histnode.name = '[Histogram]'
-        histnode.inputs.get('Factor').hide = True
-        histnode.inputs.get('Value').hide = True
-        histnode.outputs.get('Value').hide = True
-
-        histnorm = hist / np.max(hist)
-        if len(histnorm) > 150:
-            histnorm = binned_statistic_sum(np.arange(len(histnorm)), histnorm, bins=150)
-            histnorm /= np.max(histnorm) 
-        for ix, val in enumerate(histnorm):
-            if ix == 0:
-                histmap.curves[0].points[-1].location = ix/len(histnorm), val
-                histmap.curves[0].points.new((ix + 0.9)/len(histnorm), val)
-            if ix==len(histnorm)-1:
-                histmap.curves[0].points[-1].location = ix/len(histnorm), val
-            else:
-                histmap.curves[0].points.new(ix/len(histnorm), val)
-                histmap.curves[0].points.new((ix + 0.9)/len(histnorm), val)
-            histmap.curves[0].points[ix].handle_type = 'VECTOR'
-        return histnode
-
-    def update_histogram(self, ch, histogram):
-        tree = self.object.data.materials[0].node_tree
-        nodes = tree.nodes
-        old = nodes.get(f'[Histogram_{ch.identifier}]')
-        if old is not None:
-            new = self.draw_histogram(tree, old.location, old.width, histogram)
-            name = old.name
-            new.label, new.parent = old.label, old.parent
-            nodes.remove(old)
-            new.name = name
+    def build_shader(self, frame, name, identifier, slot, metadata):
+        return volume_branch(frame, name=name, identifier=identifier, slot=slot,
+                             low=metadata.get("threshold", 0.), high=metadata.get("threshold_upper", 1.),
+                             histogram=metadata.get("histogram"))
 
     def update_material(self, branch, ch, viz):
         super().update_material(branch, ch, viz)
-        if "grid" not in ch.products:
-            return
-        metadata = ch.products["grid"].metadata
-        if "histogram" in metadata:
-            self.update_histogram(ch, metadata["histogram"])
-
-    def init_channel_shader(self, mat, ch):
-        mat.use_nodes = True
-        metadata = ch.metadata
-        y = -self.shader_y_step * ch.slot
-        low = metadata["threshold"]
-        high = metadata.get("threshold_upper", 1.0)
-
-        with TreeBuilder.shader(mat.node_tree, arrange=None, split_inputs=False):
-            attribute = s.Attribute(attribute_name=ch.name).props(label=ch.name)
-            attribute.node.name = f"[channel_load_{ch.identifier}]"
-            attribute.node.location = (-1600, y)
-            contrast = s.ColorRamp(
-                attribute.o.factor, items=[(low, (1, 1, 1, 0)), (high, (1, 1, 1, 1))],
-            ).props(label="Color contrast Limits", width=1000, hide_outputs=["Color"])
-            contrast.node.name = f"[contrast_limits_{ch.identifier}]"
-            contrast.node.location = (-1200, y + 40)
-            expand_node_ui(contrast.node)
-            limits = s.ColorRamp(
-                attribute.o.factor, items=[(low, (0, 0, 0, 0)), (1, (0, 0, 0, 1))],
-            ).props(label="Alpha Limits", width=1000, hide_outputs=["Color"])
-            limits.node.name = f"[alpha_limits_{ch.identifier}]"
-            limits.node.location = (-1200, y - 150)
-            alpha = ms.VolumeAlpha(value=limits.o.alpha, alpha_multiplier=10).props(width=300)
-            alpha.node.name = f"[volume_alpha_{ch.identifier}]"
-            alpha.node.location = (-300, y - 120)
-            expand_node_ui(alpha.node)
-            lut = s.ColorRamp(contrast.o.alpha).props(width=300, hide_outputs=["Alpha"])
-            lut.node.name = f"[color_lut_{ch.identifier}]"
-            lut.node.location = (-300, y + 120)
-            shading = ms.MicroscopyShading(
-                color=lut.o.color,
-                alpha=alpha.o.alpha,
-                alpha_intensity_coupling=alpha.o.alpha_intensity_coupling,
-            ).props(width=300)
-            shading.node.name = f"[microscopy_shading_{ch.identifier}]"
-            shading.node.location = (150, y)
-            for socket in (shading.i.color, shading.i.alpha, shading.i.alpha_intensity_coupling):
-                socket.socket.hide_value = True
-            expand_node_ui(shading.node)
-
-        frame, _ = self.add_ch_to_shader(mat, ch, shading.o.shader.socket)
-        for branch in (attribute, contrast, limits, alpha, lut, shading):
-            branch.node.parent = frame
-        if "histogram" in metadata:
-            histogram = self.draw_histogram(mat.node_tree, (-1200, y + 300), 1000, metadata["histogram"])
-            histogram.name = f"[Histogram_{ch.identifier}]"
-            histogram.parent = frame
-
-
-# simplified version of https://github.com/scipy/scipy/blob/v1.16.2/scipy/stats/_binned_statistic.py
-def binned_statistic_sum(x, values, bins):
-    x = np.asarray(x)
-    values = np.asarray(values)
-    bins = np.linspace(x.min(), x.max(), bins + 1)  # bin edges
-    bin_indices = np.searchsorted(bins, x, side='right') - 1
-    bin_indices = np.clip(bin_indices, 0, bins.size - 2)
-    
-    sums = np.zeros(bins.size - 1, dtype=values.dtype)
-    np.add.at(sums, bin_indices, values)  # sum values in each bin
-    return sums
+        grid = ch.products.get("grid")
+        if grid is not None and "histogram" in grid.metadata:
+            update_histogram(branch.node_tree, ch.identifier, grid.metadata["histogram"])

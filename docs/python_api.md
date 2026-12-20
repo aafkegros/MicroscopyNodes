@@ -101,7 +101,7 @@ assert model.sources["Signal"] is model.channels[0].source
 
 ## Build a custom graph
 
-A source supplies data. A channel publishes a grid or mesh in a representation’s bundle. One source can feed several outputs.
+A source supplies data. A channel pairs a named bundle input with a shader branch. One source can feed several outputs.
 
 ```python
 ds = micn.Dataset("Overlay")
@@ -118,6 +118,8 @@ with channel.shader.edit() as branch:
 The default shader uses the native color for the new channel’s position in the bundle. You can reuse a grid for several outputs and each gets its own color, even if you have rewired the material. The optional `shader=` argument sets appearance independently of the grid or mesh. Each access to `model.channels[0].viz.volume_shader` returns a new volume configuration with the colormap, contrast limits, opacity and emission. Use `model.channels[0].viz.mesh_shader` for a surface or label mask. It carries the colormap and emission. You can set its `attribute` to color a mesh by a projected signal. See the [projection example](python_examples.md#project-onto-a-surface).
 
 The editor prepares new imports together on successful exit. Only bound import nodes appear in `ds.sources`. To reuse a binding later, pass `ds.sources["Signal"]` to `surface.import_grid` or `volume.import_grid`.
+
+To add an empty channel, call `volume.add_channel("Spare")` inside the edit block. This is the same operation as **Add Empty Channel** in Blender. It creates a shader and connects a reroute to the named input on Channel Bundle. Wire a grid into the reroute in Blender or use `volume.replace_channel("Spare", grid=channel.grid)` in Python. Omit `mesh=` for an empty surface or label mask channel.
 
 Use `replace_channel` to change geometry while retaining the channel’s identity and shader. Use `target.shader.apply(channel.shader.copy())` to copy managed settings between compatible branches. Each representation shares one material. Direct bpy edits are live, and a copied style is independent of later edits.
 

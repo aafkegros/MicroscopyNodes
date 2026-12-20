@@ -36,7 +36,7 @@ class MIN_OT_Add_Empty_Channel(Operator):
             return {"CANCELLED"}
 
         min_object = MinObjectFactory(object_type, obj=obj)
-        material = min_object.add_material(None)
+        material = min_object.add_material()
         if not material.node_tree or material.node_tree.nodes.get("Add Shaders") is None:
             self.report({"ERROR"}, "This material has no managed Add Shaders node")
             return {"CANCELLED"}
@@ -45,5 +45,5 @@ class MIN_OT_Add_Empty_Channel(Operator):
         index = len(channels)
         while f"Channel {index}" in channels:
             index += 1
-        min_object.publish_output(f"Channel {index}")
+        min_object.add_channel(f"Channel {index}")
         return {"FINISHED"}

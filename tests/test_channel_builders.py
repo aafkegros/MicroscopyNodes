@@ -1,0 +1,125 @@
+"""Construction helpers operate on live trees, independent of an import recipe."""
+import bpy
+import numpy as np
+import pytest
+from nodebpy.builder import FloatSocketGrid, ShaderSocket
+
+import microscopynodes as micn
+from microscopynodes.nodes.geometry import builders as geometry
+from microscopynodes.nodes.shader import builders as shaders
+from microscopynodes.nodes.shader.histogram import draw_histogram, update_histogram
+from .test_dataset_state import sources
+
+
+def test_surface_from_live_grid_keeps_downstream_links(sources):
+    with micn.Dataset().surface() as surface:
+        raw = surface.import_grid(micn.Source(sources[0], name="DNA"))
+        node = raw.node
+        key = node["_MiN_source_id"]
+        anchor = geometry.slice_anchor(node, key, enabled=False)
+        mesh = geometry.grid_to_mesh(FloatSocketGrid(anchor), identifier=key, threshold=.42)
+        entry = surface.add_channel("Outline", mesh=mesh.o.mesh)
+        entry.expose_input("Cutoff", mesh.i.threshold)
+
+    tree = surface.node_tree
+    target = anchor.node.inputs[0]
+    for enabled in (True, False):
+        geometry.configure_slicing(node, key, target, surface.dataset.slicecube.object, enabled)
+        assert (tree.nodes.get("SLICE_CUBE_" + key) is not None) == enabled
+        assert mesh.i.grid.socket.links[0].from_socket == anchor
+        assert entry.inputs["Cutoff"].value == pytest.approx(.42)
+    # A user edit to the managed connection itself also takes precedence.
+    reroute = tree.nodes.new("NodeReroute")
+    tree.links.new(raw.o.grid.socket, reroute.inputs[0])
+    tree.links.new(reroute.outputs[0], target)
+    geometry.configure_slicing(node, key, target, surface.dataset.slicecube.object, True)
+    assert target.links[0].from_node == reroute
+    assert tree.nodes.get("SLICE_CUBE_" + key) is None
+
+
+def test_branch_build_and_bind_are_independent(sources):
+    ds = micn.open(sources[0])
+    attached = micn.Dataset.from_holder(ds.holder.object)
+    tree = ds.volume.material.node_tree
+    add = tree.nodes["Add Shaders"]
+    original = add.inputs[0].links[0].from_socket
+    count = len(add.inputs)
+    frame = shaders.branch_frame(tree, name="Test", identifier="test", bundle_socket="example")
+    shader = shaders.volume_branch(frame, name="Test", identifier="test", slot=0, low=.12, high=.8)
+    assert isinstance(shader, ShaderSocket) and not shader.socket.is_linked
+    assert shader.node.parent == frame
+    shaders.connect_branch(shader, preferred_slot=0)
+    assert add.inputs[0].links[0].from_socket == original
+    assert add.inputs[1].links[0].from_socket == shader.socket
+    shaders.ensure_capacity(tree, count + 2)
+    assert attached.volume.shader_count == ds.volume.shader_count == count + 2
+    assert add.inputs[1].links[0].from_socket == shader.socket
+
+
+def test_histogram_refresh_preserves_live_node(sources):
+    tree = bpy.data.node_groups.new("Histogram test", "ShaderNodeTree")
+    node = draw_histogram(tree, [0, 1, 0], location=(23, 45))
+    node.name = "[Histogram_test]"
+    node.label = "My distribution"
+    link_target = tree.nodes.new("ShaderNodeMath").inputs[0]
+    tree.links.new(node.outputs["Value"], link_target)
+    for data in (np.arange(512), np.zeros(5), [1, 0, 2]):
+        update_histogram(tree, "test", data)
+        assert tree.nodes[node.name] == node
+        assert node.label == "My distribution" and node.location[:] == (23, 45)
+        assert link_target.links[0].from_node == node
+        heights = [point.location.y for point in node.mapping.curves[0].points]
+        assert len(heights) <= 300 and np.isfinite(heights).all()
+        assert max(heights) == pytest.approx(float(np.any(data)))
+    tree.nodes.remove(node)
+    update_histogram(tree, "test", [1])
+    assert len(tree.nodes) == 1
+
+
+def test_label_mask_slicing_keeps_object_colors(sources):
+    labels = np.zeros((8, 8, 8), dtype="uint16")
+    labels[2:6, 2:6, 2:6] = 1
+    model = micn.DatasetModel.from_labels(labels, channel_names=["Objects"])
+    model.slice_cube_mode = "GEOMETRY"
+    ds = micn.load(model)
+    channel = ds.labelmask.bundle["Objects"]
+    tree = ds.labelmask.node_tree
+    anchor = tree.nodes[f"SLICE_OUTPUT_{channel.source_id}"]
+    mask = anchor.inputs[0].links[0].from_node
+    assert mask.node_tree == micn.nodes.geometry.MaskMesh.create_group()
+    remap = channel.shader.color_lut.inputs[0].links[0].from_node
+    assert remap.node_tree == micn.nodes.shader.RemapObjectID.create_group()
+    assert remap.inputs["# Objects"].default_value == 1
+
+    model.slice_cube_mode = "SHADER"
+    ds.set_state(model, update_data=False)
+    assert anchor.inputs[0].links[0].from_node == channel.import_node
+    assert channel.shader.color_lut.inputs[0].links[0].from_node == remap
+
+
+@pytest.mark.parametrize("kind", ["volume", "surface", "labelmask"])
+def test_empty_channel_is_wired_into_live_bundle(sources, kind):
+    from nodebpy import geometry as g
+
+    ds = micn.Dataset()
+    with getattr(ds, kind)() as obj:
+        channel = obj.add_channel("Spare")
+        target = obj.node_tree.nodes["Channel Bundle"].inputs["Spare"]
+        link = target.links[0]
+        anchor = link.from_node
+        assert link.is_valid and anchor.type == "REROUTE"
+        assert not anchor.inputs[0].is_linked and channel.source_id is None
+        assert channel.shader.frame["_MiN_bundle_socket"] == target.identifier
+        assert channel.shader.slot == 0
+        frame = channel.shader.frame
+        if kind == "volume":
+            socket = obj.import_grid(micn.Source(sources[0])).o.grid
+        else:
+            socket = g.Cube().o.mesh
+        obj.node_tree.links.new(socket.socket, anchor.inputs[0])
+
+    attached = micn.Dataset.from_holder(ds.holder.object)
+    live = getattr(attached, kind).bundle["Spare"]
+    assert live.shader.frame == frame and live.identifier == channel.identifier
+    assert (live.grid if kind == "volume" else live.mesh).node == anchor
+    assert anchor.inputs[0].links[0].from_socket == socket.socket

@@ -150,9 +150,17 @@ def test_gui_empty_channel(sources):
     empty = ds.volume.bundle["Channel 2"]
     assert empty.source_id is None and empty.shader.material == ds.volume.material
     assert empty.shader.attribute.attribute_name == empty.name
+    target = ds.volume.node_tree.nodes["Channel Bundle"].inputs[empty.name]
+    anchor = target.links[0].from_node
+    assert anchor.type == "REROUTE" and not anchor.inputs[0].is_linked
+    assert empty.grid.socket == anchor.outputs[0]
+    assert empty.shader.frame["_MiN_bundle_socket"] == target.identifier
+    key, frame, anchor_name = empty.identifier, empty.shader.frame, anchor.name
     with ds.volume() as volume:
         volume.replace_channel(empty.name, grid=volume.bundle["A"].grid)
     assert empty.grid.socket == ds.volume.bundle["A"].grid.socket
+    assert empty.identifier == key and empty.shader.frame == frame
+    assert anchor_name not in ds.volume.node_tree.nodes
 
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])

@@ -104,7 +104,7 @@ class _Representation(ObjectHandle):
     def dataset(self) -> Dataset: ...
     def sort_channel_inputs(self) -> None: ...
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
-        """Read a published named grid into this tree in holder space."""
+        """Read a named grid into this tree in holder space."""
         ...
 
 class _GridImport:
@@ -117,7 +117,7 @@ class _GridImport:
 class Volume(_Representation, _GridImport):
     bundle: Mapping[str, VolumeChannel]
     def add_channel(
-        self, name: str, *, grid: FloatSocketGrid,
+        self, name: str, *, grid: FloatSocketGrid | None = None,
         shader: VolumeShader | None = None,
     ) -> VolumeChannel: ...
     def replace_channel(
@@ -129,7 +129,7 @@ class Volume(_Representation, _GridImport):
 class MeshRepresentation(_Representation):
     bundle: Mapping[str, MeshChannel]
     def add_channel(
-        self, name: str, *, mesh: GeometrySocket,
+        self, name: str, *, mesh: GeometrySocket | None = None,
         shader: MeshShader | None = None,
     ) -> MeshChannel: ...
     def replace_channel(

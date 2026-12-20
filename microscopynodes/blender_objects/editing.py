@@ -8,11 +8,10 @@ from nodebpy.builder import FloatSocketGrid, GeometrySocket
 from ..blender_state.sources import ImportedSource
 from ..io.artifacts import ChannelImportModel
 from ..data_model import (
-    ImportBatch, MeshShader, SourceImport, SourceModel, VolumeShader, unique_channel_name,
+    ImportBatch, SourceImport, SourceModel, unique_channel_name,
     validate_channel_name,
 )
 from ..nodes.geometry import ImportMicroscopyVolume
-from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel
 
@@ -63,7 +62,7 @@ class _EditSession:
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         if not isinstance(channel, VolumeChannel):
-            raise TypeError("Expected a published volume channel")
+            raise TypeError("Expected a volume channel")
         source = channel._representation
         if source.node_tree == self.node_tree:
             return channel.grid
@@ -72,44 +71,16 @@ class _EditSession:
         volume = g.ObjectInfo(object=source.object, transform_space="RELATIVE").o.geometry
         return g.GetNamedGrid.float(volume=volume, name=channel.name, remove=False).o.grid
 
-    def _validate(self, value, shader):
-        volume = self.obj.min_type == min_keys.VOLUME
-        expected = FloatSocketGrid if volume else GeometrySocket
-        if not isinstance(value, expected):
-            raise TypeError(f"Expected a nodebpy {expected.__name__}")
-        if shader is not None and not isinstance(shader, VolumeShader if volume else MeshShader):
-            raise TypeError("Shader settings must match the representation")
-        socket = value.socket
-        if socket.id_data != self.node_tree or not socket.is_output:
-            raise ValueError("Use an output in this tree, or read_grid for a different object")
-        # A value derived from this bundle's own output would feed back into it.
-        upstream = [socket.node]
-        seen = set()
-        while upstream:
-            node = upstream.pop()
-            if node in seen:
-                continue
-            if node == self.node_tree.nodes["Channel Bundle"]:
-                raise ValueError("Publishing this socket would create a bundle cycle")
-            seen.add(node)
-            upstream.extend(link.from_node for inp in node.inputs for link in inp.links)
-        return socket
-
-    def add(self, name, value, shader):
-        socket = self._validate(value, shader)
-        if not name or not name.strip():
-            raise ValueError("A channel needs a name")
-        name = unique_channel_name(validate_channel_name(name), self.obj.bundle)
-        entry = self.obj.publish_output(name, socket)
-        if shader is not None:
-            entry.shader.apply(shader)
-        return entry
-
     def replace(self, name, value, shader):
-        socket = self._validate(value, shader)
+        socket = self.obj._channel_socket(value, shader)
         entry = self.obj.bundle[name]
         target = entry._input
+        anchor = target.links[0].from_node if target.is_linked else None
         self.node_tree.links.new(socket, target)
+        if (anchor and anchor.type == "REROUTE" and anchor.name == f"CHANNEL_INPUT_{target.identifier}"
+                and not anchor.inputs[0].is_linked
+                and not anchor.outputs[0].is_linked):
+            self.node_tree.nodes.remove(anchor)
         if shader is not None:
             entry.shader.apply(shader)
         return entry
@@ -241,7 +212,7 @@ def _edit_representation(obj):
         if not obj.exists:
             obj.dataset._create_representation(obj.min_type)
         if not obj.object.data.materials or not obj.object.data.materials[0]:
-            obj.add_material(None)
+            obj.add_material()
         session = _EditSession(obj)
         obj._session = session
         try:

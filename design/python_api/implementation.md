@@ -40,7 +40,7 @@ Keep these three operations distinct.
 
 - `ds.add_channels(models)` imports a batch of sources on any holder. `ds.add_channel(model)` delegates to this operation for one source.
 - `volume.import_grid(source)` binds a source in one active tree. Where preparation needs missing input data, require an explicit source. Never reconstruct a dataset model from an attached holder.
-- `volume.add_channel(name, grid=...)` publishes an existing socket, including derived results on attached holders. This needs only Blender resources. The same applies to reading or replacing a published output.
+- `volume.add_channel(name, grid=...)` adds an existing socket to the bundle, including derived results on attached holders. This needs only Blender resources. The same applies to reading or replacing a bundle entry.
 
 Use the [ten workflow examples](workflows.md) as design checks. Keep domain algorithms and independent graphs in NumPy, external libraries, nodebpy or bpy. Add a Microscopy Nodes hook only where a script needs knowledge of a managed object, transform, sample range, time or binding.
 
@@ -51,7 +51,7 @@ Use the [ten workflow examples](workflows.md) as design checks. Keep domain algo
 | `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
 | `Dataset.update_dataset`, `ChannelObject._add_channels` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | Default recipes and edit contexts |
-| `publish_channel`, `replace_channel`, `bind_shader` | Edit the actual bundle links and shader branches. Resolve slots from connections. | Default recipes and edit contexts |
+| `add_channel`, `replace_channel` | Edit the actual bundle links and shader branches. Resolve slots from connections. | Default recipes and edit contexts |
 
 The GUI owns panel state, progress, redraw, error display, cancellation, selection and the reload pointer. Python raises exceptions and returns live handles without changing the panel's input file or active selection. Both paths use the same scene placement, cache, source and graph rules. No script should have to populate scene form fields or call a UI operator.
 
@@ -63,7 +63,7 @@ The GUI and convenience loaders choose the default visualizations. `build_reques
 
 `ImportBatch` groups these requests for one worker message or RAM read. It shares the storage policy and bounds calculation with the public model. Each source’s `products` mapping starts with empty constructors and metadata, then preparation fills the requested entries. The file worker can return those entries without replacing the original lazy arrays. RAM keeps a single buffer per imported source.
 
-`apply_import` passes the batch and display settings separately to `Dataset.update_dataset`. Default builders select the relevant channels and publish their sockets with typed shader settings. An editing session binds data to the nodes the script created and leaves publication to the script. The default color follows the new channel’s position in the bundle, including after shader rewiring.
+`apply_import` passes the batch and display settings separately to `Dataset.update_dataset`. Default recipes, the Add Empty Channel operator and scripts all call `add_channel()`. Default recipes supply the prepared intensity range, histogram or label count and associate the import with the resulting Blender bundle socket. Scripts choose which sockets to add independently of source binding. The default color follows the new channel’s position in the bundle, including after shader rewiring.
 
 ### Channel controls
 
@@ -71,9 +71,17 @@ The GUI and convenience loaders choose the default visualizations. `build_reques
 
 `sort_channel_inputs()` matches the managed panels to bundle order and names in place. Include controls the underlying import instance. Threshold controls Grid to Mesh. The [targeted checks](../../tests/test_channel_inputs.py) cover scripted and default controls, RAM, animation, ordering and reopening saved files.
 
+### Geometry and shader construction
+
+The [geometry helpers](../../microscopynodes/nodes/geometry/builders.py) create import nodes, apply grid metadata and connect sockets to the channel bundle with `add_bundle_input()`. The default paths use a reroute so switching slice modes can change its incoming link without replacing downstream processing. Surfaces expose the threshold on the returned Grid to Mesh node through the same channel controls as scripts.
+
+The [shader helpers](../../microscopynodes/nodes/shader/builders.py) build a volume or mesh branch and return its shader socket. Connecting it is a separate step that checks the live Add Shaders inputs for a free slot. The frame records the bundle socket identifier so moving a shader connection does not change the channel it belongs to. [Histogram refreshes](../../microscopynodes/nodes/shader/histogram.py) update the existing curve in place.
+
+These internal helpers work with Blender trees, frames and nodebpy sockets. The object wrappers still select the defaults, bind prepared data and apply styles. The [builder tests](../../tests/test_channel_builders.py) cover slicing, branch connections and histogram updates.
+
 ### Next object refactor
 
-The current API still exposes volume, surface and label mask objects. The next step is a common multichannel object with default tree builders for the GUI and convenience loaders. Keep grid and mesh publication and their shader types separate. Reuse channel controls for exposed modifier inputs. The default builders can assume one output per selected source in a tree. Include remains a control on the import node and the threshold belongs to Grid to Mesh.
+The current API still exposes volume, surface and label mask objects. The next step is a common multichannel object with default tree builders for the GUI and convenience loaders. Keep grid and mesh inputs and their shader types separate. Reuse channel controls for exposed modifier inputs. The default builders can assume one output per selected source in a tree. Include remains a control on the import node and the threshold belongs to Grid to Mesh.
 
 Use the default node names and existing socket bindings for GUI updates. A custom tree that removes those conventions can fall outside GUI support. Avoid adding a recipe registry or rebuilding a custom tree on reload. Masked file reload already evaluates the default volume bundle in the [GUI operation](../../microscopynodes/ui/gui_to_data_model.py) and restores the original output link.
 
@@ -125,9 +133,9 @@ See the [channel wrappers](../../microscopynodes/blender_objects/channels.py) an
 
 The [node rewrite subplan](node_rewrite.md) covers the geometry groups used here and the shader groups used in phase 6. Its four changes can be reviewed separately from the dataset API.
 
-Implemented for files in [Dataset](../../microscopynodes/blender_state/dataset.py), [scoped editing](../../microscopynodes/blender_objects/editing.py) and the [shared builders](../../microscopynodes/blender_objects/base.py). See the [integration tests](../../tests/test_geometry_api.py) and [file example](examples/file_graph.py).
+Implemented for files in [Dataset](../../microscopynodes/blender_state/dataset.py), [scoped editing](../../microscopynodes/blender_objects/editing.py) and the [geometry builders](../../microscopynodes/nodes/geometry/builders.py). See the [integration tests](../../tests/test_geometry_api.py) and [file example](examples/file_graph.py).
 
-- Empty datasets create a holder and placeholder helpers. Registration resolves placement. Import data is prepared on successful edit exit. Default recipes and scripts use the same import creation, binding, publication and material builders.
+- Empty datasets create a holder and placeholder helpers. Registration resolves placement. Import data is prepared on successful edit exit. Default recipes and scripts use the same import creation, binding, bundle and material builders.
 - Each dataset retains one Python wrapper for each of volume, surface and labelmask. It looks up the current Blender child on access. The context yields that same wrapper and keeps pending imports in a private session. It activates the live nodebpy tree without layout or clearing. Edits take effect immediately. Exceptions leave graph and material edits in Blender. The editor restores selection and closes import jobs. Calling `import_grid` again can finish an unloaded node.
 - A managed reroute separates the default slicing connection from downstream custom processing. A derived output is identified by its representation and bundle socket. Shader slots follow the actual material links. `visible` controls one shader link and `included` reports a source control when available.
 - New imports use Include directly. RAM discovers current instances on refresh and consults a legacy modifier control only if the instance is actually linked to it. Keep custom computed links resident. Preserve keyed and driven values on settings reload.
@@ -146,7 +154,7 @@ Implemented in [image adapters](../../microscopynodes/api/adapters.py), [model f
 
 ### 6. Share shader editing and finish GUI reload integration
 
-Implemented in [live branches](../../microscopynodes/blender_objects/styles.py), [scoped edits](../../microscopynodes/blender_objects/shader_edit.py) and the [shared representation builders](../../microscopynodes/blender_objects/base.py). The [shader tests](../../tests/test_shader_api.py) cover GUI reloads, material edits, saved graphs and static display samples. The [intensity workflows](workflows.md) describe the limits of quantitative interpretation.
+Implemented in [live branches](../../microscopynodes/blender_objects/styles.py), [scoped edits](../../microscopynodes/blender_objects/shader_edit.py) and the [shader builders](../../microscopynodes/nodes/shader/builders.py). The [shader tests](../../tests/test_shader_api.py) cover GUI reloads, material edits, saved graphs and static display samples. The [intensity workflows](workflows.md) describe the limits of quantitative interpretation.
 
 Use the [shared shader group classes](node_rewrite.md#3-convert-the-shader-groups) for individual nodes. Channel handles remain responsible for finding and editing branches in a shared material.
 

@@ -1,6 +1,6 @@
 """Detached settings and live handles into a shared Blender material."""
 from contextlib import AbstractContextManager, suppress
-from dataclasses import dataclass, fields
+from dataclasses import fields
 from math import isfinite
 
 import bpy
@@ -10,16 +10,6 @@ from nodebpy import TreeBuilder, shader as s
 from ..data_model import AlphaMode, Contrast, MeshShader, VolumeShader, contrast_stops
 from .shader_edit import ShaderEdit, VolumeShaderEdit, edit_shader
 from .colormap import colormap_to_lut, get_colormap, set_color_ramp
-
-
-@dataclass
-class Output:
-    """Transient arguments for the same branch builders used by GUI imports."""
-    name: str
-    identifier: str
-    slot: int
-    shader: VolumeShader | MeshShader
-    metadata: dict
 
 
 def _set_stops(ramp, points, interpolation):

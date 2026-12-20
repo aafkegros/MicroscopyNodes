@@ -8,7 +8,8 @@ from mathutils import Matrix
 
 from ..blender_objects.channels import inclusion_control
 from ..blender_objects.holder import Holder
-from ..blender_objects.base import apply_volume_metadata
+from ..nodes.geometry.builders import apply_volume_metadata
+from ..nodes.shader.histogram import update_histogram
 from ..file_to_array.options import read_source_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
@@ -417,7 +418,7 @@ class StreamingDataset:
         from .dataset import Dataset
         volume = Dataset.from_holder(self.holder, self.scene).volume
         if volume.exists and volume.object.data.materials and volume.import_node(ch) is not None:
-            volume.update_histogram(ch, meta["histogram"])
+            update_histogram(volume.material.node_tree, ch.identifier, meta["histogram"])
 
     def _batch(self):
         # Culled channels participate in the commit but need no read.

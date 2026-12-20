@@ -117,7 +117,7 @@ The editor creates its representation on entry. On successful exit it prepares t
 - `output.visible` mutes or unmutes the shader link for one managed output. Its geometry stays available.
 - `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. An included duplicate keeps the shared buffer active even if it is disconnected. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
 
-Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. A handle from `Dataset.from_holder` can publish and replace derived outputs or reuse an unambiguous existing file binding.
+Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. A handle from `Dataset.from_holder` can add and replace derived outputs or reuse an unambiguous existing file binding.
 
 ### Channel controls
 
@@ -222,7 +222,7 @@ Native `DatasetModel.from_array` and `SourceModel.from_array` share one calibrat
 
 ### Contrast curves
 
-Use the same `contrast_limits` values on a channel model or a `VolumeShader` when publishing an output. The adapter accepts one shared curve or `micn.PerChannel([...])` in source order. The wrapper must contain exactly one specification per channel.
+Use the same `contrast_limits` values on a channel model or a `VolumeShader` when adding a channel. The adapter accepts one shared curve or `micn.PerChannel([...])` in source order. The wrapper must contain exactly one specification per channel.
 
 ```python
 linear = (0.1, 0.9)
@@ -300,12 +300,12 @@ ds = micn.Dataset("Overlay", cache_option="TEMPORARY")  # Supports label meshes 
 assert not ds.volume.exists
 with ds.volume() as volume:
     assert volume is ds.volume
-    # Import and publish grids here.
+    # Import grids and add channels here.
 
 volume.object.hide_render = True
 
 with ds.surface() as surface:
-    # Build a surface from a bound source or a published volume grid.
+    # Build a surface from a bound source or a grid from the volume bundle.
     assert surface is ds.surface
 
 with ds.labelmask() as labels:
@@ -328,12 +328,16 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 | `ds.sources["Signal"]` | A live `ImportedSource` selected by import label, also available on attached holders |
 | `volume.import_grid(source).o.grid` | Transformed grid from Import Microscopy Volume, before slice masking |
 | `volume.bundle["Signal"].grid` | Socket currently feeding the named volume entry, after any processing |
-| `volume.read_grid(other_channel)` | Local socket for a grid published by another volume object |
+| `volume.read_grid(other_channel)` | Local socket for a grid in another volume bundle |
 | `ds.surface.bundle["Nucleus"].mesh` | Geometry feeding the named surface entry |
 
 **Import.** Request a grid for volume or surface construction and a label mesh for label masks. Volume and surface share one prepared grid per source. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The returned [`ImportMicroscopyVolume`](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) exposes the Blender instance through `.node`, its group definition through `.node_tree` and nodebpy sockets through `.i` and `.o`. For example, `raw.o.grid` and `raw.o["Grid"]` refer to the same output. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
 
-**Publish.** Open nodebpy on the existing tree without clearing it. Default construction applies the configured slice mode before publishing or converting to a surface. A custom build publishes exactly the supplied socket. Adding an entry connects it to Channel Bundle and creates its shader branch. Derived outputs require no dummy source, cache or histogram. A custom output starts with 0–1 ramps and the native color for its zero-based position in the bundle. Free shader slots and source indices do not affect that color. Pass `shader=` to override those settings. For script-created outputs, direct links and reroutes to a managed import identify the source. A processing node such as a mask can have several inputs, so its output has no inferred source.
+**Add a channel.** Default imports, the GUI and scripts use `add_channel()` to connect a named input to Channel Bundle and create its shader branch. Default recipes apply the configured slice mode first. Scripts choose the exact grid or mesh to connect.
+
+Calling `volume.add_channel("Spare")` without a grid works like **Add Empty Channel** in Blender. It connects a reroute to the named bundle input and creates the shader immediately. Wire a grid into the reroute in Blender or call `volume.replace_channel("Spare", grid=...)` inside an edit. The same applies to meshes on surface and labelmask objects.
+
+Derived outputs require no dummy source, cache or histogram. A custom output starts with 0–1 ramps and the native color for its zero-based position in the bundle. Free shader slots and source indices do not affect that color. Pass `shader=` to override those settings. For script-created outputs, direct links and reroutes to a managed import identify the source. A processing node such as a mask can have several inputs, so its output has no inferred source.
 
 **Edit.** On add, append `_001`, `_002` and so on to resolve name collisions. Replacement requires an existing entry. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Use `channel.visible` to hide a shader contribution while keeping its grid or mesh available.
 
@@ -389,7 +393,7 @@ The GUI and Python API share the import pipeline. Blender owns the resulting gra
 
 1. **Prepare the model.** Keep GUI input parsing, validation messages, progress, cancellation and modal workers in the GUI. Both callers use the same validated `DatasetModel` and visualization defaults. Keep script loads synchronous. Separate GUI selection and reload-target side effects from shared construction.
 2. **Prepare data.** Reopenable sources use the existing file readers and workers. Anonymous arrays stay in the session and use in-process block reads or synchronous exports. A mixed modal export sends only reopenable sources to the worker. Source IDs associate the returned artifacts with the original channels.
-3. **Realize the dataset.** Extract the current dataset state application and representation setup into shared hooks for holder placement, import binding, default processing, publication and branch initialization. The GUI passes its prepared artifacts or pending stream through these hooks. Bind on the Blender main thread. Newly requested representations prepare missing artifacts on demand.
+3. **Realize the dataset.** Extract the current dataset state application and representation setup into shared hooks for holder placement, import binding, default processing and channel creation. The GUI passes its prepared artifacts or pending stream through these hooks. Bind on the Blender main thread. Newly requested representations prepare missing artifacts on demand.
 4. **Reload and reopen.** Keep source IDs and stable bundle socket identifiers on the managed nodes. Read current names and shader slots from Blender. Reconstruct handles from the holder, retaining existing legacy node names and links. Data reload updates source inputs, affine, time and stream registration in place. Settings reload updates only managed controls, preserving manual paths, keyframes and other branches. A saved file cannot recreate anonymous arrays from an in-memory identifier alone. Require reattachment or a persistent export for later data reload.
 
 ## Validation

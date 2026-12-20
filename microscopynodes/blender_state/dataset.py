@@ -83,7 +83,7 @@ class Dataset:
 
     @cached_property
     def sources(self) -> Sources:
-        """Source bindings keyed by import node label, independent of published outputs."""
+        """Source bindings keyed by import node label, independent of bundle entries."""
         return Sources(self)
 
     # Cache only the Python handles. Each resolves its current Blender child on access.
@@ -196,8 +196,8 @@ class Dataset:
                 objects = {key: self._child(key) for key in min_keys if key != min_keys.HOLDER}
                 for kind in kinds:
                     if objects[kind] is not None:
-                        objects[kind].set_settings(dataset_model, channels, slice_cube_mode)
-                self._ensure_links(channels, objects)
+                        objects[kind].set_settings(dataset_model, channels)
+                self._ensure_links(channels, objects, slice_cube_mode == "GEOMETRY")
                 self.holder.set_scene(self.scene.scene_model)
             return
 
@@ -264,7 +264,7 @@ class Dataset:
                 obj.location += Vector(shift)
         return shift
 
-    def _ensure_links(self, channels, objects):
+    def _ensure_links(self, channels, objects, geometry_mode):
         if self.holder is None:
             return
 
@@ -287,6 +287,6 @@ class Dataset:
                     continue
                 for ch, viz in channels:
                     if getattr(viz, min_obj.min_type.name.lower(), False):
-                        min_obj.set_parent_and_slicer(self.holder.object, slicecube.object, ch)
+                        min_obj.set_parent_and_slicer(self.holder.object, slicecube.object, ch, geometry_mode)
 
         return

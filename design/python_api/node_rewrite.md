@@ -27,7 +27,7 @@ with ds.surface() as surface:
     surface.add_channel("Nuclear surface", mesh=mesh.o.mesh)
 ```
 
-The imports also work as `micn.nodes.geometry.MaskGrid` and `micn.nodes.shader.MicroscopyShading`. Users can mix microscopy groups and ordinary nodebpy nodes in any compatible tree. A dataset is only needed for managed operations such as source registration, streaming and publishing channels.
+The imports also work as `micn.nodes.geometry.MaskGrid` and `micn.nodes.shader.MicroscopyShading`. Users can mix microscopy groups and ordinary nodebpy nodes in any compatible tree. A dataset is only needed for managed operations such as source registration, streaming and adding channels.
 
 ## One class, three operations
 
@@ -83,12 +83,12 @@ If public wrapping becomes useful, expose a small local `from_node()` mixin shar
 The [geometry library](../../microscopynodes/nodes/geometry/) uses nodebpy classes throughout, including Crosshatch, Grid Verts, Scale Grid and Scale Box. Each class defines its interface and builds its graph in `_build_group`.
 
 - The Add menu stores classes in explicit category order. The operator uses `create_group()` to supply the definition for Blender's interactive placement tool. Internal utilities stay out of the menu.
-- The [representation builders](../../microscopynodes/blender_objects/base.py) open a nodebpy context on the live tree. They instantiate groups directly, for example `mg.MaskMesh(mesh=source, with_="Box")`. When appending a branch, they disable layout and input splitting so existing paths stay in place.
+- The [geometry builders](../../microscopynodes/nodes/geometry/builders.py) open a nodebpy context on the live tree. They instantiate groups directly, for example `mg.MaskMesh(mesh=source, with_="Box")`. When appending a branch, they disable layout and input splitting so existing paths stay in place.
 - The holder modifier keeps its saved interface migration for animated Frame inputs. Packed and ordinary holders use separate internal definitions. A data reload can replace a legacy import definition on the existing node.
 
 ### 3. Convert the shader groups
 
-The [shader groups](../../microscopynodes/nodes/shader/) use the same nodebpy construction pattern. [Volume](../../microscopynodes/blender_objects/volume.py), mesh and labelmask materials create their branches directly inside `TreeBuilder.shader`. Node names, frame membership, channel slots and links are read from Blender.
+The [shader groups](../../microscopynodes/nodes/shader/) use the same nodebpy construction pattern. The [shader builders](../../microscopynodes/nodes/shader/builders.py) create volume, mesh and labelmask branches inside `TreeBuilder.shader`. Node names, frame membership, channel slots and links are read from Blender.
 
 | Special case | Required behavior |
 | --- | --- |
@@ -138,7 +138,7 @@ The [Python node reference](../../docs/node_reference.md) uses a [MkDocs macro](
 | Import the same source twice and wrap a renamed node | Same Blender node, unchanged node count, links, Include value and animation. An incompatible node raises a clear error. |
 | Type-check and run masking and projection | The checker and runtime agree on `FloatSocketGrid` for imported and masked grids, and `GeometrySocket` for volume and projected mesh outputs. Indexed access still works. |
 | Add a group through the GUI and through Python | Same definition, interface and defaults. Registration and menu ordering remain intact. |
-| Mix file, RAM and derived channels | Import bindings, holder transforms and streaming follow the existing pipeline. Publishing derived channels requires no additional source. |
+| Mix file, RAM and derived channels | Import bindings, holder transforms and streaming follow the existing pipeline. Adding derived channels requires no additional source. |
 | Reopen a saved scene and reload data | Custom geometry paths, branch links, animation and manual shader edits survive data-only reload. Update Settings retains its existing behavior. |
 | Exercise shader variants | Different capacities and operations remain distinct. Identical variants reuse their definitions. Editing one branch leaves the others intact. |
 
