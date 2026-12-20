@@ -1,8 +1,20 @@
 """Choose one workflow. Scene placement, sampling and storage are independent choices."""
+import numpy as np
 from pathlib import Path
 
-import microscopynodes as micn
-from sample import specimen
+# Blender Scripting workspace, installed from extensions.blender.org
+import bl_ext.blender_org.microscopynodes as micn
+# Python with a local checkout (use this import instead)
+# import microscopynodes as micn
+
+
+def specimen() -> np.ndarray:
+    z, y, x = np.ogrid[-8:9, -32:33, -32:33]
+    radius_sq = (4 * z) ** 2 + y**2 + x**2
+    nucleus = radius_sq <= 20**2
+    signal = np.exp(-((4 * z) ** 2 + y**2 + (x - 18) ** 2) / 180)
+    return np.stack([nucleus, signal]).astype("float32")
+
 
 
 def calibrated_scene() -> micn.Dataset:
@@ -26,3 +38,8 @@ def fixed_level(path: str) -> micn.Dataset:
 
 def exported(path: str, directory: Path) -> micn.Dataset:
     return micn.open(path, cache_option="PATH", cache_path=directory, resolution=0)
+
+
+if __name__ == "__main__":
+    ds = calibrated_scene()
+    print("Meters per Blender unit", ds.scene.output_scale)

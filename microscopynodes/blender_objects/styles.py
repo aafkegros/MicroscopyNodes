@@ -1,5 +1,5 @@
 """Detached settings and live handles into a shared Blender material."""
-from contextlib import suppress
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, fields
 from math import isfinite
 from typing import Literal
@@ -232,7 +232,7 @@ class VolumeBranch(_Branch):
             if value is not None:
                 setattr(self, field.name, value)
 
-    def edit(self):
+    def edit(self) -> AbstractContextManager[VolumeShaderEdit]:
         return edit_shader(VolumeShaderEdit(self))
 
 
@@ -288,5 +288,5 @@ class MeshBranch(_Branch):
             reader.node.location = (lut.location.x - 230, lut.location.y)
             builder.link(reader.o.factor, lut.inputs["Fac"])
 
-    def edit(self):
+    def edit(self) -> AbstractContextManager[ShaderEdit]:
         return edit_shader(ShaderEdit(self))

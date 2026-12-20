@@ -40,6 +40,8 @@ def _camera_projection(scene, depsgraph):
 
 def _viewport_projection(window):
     """Use the largest 3D View in this window, even when called from a Text Editor."""
+    if bpy.app.background or window is None or window.screen is None:
+        return None
     areas = [a for a in window.screen.areas if a.type == "VIEW_3D"]
     if not areas:
         return None
@@ -445,8 +447,7 @@ class StreamingDataset:
 
     def refresh(self, *, interactive=True, budget=None, render_graph=None):
         if budget is None:
-            if not self.prepare_view(render_graph):
-                return False
+            self.prepare_view(render_graph)
             budget = streams.budget_for(self)
         self.last_budget = budget
         for channel in self.channels:
@@ -536,15 +537,13 @@ class StreamingDataset:
             # A zero scale has no inverse. Keep the view readable during edits.
             return None
 
-    def prepare_view(self, render_graph=None):
+    def prepare_view(self, render_graph=None) -> None:
         """Determine visibility before dividing RAM or choosing a resolution."""
         if self.holder_uid is not None:
             self.sync_imports(render_graph)
         prefs = addon_preferences()
         deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
         culling = prefs.ram_view
-        if culling == "AUTO":
-            culling = "CAMERA" if render_graph is not None else "VIEWPORT"
         if self.holder is None:
             placement = self.placement
             offset = max(0, min(self.scene.frame_current, self.frame_end) - self.frame_start)
@@ -558,17 +557,14 @@ class StreamingDataset:
         self.frame_offset = offset
         # Share the world-to-clip transforms. Each channel still has its own affine.
         clips = []
-        if culling == "CAMERA":
+        if culling == "CAMERA" or (culling == "AUTO" and render_graph is not None):
             clips.append(_camera_projection(self.scene, deps))
-        elif culling == "VIEWPORT" and not bpy.app.background:
+        elif culling == "AUTO":
+            # A maximized editor can hide every viewport. Plan the full extent
+            # within budget and check for a viewport again on the next refresh.
             projection = _viewport_projection(self.window)
-            if projection is None:
-                for channel in self.channels:
-                    if channel.key is None:
-                        raise ValueError("Open a 3D viewport or choose Camera or Off for culling")
-                    channel.pending = channel.last_view = None
-                return False
-            clips.append(projection)
+            if projection is not None:
+                clips.append(projection)
         if prefs.ram_slice_cube:
             cube = self._world_to_cube(deps)
             if cube is not None:
@@ -584,4 +580,3 @@ class StreamingDataset:
                 channel.view = Frustum([clip @ affine for clip in holder_clips])
                 levels = channel.levels if channel.mode == "Multiscale" else [channel.static_level]
                 channel.visible = any(channel.view.classify(*level.bounds) >= 0 for level in levels)
-        return True

@@ -1,7 +1,6 @@
 """Array constructors, live Blender bindings and session-only data."""
 import gc
 from pathlib import Path
-import runpy
 import weakref
 
 import bpy
@@ -234,10 +233,51 @@ def test_array_cache_switch_and_cancellation(sources, tmp_path):
 
 
 @pytest.mark.parametrize("script", ["calibrated", "multiple_sources", "masking", "quickstart", "projection", "shading"])
-def test_array_examples(script, sources, monkeypatch):
-    examples = Path(__file__).parents[1] / "design/python_api/examples"
-    monkeypatch.syspath_prepend(str(examples))
-    runpy.run_path(str(examples / f"{script}.py"))
+def test_array_examples(script, example):
+    example(script)
+
+
+def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
+    from mathutils import Matrix
+    from microscopynodes.blender_state import in_memory
+
+    scene = bpy.context.scene
+    scene.frame_set(0)
+    prefs = addon_preferences()
+    monkeypatch.setattr(prefs, "ram_view", "AUTO")
+    monkeypatch.setattr(prefs, "ram_limit_mib", 1)
+    projection = None
+    monkeypatch.setattr(in_memory, "_viewport_projection", lambda window: projection)
+    model = micn.DatasetModel.from_image(
+        da.ones((2, 48, 48, 48), chunks=(1, 8, 8, 8), dtype="f4"), axes_order="tzyx",
+    )
+    model.dynamic_scale = True
+    ds = micn.load(model)
+    stream = streams.stream_for_holder(ds.holder.object)
+    channel, = stream.channels
+    assert channel.view is None and channel.key
+    assert channel.step == (2, 2, 2) and stream.last_budget == 1 << 20
+
+    # A viewport looking away culls the source and frees its allocation.
+    away = Matrix.Translation((1e6, 0, 0))
+    projection = away
+    streams._refresh_scene(scene)
+    assert channel.view is not None and channel.key == () and stream.last_budget == 0
+
+    projection = None
+    streams._refresh_scene(scene)
+    assert channel.view is None and channel.key[0] == 0
+    scene.frame_set(1)
+    assert channel.key[0] == 1 and channel.step == (2, 2, 2)
+
+    # Fixed resolution must still respect the same limit.
+    next(ds.volume.import_nodes).inputs["Scale Mode"].default_value = "Static Scale"
+    streams._refresh_scene(scene)
+    assert channel.key == () and "RAM Limit" in channel.error
+    projection = away
+    streams._refresh_scene(scene)
+    assert channel.view is not None and channel.error is None and stream.last_budget == 0
+    assert prefs.ram_view == "AUTO"
 
 
 def test_dynamic_array_budget_and_undo_rebind(sources, monkeypatch):

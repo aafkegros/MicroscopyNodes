@@ -84,7 +84,9 @@ and the RAM limit.
   memory. When no level fits, the grid clears until you zoom in or raise the limit.
 * **RAM Culling** lives in the Microscopy Nodes add-on preferences.
   **Automatic** (default) follows the largest 3D viewport in the loading window,
-  including rendered shading. Still and animation renders use the active camera,
+  including rendered shading. With no visible viewport, streaming continues
+  across the full extent within the RAM budget. Culling resumes automatically
+  when a viewport returns. Still and animation renders use the active camera,
   its clip planes and the output resolution for each frame. Background imports
   start with the whole dataset within budget. **Camera** follows the camera
   even while editing. **Off** disables camera and viewport culling.

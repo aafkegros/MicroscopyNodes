@@ -1,6 +1,6 @@
 # Ten workflows to guide the Python API
 
-These examples separate what the extension knows about a dataset from work a script can already do with Blender or another library. Add [examples](examples/) to the script search path for the helper imports. Run Blender examples with the extension registered. Use `import microscopynodes as micn` in a checkout. The [API guide](README.md) explains the installed extension namespace.
+These examples separate what the extension knows about a dataset from work a script can already do with Blender or another library. Open any [example](examples/) directly in Blender’s Text Editor. The shorter snippets here assume the corresponding helper functions have already been defined in the same script. Run Blender examples with the extension registered. Use `import microscopynodes as micn` in a checkout. The [API guide](README.md) explains the installed extension namespace.
 
 | Workflow | What works today | Main constraint |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ These examples separate what the extension knows about a dataset from work a scr
 
 ### Reproduce the small checks
 
-Run `python examples/intensity.py` from this directory with NumPy installed to check the signed mapping and RGB ratios. The Blender helpers define functions so importing them does not create a scene. For the two CSV groups pass absolute paths to the provided fixtures. Both groups are separate Blender data blocks. Connect them in a Geometry Nodes modifier or an existing tree. They do not modify a microscopy dataset on import.
+Run the complete [signed intensity](examples/intensity.py), [RGB](examples/rgb.py), [tracking](examples/tracks.py) and [class layout](examples/classes.py) scripts with **Alt P**. Both CSV examples write temporary files and create their own objects and modifiers. To use your own table, set `CSV_PATH` at the top.
 
 ## 1. Signed intensities
 
@@ -25,7 +25,6 @@ Use [diverging](examples/intensity.py) to measure the full finite array once. Se
 
 ```python
 import numpy as np
-from intensity import diverging, unit_display_range
 
 raw = np.array([[-2., -1., 0.], [1., 3., 6.]])
 limits = (float(raw.min()), float(raw.max()))
@@ -44,11 +43,9 @@ Zero sits at 0.25 of the input range. The contrast stops are `[(0.125, 0), (0.25
 
 ## 2. Processed overlay
 
-[raw_and_smoothed](examples/intensity.py) applies [scikit-image Gaussian filtering](https://scikit-image.org/docs/stable/api/skimage.filters.html#skimage.filters.gaussian) with `preserve_range=True`. A 0.2 µm filter needs different voxel sigmas along Z and XY. The result is a CZYX array.
+[raw_and_smoothed](examples/processed.py) uses a NumPy neighborhood mean by default. Setting `USE_SKIMAGE = True` applies [scikit-image Gaussian filtering](https://scikit-image.org/docs/stable/api/skimage.filters.html#skimage.filters.gaussian) with `preserve_range=True`. A 0.2 µm filter needs different voxel sigmas along Z and XY. The result is a CZYX array.
 
 ```python
-from intensity import raw_and_smoothed
-from sample import specimen
 
 pair = raw_and_smoothed(specimen()[1])
 ds = micn.add_image(pair, channel_axis=0, channel_names=["Raw", "Smoothed"],
@@ -60,7 +57,6 @@ For file input, use `micn.open`, or import two calibrated files as [one model](R
 ## 3. EM display
 
 ```python
-from em import open_em
 ds = open_em("tomogram.mrc", density=0.5)
 ```
 
@@ -72,7 +68,6 @@ The opt-in helper uses the same live branch as a GUI import. Ordinary file opens
 
 ```python
 import bpy
-from evaluated import object_means
 
 ds = micn.Dataset.from_holder(bpy.context.active_object)
 means = object_means(ds.labelmask.object, ids="oid", signal="signal_mean")
@@ -87,18 +82,16 @@ This works on a prepared mesh. Start with the [projection recipe](examples/proje
 [track_group](examples/tracks.py) takes a numeric [CSV fixture](examples/tracks.csv) following the [napari tracks column order](https://napari.org/stable/howtos/layers/tracks.html#tracks-data). Sort by track ID and time. Add a zero Z column for 2D tracks.
 
 ```python
-from tracks import track_group
 group = track_group("/absolute/path/to/tracks.csv", radius=0.05)
 ```
 
 Use the group on a separate mesh object parented to the holder with identity local transform. Import CSV produces points. Delete points later than the group's **Time** input, set XYZ positions, group by integer track ID, sort by time and sweep a circle along each curve. One observation has no line segment. The fixture yields two segments at time 1 and four at time 2.
 
-Drive Time from the holder's requested frame offset plus the source start frame if the CSV uses absolute times. A retimed dataset may disagree with Scene Time. For axis-aligned data, set XYZ spacing and the offset from voxel zero to holder-local space. For rotations or shear, pretransform the table with the full voxel-to-holder matrix and leave group spacing and offset at identity. Splits, merges and gap rules need explicit lineage data. Phase 4 should expose time and transforms for reuse without taking ownership of this group.
+Drive Time from the holder's requested frame offset plus the source start frame if the CSV uses absolute times. A retimed dataset may disagree with Scene Time. For axis-aligned data, set XYZ spacing and the offset from voxel zero to holder-local space. For rotations or shear, pretransform the table with the full voxel-to-holder matrix and leave group spacing and offset at identity. Splits, merges and gap rules need explicit lineage data. The standalone demo uses scene time and assumes a frame offset of one.
 
 ## 6. Class layout
 
 ```python
-from classes import class_layout
 group = class_layout("/absolute/path/to/classes.csv", spacing=10)
 ```
 
@@ -109,7 +102,6 @@ The group positions instance origins. Center each object's geometry around its o
 ## 7. Camera
 
 ```python
-from evaluated import frame_volume
 
 model = micn.DatasetModel.from_file("volume.tif", resolution=0, cache_option="TEMPORARY")
 model.channels = model.channels[:1]
@@ -125,7 +117,7 @@ The estimate depends on threshold and tessellation. Check for an empty mesh, out
 ## 8. Map and structure
 
 ```python
-import microscopynodes as micn
+import bl_ext.blender_org.microscopynodes as micn
 import molecularnodes as mn
 
 density = micn.open("probability.mrc", resolution=0)
@@ -139,15 +131,13 @@ Map structure coordinates and voxel centers into one physical frame, then apply 
 ## 9. RGB
 
 ```python
-from intensity import linear_rgb
-from rgb import shade_rgb
 
 planes = linear_rgb(image_yxc, white=255, srgb=True)
 ds = micn.add_image(planes, channel_axis=0, channel_names=["Red", "Green", "Blue"])
 shade_rgb(*ds.volume.bundle.values())
 ```
 
-[linear_rgb](examples/intensity.py) uses one declared white level across all components. Choose 65535 for full-range 16-bit input or the actual encoding limit. Use the [sRGB transfer function](https://www.w3.org/TR/css-color-4/#color-conversion-code) for encoded pixels. Set `srgb=False` for linear data. Avoid normalizing each channel by its observed peak. A linear (255, 64, 0) pixel must arrive as (1, 64/255, 0).
+[linear_rgb](examples/rgb.py) uses one declared white level across all components. Choose 65535 for full-range 16-bit input or the actual encoding limit. Use the [sRGB transfer function](https://www.w3.org/TR/css-color-4/#color-conversion-code) for encoded pixels. Set `srgb=False` for linear data. Avoid normalizing each channel by its observed peak. A linear (255, 64, 0) pixel must arrive as (1, 64/255, 0).
 
 [rgb_group](examples/rgb.py) adds pure red, green and blue contributions using two Mix Color nodes with factor 1 and Add blending. Feed three aligned scalar attributes into the group in one material, connect its color to one shading branch and choose one opacity policy. Disable duplicate shader contributions while keeping the source grids available. Additive mixing here is equivalent to combining the components directly.
 

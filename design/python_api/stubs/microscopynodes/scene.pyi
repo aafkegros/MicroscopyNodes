@@ -2,6 +2,7 @@
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from typing import Literal, Self
+from numpy import ndarray
 from bpy.types import Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
@@ -29,6 +30,12 @@ class Scene:
 
 class ObjectHandle:
     object: Object
+
+class Holder(ObjectHandle):
+    @property
+    def dataset_size(self) -> ndarray: ...
+    @property
+    def dataset_extents(self) -> ndarray: ...
 
 class _Channel:
     @property
@@ -125,7 +132,7 @@ class Dataset:
     scene: Scene
     model: DatasetModel | None
     sources: Mapping[str, SourceModel]
-    holder: ObjectHandle
+    holder: Holder
     axes: ObjectHandle
     slicecube: ObjectHandle
     @property

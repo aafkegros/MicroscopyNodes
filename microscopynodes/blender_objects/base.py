@@ -1,6 +1,7 @@
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from types import MappingProxyType
-from typing import Self
+from typing import TYPE_CHECKING, Generic, Self, TypeVar
 from uuid import uuid4
 
 import bpy
@@ -74,7 +75,15 @@ class MiNObject(BlenderObject):
         return self.min_gn
 
 
-class ChannelObject(MiNObject):
+if TYPE_CHECKING:
+    from ..blender_state.dataset import Dataset
+
+_ChannelT = TypeVar("_ChannelT", MeshChannel, VolumeChannel)
+
+
+class ChannelObject(MiNObject, Generic[_ChannelT]):
+    _channel_type: type[_ChannelT]
+    dataset: "Dataset"
     _session: _EditSession | None = None
 
     @property
@@ -128,14 +137,13 @@ class ChannelObject(MiNObject):
         return BundleSocket(self.node_tree.nodes["Channel Bundle"].outputs["Bundle"])
 
     @property
-    def bundle(self):
+    def bundle(self) -> Mapping[str, _ChannelT]:
         """Read the actual bundle, including outputs with no source model."""
         if not self.exists:
             return MappingProxyType({})
         combine = self.node_tree.nodes.get("Channel Bundle")
-        channel = VolumeChannel if self.min_type == min_keys.VOLUME else MeshChannel
         return MappingProxyType({
-            socket.name: channel(self, socket.identifier)
+            socket.name: self._channel_type(self, socket.identifier)
             for socket in combine.inputs if socket.bl_idname != "NodeSocketVirtual"
         } if combine else {})
 
@@ -684,7 +692,8 @@ class ChannelObject(MiNObject):
         self.node_group.links.new(output_socket, input_socket)
 
 
-class MeshChannelObject(ChannelObject):
+class MeshChannelObject(ChannelObject[MeshChannel]):
+    _channel_type = MeshChannel
     shader_y_step = 500
 
     def add_channel(self, name: str, *, mesh: GeometrySocket, source: SourceModel | None = None,

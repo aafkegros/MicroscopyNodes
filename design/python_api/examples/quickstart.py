@@ -1,6 +1,19 @@
 """Each call creates an independent dataset."""
-import microscopynodes as micn
-from sample import specimen
+import numpy as np
+
+# Blender Scripting workspace, installed from extensions.blender.org
+import bl_ext.blender_org.microscopynodes as micn
+# Python with a local checkout (use this import instead)
+# import microscopynodes as micn
+
+
+def specimen() -> np.ndarray:
+    z, y, x = np.ogrid[-8:9, -32:33, -32:33]
+    radius_sq = (4 * z) ** 2 + y**2 + x**2
+    nucleus = radius_sq <= 20**2
+    signal = np.exp(-((4 * z) ** 2 + y**2 + (x - 18) ** 2) / 180)
+    return np.stack([nucleus, signal]).astype("float32")
+
 
 image = specimen()
 ds = micn.add_image(image[1])
@@ -14,6 +27,13 @@ with micn.Dataset().volume() as volume:
         "Signal", grid=signal.o.grid, source=overlay.sources["Signal"],
         shader=micn.VolumeShader(colormap="inferno"),
     )
+
+
+# Separate the three independent examples in world space.
+assert ds.holder and labels.holder and overlay.holder
+spacing = 1.2 * max(ds.holder.dataset_size)
+labels.holder.object.location.x -= spacing
+overlay.holder.object.location.x += spacing
 
 
 # Choose one of these equivalent file workflows for your own data.

@@ -78,7 +78,7 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
     ram_view: EnumProperty(
         name="Culling",
         items=[
-            ("AUTO", "Automatic", "Follow the largest 3D viewport while working and the active camera for final renders"),
+            ("AUTO", "Automatic", "Follow the largest 3D viewport, load the full extent within budget when none is visible, and use the active camera for final renders"),
             ("CAMERA", "Camera", "Follow the active scene camera"),
             ("NONE", "Off", "Disable camera and viewport culling"),
         ],

@@ -182,8 +182,8 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
             pool.release(stream)
             continue
         try:
-            if stream.prepare_view(render_graph):
-                ready.append(stream)
+            stream.prepare_view(render_graph)
+            ready.append(stream)
         except Exception as error:
             _refresh_failed(stream, error)
 

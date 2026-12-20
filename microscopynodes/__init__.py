@@ -34,13 +34,10 @@ from .ui.preferences import addon_preferences
 from .handle_blender_structs import dependent_props, props
 
 from . import nodes
-from .api import (
-    add_image, add_labels, Contrast, PerChannel,
-    Dataset, Labelmask, MeshBranch, MeshChannel, MeshRepresentation, MeshShader, Source, Surface,
-    Volume, VolumeBranch, VolumeChannel, VolumeShader, load, open,
-)
-from .blender_state import Scene
-from .data_model import ChannelDataModel, SourceModel, ChannelVizModel, DatasetModel, SceneModel
+from . import api
+from .api import *  # Re-export the same typed API in either Blender namespace.
+
+__all__ = [*api.__all__, "nodes", "register", "unregister"]
 
 # print('getting classes')
 all_classes = (

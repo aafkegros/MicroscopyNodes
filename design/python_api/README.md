@@ -4,14 +4,18 @@ Blender owns the scene. The Python API wraps its objects and nodes. Read the [ow
 
 The [node rewrite subplan](node_rewrite.md) describes how the GUI and Python builders share nodebpy classes. The [Python node reference](../../docs/node_reference.md) is generated from their signatures and socket declarations when the documentation builds.
 
+## Run the examples in Blender
+
+Enable the development extension, open **Scripting → Text Editor → Open**, choose a [script](examples/) and press **Alt P**. Each script includes its demo data or generates temporary inputs. You can paste the entire script into a new text block. Without a visible 3D Viewport, automatic RAM culling loads the full extent within budget and resumes when the viewport returns. Start each example in an empty scene to avoid overlapping objects. The [GUI guide](../../docs/python_api.md) maps panel actions to Python calls.
+
 ## File loading and live datasets
 
-Run these calls on Blender’s main thread with Microscopy Nodes registered. The examples use the package name in a source checkout. For an installed extension, import its Blender module (for example, `import bl_ext.user_default.microscopynodes as micn` if that is the repository and extension ID). Use `micn` for Microscopy Nodes, keep `mn` available for Molecular Nodes and leave Python’s built-in `min()` accessible.
+Run these calls on Blender’s main thread with Microscopy Nodes registered. The scripts default to `bl_ext.blender_org.microscopynodes` for installations from extensions.blender.org. For a local checkout switch to the commented import. For a ZIP installed in the default local repository, replace `blender_org` with `user_default`. Use `micn` for Microscopy Nodes, keep `mn` available for Molecular Nodes and leave Python’s built-in `min()` accessible.
 
 Use `micn.open(path)` for the default visualization. To inspect or change the configuration before creating Blender objects, use the two-step form below.
 
 ```python
-import microscopynodes as micn
+import bl_ext.blender_org.microscopynodes as micn
 
 micn.Scene.current().import_scale = "MICROMETER_SCALE"
 model = micn.DatasetModel.from_file("experiment.ome.zarr", resolution=0)
@@ -34,7 +38,7 @@ Check `ds.labelmask.exists` before accessing its Blender resources. Missing repr
 
 ```python
 import bpy
-import microscopynodes as micn
+import bl_ext.blender_org.microscopynodes as micn
 
 # Select a microscopy holder in Blender first.
 ds = micn.Dataset.from_holder(bpy.context.active_object)
@@ -70,8 +74,8 @@ Multi-file progress and RAM status display separate lines for each source.
 Import microscopy groups from [`microscopynodes.nodes.geometry`](../../microscopynodes/nodes/geometry/__init__.py). The same classes are available through `micn.nodes.geometry`. Use `micn.VolumeShader` and `micn.MeshShader` to configure channels.
 
 ```python
-import microscopynodes as micn
-from microscopynodes.nodes import geometry as mg
+import bl_ext.blender_org.microscopynodes as micn
+mg = micn.nodes.geometry
 
 ds = micn.open("image.tif", visualize=False)
 source = next(iter(ds.sources.values()))
@@ -99,7 +103,8 @@ Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Insi
 The [shader namespace](../../microscopynodes/nodes/shader/__init__.py) exposes the same nodes used to build the default materials. This example creates a standalone shader group with a single output. It does not modify a dataset.
 
 ```python
-from microscopynodes.nodes import shader as ms
+import bl_ext.blender_org.microscopynodes as micn
+ms = micn.nodes.shader
 from nodebpy import TreeBuilder
 
 with TreeBuilder.shader("Constant alpha example") as tree:
@@ -113,16 +118,16 @@ with TreeBuilder.shader("Constant alpha example") as tree:
 
 For multiple branches, use `ms.AddShaders(count=2, shaders=[a.o.shader, b.o.shader])`. The inputs are available by index, starting at `.i[0]`.
 
-## Prototype scope
+## Runtime scope
 
-Array loading, file loading, geometry editing, live shader editing and style copies are implemented. Use `stubs/` only as an editor type search path for the prototype.
+Array loading, file loading, geometry editing, live shader editing and style copies are implemented. The packaged extension includes inline typing. The design stubs provide a separate contract check.
 
 See the [implementation plan](implementation.md) for the shared GUI and scripting hooks, migration sequence and acceptance tests.
 
 ## Start with the amount of control you need
 
 ```python
-import microscopynodes as micn
+import bl_ext.blender_org.microscopynodes as micn
 
 ds = micn.open("experiment.ome.zarr")
 ```
@@ -157,8 +162,16 @@ ds = micn.load(model)  # Nucleus now has both volume and surface outputs.
 | [Projection](examples/projection.py) | A named grid crossing into a surface tree, then a named mesh attribute crossing into shading |
 | [Shading](examples/shading.py) | Edit controls, insert a node and replace a single shader output |
 | [Animation](examples/animation.py) | Use bpy for an orthographic camera and holder keyframes |
+| [Processed overlay](examples/processed.py) | Compare a noisy array with a NumPy or optional scikit-image filter |
+| [File graph](examples/file_graph.py) | Mask two generated TIFFs or provide your own files |
+| [Signed intensities](examples/intensity.py) | Set a neutral point on a diverging palette |
+| [RGB](examples/rgb.py) | Combine aligned grids with a shared white level |
+| [EM](examples/em.py) | Light a scattering volume with constant alpha |
+| [Measurements](examples/evaluated.py) | Measure projected signal by mesh island and frame the volume |
+| [Tracks](examples/tracks.py) | Play a time-dependent CSV curve mesh |
+| [Class layout](examples/classes.py) | Position four instances by class and rank |
 
-The array examples share a [synthetic specimen](examples/sample.py) with a binary nucleus and a signal crossing its boundary. No acquisition files are needed for those examples.
+[Sample](examples/sample.py) is the smallest generated two-channel image. The other scripts include their own data so they can be run independently.
 
 ## One loading path
 
@@ -196,7 +209,7 @@ A flat pair expands to stops `[(low, 0), (high, 1)]`. A list of pairs always des
 
 ```python
 import numpy as np
-import microscopynodes as micn
+import bl_ext.blender_org.microscopynodes as micn
 
 image = np.random.default_rng(42).random((8, 32, 32), dtype=np.float32)
 ds = micn.add_image(image, scale=(0.4, 0.1, 0.1), colormap="inferno")
@@ -230,7 +243,7 @@ File caches default to the last GUI option and require static resolution. Reject
 `micn.Source(...)` returns a `SourceModel` without creating Blender objects. Paths use `SourceModel.from_file` and preserve reader calibration. NumPy and Dask arrays use `SourceModel.from_array`. 2D, 3D and 5D arrays default to YX, ZYX and TCZYX. Specify `axes_order` for other layouts, such as `"czyx"` or `"tzyx"`. The channel index starts at zero.
 
 ```python
-from microscopynodes import Source
+from bl_ext.blender_org.microscopynodes import Source
 
 with ds.volume() as volume:
     dna = volume.import_grid(Source(path, channel=2))
@@ -334,7 +347,7 @@ Named grid → Attribute ┬→ contrast ramp → Color LUT ──┐
 
 ## Runtime integration path
 
-These are future implementation requirements. The prototype changes no registered classes, file readers or Blender data.
+The GUI and Python API share the import pipeline. Blender owns the resulting graph and animation.
 
 1. **Prepare the model.** Keep GUI input parsing, validation messages, progress, cancellation and modal workers in the GUI. Both callers use the same validated `DatasetModel` and visualization defaults. Keep script loads synchronous. Separate GUI selection and reload-target side effects from shared construction.
 2. **Prepare data.** Reopenable sources use the existing file readers and workers. Anonymous arrays stay in the session and use in-process block reads or synchronous exports. A mixed modal export sends only reopenable sources to the worker. Source IDs associate the returned artifacts with the original channels.
@@ -343,15 +356,19 @@ These are future implementation requirements. The prototype changes no registere
 
 ## Validation
 
-Run these checks from this directory. The syntax and signature check uses Python 3.9+ and optionally checks the local nodebpy wheel. For type checking, use mypy, Pydantic 2 and the extension's pinned nodebpy. Include the repository root after the prototype stubs so the checker reads the native node declarations directly. Mypy targets Python 3.13. Missing third-party imports are treated as untyped. The five intentional mistakes in [check_types.py](check_types.py) each require a specific diagnostic. If one disappears, the unused-ignore check fails. No check evaluates Blender.
+Run these checks from this directory. The syntax and signature check uses Python 3.9+ and optionally checks the local nodebpy wheel. For type checking, use mypy, Pydantic 2 and the extension's pinned nodebpy. Include the repository root after the prototype stubs so the checker reads the native node declarations directly. Mypy targets Python 3.13. Missing third-party imports are treated as untyped. The five intentional mistakes in [check_types.py](check_types.py) each require a specific diagnostic. If one disappears, the unused-ignore check fails. These static checks run outside Blender.
 
 ```sh
 python3 check_contract.py
+MYPYPATH=../.. python3 -m mypy --python-version 3.13 --follow-imports=silent --ignore-missing-imports \
+    --warn-unused-ignores examples check_contract.py check_types.py
 MYPYPATH=stubs:../.. python3 -m mypy --python-version 3.13 --follow-imports=silent --ignore-missing-imports \
     --warn-unused-ignores stubs examples check_contract.py check_types.py
 ```
 
-### Acceptance scenarios for the future runtime
+The [installed check](check_installed.py) runs the complete scripts with no sibling imports or design stubs, checks public exports and renders the masking and projection examples. In a disposable Blender profile with the extension enabled in `user_default`, run `blender --background --python-exit-code 1 --python check_installed.py` from this directory. The [targeted example tests](../../tests/test_api_examples.py) also check evaluated Blender geometry.
+
+### Acceptance scenarios
 
 | Scenario | Expected observation |
 | --- | --- |

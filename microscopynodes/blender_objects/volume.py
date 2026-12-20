@@ -15,7 +15,8 @@ from ..nodes.geometry import ActiveGridPositions
 from ..nodes import shader as ms
 
 
-class VolumeObject(_GridImport, ChannelObject):
+class VolumeObject(_GridImport, ChannelObject[VolumeChannel]):
+    _channel_type = VolumeChannel
     min_type = min_keys.VOLUME
     shader_y_step = 750
     gn_frame_label = "Volume"

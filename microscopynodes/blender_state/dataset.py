@@ -4,6 +4,7 @@ from types import MappingProxyType
 
 import bpy
 
+from ..blender_objects.holder import Holder
 from ..blender_objects.labelmask import LabelmaskObject
 from ..blender_objects.surface import SurfaceObject
 from ..blender_objects.volume import VolumeObject
@@ -27,7 +28,7 @@ class Dataset:
                  holder=None, dataset_model=None, scene=None, _defer=False):
         self.scene = scene if isinstance(scene, Scene) else Scene(scene=scene)
         self.model: DatasetModel | None = None
-        self.holder = None
+        self.holder: Holder | None = None
         if holder is not None:
             from ..handle_blender_structs.dependent_props import valid_reload_object
 

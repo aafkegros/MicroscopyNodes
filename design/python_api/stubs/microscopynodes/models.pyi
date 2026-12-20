@@ -169,3 +169,9 @@ class DatasetModel(BaseModel):
     ) -> DatasetModel:
         """Configure integer label data for labelmask meshes."""
         ...
+
+class SceneModel(BaseModel):
+    output_scale: float
+    import_transform: tuple[float, float, float]
+    def __init__(self, *, output_scale: float | str,
+                 import_transform: str | tuple[float, float, float] = ...) -> None: ...

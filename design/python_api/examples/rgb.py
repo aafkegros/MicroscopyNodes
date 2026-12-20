@@ -1,7 +1,11 @@
 """Combine three linear intensity grids in one live shader branch."""
+import numpy as np
 from nodebpy import TreeBuilder, shader as s
 
-from intensity import unit_display_range
+# Blender Scripting workspace, installed from extensions.blender.org
+import bl_ext.blender_org.microscopynodes as micn
+# Python with a local checkout (use this import instead)
+# import microscopynodes as micn
 
 
 def mix_rgb(red, green, blue):
@@ -32,3 +36,40 @@ def shade_rgb(red, green, blue):
         branch.color = mix_rgb(r / .9999, g / .9999, b / .9999)
         branch.alpha = s.Math.maximum(s.Math.maximum(r, g).o.value, b).o.value * 10
     green.visible = blue.visible = False
+
+
+def linear_rgb(image: np.ndarray, *, white: float, srgb: bool) -> np.ndarray:
+    """Convert YXC or ZYXC to channel-first linear light with one white level."""
+    if image.ndim not in (3, 4) or image.shape[-1] != 3 or not 0 < white < np.inf:
+        raise ValueError("Expected RGB with a positive finite white level")
+    values = np.asarray(image, dtype=np.float32) / white
+    if not np.isfinite(values).all() or np.any((values < 0) | (values > 1)):
+        raise ValueError("Samples outside the declared range")
+    if srgb:
+        values = np.where(values <= 0.04045, values / 12.92, ((values + 0.055) / 1.055) ** 2.4)
+    return np.moveaxis(values, -1, 0)
+
+
+def unit_display_range(channel):
+    """Keep a static float image prepared in [0, 1] on a common display scale.
+
+    Apply after loading each source, and again after data reload. The importer
+    divided these values by the source peak before building its grid.
+    """
+    inputs = channel.import_node.inputs
+    peak = inputs["Original Maximum"].default_value
+    if not 0.0001 <= peak <= 1:
+        raise ValueError("Expected a static unit image with a representable reciprocal peak")
+    inputs["VDB Minimum"].default_value = 0.
+    inputs["VDB Maximum"].default_value = 1. / peak
+    inputs["Normalized"].default_value = True
+
+
+if __name__ == "__main__":
+    # Three overlapping fluorescent spots, encoded here with one white level.
+    z, y, x = np.ogrid[-10:11, -32:33, -32:33]
+    image = np.stack([np.exp(-((x - dx)**2 + (y - dy)**2 + (2*z)**2) / 180)
+                      for dx, dy in [(-10, -5), (10, -5), (0, 10)]], axis=-1)
+    planes = linear_rgb(image, white=1., srgb=False)
+    ds = micn.add_image(planes, channel_axis=0, channel_names=["Red", "Green", "Blue"])
+    shade_rgb(*ds.volume.bundle.values())

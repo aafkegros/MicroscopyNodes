@@ -156,13 +156,13 @@ def test_gui_empty_channel(sources):
 
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
-def test_display_samples(sources, tmp_path, storage, monkeypatch):
-    from pathlib import Path
+def test_display_samples(example, tmp_path, storage):
     from nodebpy import TreeBuilder
 
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "design/python_api/examples"))
-    from intensity import diverging, linear_rgb, unit_display_range
-    from rgb import shade_rgb
+    intensity = example("intensity", main=False)
+    colors = example("rgb", main=False)
+    diverging, unit_display_range = intensity["diverging"], intensity["unit_display_range"]
+    linear_rgb, shade_rgb = colors["linear_rgb"], colors["shade_rgb"]
 
     signed, _, stops = diverging(np.array([-2, 0, 1, 6]), color_range=(-1, 3))
     rgb = linear_rgb(np.array([[[0, 0, 0], [255, 64, 0], [64, 32, 0], [0, 0, 0]]]),
@@ -199,12 +199,8 @@ def test_display_samples(sources, tmp_path, storage, monkeypatch):
         np.testing.assert_allclose(sampled, row * .9999, atol=1e-5, err_msg=name)
 
 
-def test_em_preset(sources, monkeypatch):
-    from pathlib import Path
-
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "design/python_api/examples"))
-    from em import open_em
-
+def test_em_preset(sources, example):
+    open_em = example("em", main=False)["open_em"]
     ds = open_em(str(sources[0]), density=.5)
     shader = next(iter(ds.volume.bundle.values())).shader
     assert shader.alpha_mode == "Constant Alpha"

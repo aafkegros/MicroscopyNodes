@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import bpy
 import microscopynodes
@@ -5,6 +7,20 @@ import shutil, os
 import gc, time
 
 microscopynodes._test_register()
+
+@pytest.fixture
+def example(sources):
+    """Run a standalone Blender example with the checkout import selected."""
+    def run(name, *, main=True):
+        script = Path(__file__).parents[1] / "design/python_api/examples" / f"{name}.py"
+        code = script.read_text().replace("import bl_ext.blender_org.microscopynodes as micn",
+                                         "import microscopynodes as micn")
+        namespace = {"__name__": "__main__" if main else name}
+        exec(compile(code, script.name, "exec"), namespace)
+        return namespace
+
+    return run
+
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session, exitstatus):

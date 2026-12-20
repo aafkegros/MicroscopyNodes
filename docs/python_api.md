@@ -1,0 +1,90 @@
+# Python API
+
+These examples use the **4.0 development API**. Enable Microscopy Nodes and switch to Blender’s **Scripting** workspace.
+
+### If the Text Editor fills the window
+
+Automatic RAM culling follows the largest 3D Viewport in the same Blender window. When no viewport is visible, streaming continues across the full dataset extent within the RAM budget. Culling resumes automatically when a viewport returns. Dynamic resolution can drop to fit the larger view. If a fixed level exceeds the budget, the grid clears until it fits again.
+
+The optional Slice Cube still limits reads. Final renders use the active camera. File-backed imports do not need a viewport.
+
+## Run your first example
+
+Start in an empty scene. In the Text Editor, choose **New**, paste a complete example and press **Alt P** with the pointer over the editor. You can also use **Text → Open** with any of the example files. Each run creates new objects. Use **Home** in the 3D Viewport to frame the scene and switch to rendered shading to see volume colors.
+
+This script generates a small two-channel image. Replace the call to `specimen()` with your own NumPy or Dask array when ready.
+
+```python
+--8<-- "design/python_api/examples/sample.py"
+```
+
+The examples use `import bl_ext.blender_org.microscopynodes as micn` for installations from extensions.blender.org. If you installed a ZIP in Blender’s default local repository, replace `blender_org` with `user_default`. For Python with a local checkout, switch to the commented `import microscopynodes as micn` line. Use only one import.
+
+## From the GUI to Python
+
+The panel and Python API share the file readers, data preparation, scene builders and shader controls. The snippets below assume you have already imported `micn`.
+
+| In Blender | In Python |
+| --- | --- |
+| Select a file and inspect the channels | `model = micn.DatasetModel.from_file(path)` |
+| Select a representation | `model.channels[0].viz.surface = True` |
+| Import with those settings | `ds = micn.load(model)` |
+| Open a file with defaults | `ds = micn.open(path)` |
+| Select a fixed resolution in RAM | `micn.open(path, cache_option="IN_RAM", resolution=0)` |
+| Stream different resolutions | `micn.open(path, cache_option="IN_RAM", resolution="dynamic")` |
+| Export files to a folder | `micn.open(path, cache_option="PATH", cache_path=folder)` |
+| Inspect the volume’s Channel Bundle | `list(ds.volume.bundle)` |
+| Hide a shader contribution while retaining its grid | `ds.volume.bundle["Signal"].visible = False` |
+| Edit its contrast ramp | `ds.volume.bundle["Signal"].shader.contrast_limits = (.1, .9)` |
+| Open the underlying material tree | `ds.volume.material.node_tree` |
+| Update Data only | `ds.set_state(model, update_data=True, update_settings=False)` |
+| Update Settings only | `ds.set_state(model, update_data=False, update_settings=True)` |
+
+**Update Data** refreshes source bindings and preserves styling. **Update Settings** reapplies the requested managed controls even when the panel values have not changed. A manual palette edit can therefore be overwritten. Custom shader links and derived outputs stay in the graph.
+
+### Work on a GUI import
+
+Select the dataset holder in the Outliner. In the same script as the import, use the following lines to change the first volume’s palette.
+
+```python
+import bpy
+
+ds = micn.Dataset.from_holder(bpy.context.active_object)
+if ds.volume.exists and ds.volume.bundle:
+    first = next(iter(ds.volume.bundle.values()))
+    first.shader.colormap = "inferno"
+    print(first.name, first.shader.slot, first.shader.frame)
+```
+
+Blender owns object placement, channel names, links, material slots and keyframes. A holder attachment reads those objects directly. It has no original input model, so `ds.sources` is empty. Keep the handle returned by a load when you need the original sources for later imports. After reopening a project, attach again. Anonymous arrays need a live Python session or a persistent export for future data reads.
+
+## Prepare an array
+
+Use `micn.add_image(data)` for scalar images and `micn.add_labels(labels)` for integer labels. Label meshes use file storage. The defaults for 2D, 3D and 5D arrays are YX, ZYX and TCZYX. For 4D data specify `axes_order="tzyx"` for time or `channel_axis=0` for CZYX.
+
+Native `pixel_size` uses XYZ order. The image adapter takes `scale` and `translate` in spatial array order, skipping time and channel axes. These two calls give the same spacing for a CZYX array.
+
+```python
+native = micn.DatasetModel.from_array(data, axes_order="czyx", pixel_size=(.1, .1, .4))
+adapted = micn.DatasetModel.from_image(data, channel_axis=0, scale=(.4, .1, .1))
+```
+
+Use `micn.load(model, visualize=False)` to prepare a holder and source configuration before publishing any outputs. For a blank scene start with `micn.Dataset()`. The [complete examples](python_examples.md) cover both workflows.
+
+## Edit a live graph
+
+A source supplies data. A channel publishes a grid or mesh in a representation’s bundle. One source can feed several outputs. This example assumes a dataset opened with `visualize=False` and a source named Signal.
+
+```python
+with ds.volume() as volume:
+    source = volume.import_grid(ds.sources["Signal"])
+    channel = volume.add_channel("Signal", grid=source.o.grid)
+
+channel.shader.opacity = .7
+with channel.shader.edit() as branch:
+    branch.contrast_input = branch.intensity ** 2
+```
+
+Use `replace_channel` to change geometry while retaining the channel’s identity and shader. Use `target.shader.apply(channel.shader.copy())` to copy managed settings between compatible branches. Each representation shares one material. Direct bpy edits are live, and a copied style is independent of later edits.
+
+The package ships inline type information via `py.typed`. See [complete scripts](python_examples.md) for nodebpy editing and [Python node groups](node_reference.md) for typed sockets.

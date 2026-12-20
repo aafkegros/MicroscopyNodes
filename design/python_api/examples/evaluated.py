@@ -1,9 +1,12 @@
 """Read evaluated Blender geometry without relying on the import model."""
+import bpy
+import numpy as np
 from collections import defaultdict
 
-import bpy
-import microscopynodes as micn
-import numpy as np
+# Blender Scripting workspace, installed from extensions.blender.org
+import bl_ext.blender_org.microscopynodes as micn
+# Python with a local checkout (use this import instead)
+# import microscopynodes as micn
 
 
 def object_means(obj: bpy.types.Object, *, ids: str = "oid", signal: str = "signal_mean"):
@@ -62,3 +65,31 @@ def frame_volume(ds: micn.Dataset) -> bpy.types.Object:
     obj.hide_render = True
     obj.hide_set(True)
     return camera
+
+
+if __name__ == "__main__":
+    from nodebpy import geometry as g
+
+    # Two disconnected surfaces with different signal intensities.
+    z, y, x = np.ogrid[-12:13, -20:21, -32:33]
+    cells = (np.abs(x) - 14)**2 + y**2 + z**2 < 100
+    signal = np.where(cells, np.where(x < 0, .35, 1.), 0.)
+    model = micn.DatasetModel.from_image(np.stack([cells, signal]).astype("float32"),
+                                         channel_axis=0, channel_names=["Cells", "Signal"])
+    model.channels[0].viz.surface = True
+    model.channels[0].viz.volume = False
+    ds = micn.load(model)
+    assert ds.holder is not None
+    with ds.surface() as surface:
+        projected = micn.nodes.geometry.ProjectGridToMesh(
+            grid=surface.read_grid(ds.volume.bundle["Signal"]), mesh=surface.bundle["Cells"].mesh,
+            holder=ds.holder.object, name="signal_mean", distance=2., samples=8, direction="Both",
+        )
+        identified = g.StoreNamedAttribute.point.integer(
+            geometry=projected.o.mesh, name="oid", value=g.MeshIsland().o.island_index,
+        )
+        surface.replace_channel("Cells", mesh=identified.o.geometry)
+    bpy.context.view_layer.update()
+    means = object_means(ds.surface.object)
+    print("Mean projected signal by mesh island", means)
+    camera = frame_volume(ds)

@@ -30,6 +30,13 @@ if TYPE_CHECKING:
     assert_type(micn.Source("example.zarr", channel=2), micn.SourceModel)
     source = ds.sources["DNA"]
     output = ds.volume.bundle["DNA"]
+    assert_type(output, micn.VolumeChannel)
+    assert_type(output.shader, micn.VolumeBranch)
+    assert_type(ds.surface.bundle["DNA"].shader, micn.MeshBranch)
+    assert_type(ds.labelmask.bundle["Labels"], micn.MeshChannel)
+    with output.shader.edit() as branch:
+        assert_type(branch.intensity, FloatSocket)
+        assert_type(branch.output, ShaderSocket)
 
     with ds.volume.edit() as volume:
         assert_type(volume, micn.Volume)

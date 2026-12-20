@@ -136,6 +136,8 @@ Use the [shared shader group classes](node_rewrite.md#3-convert-the-shader-group
 
 ### 7. Release and document
 
+The local development package includes inline types and the [GUI and Python guide](../../docs/python_api.md). Each [complete example](examples/) runs as a standalone Blender text block. The [installed extension check](check_installed.py) and [example tests](../../tests/test_api_examples.py) verify the local build. Publication and the full test suite are separate release steps.
+
 - Run the existing pytest suite and new integration cases with the project's pinned Blender Python environment. Run every prototype example against the installed extension without the design stub path. Exercise modal cancel/retry and undo/redo interactively, plus a background render of the masking and projection scenes.
 - Verify package exports in both development and installed extension namespaces. Compare runtime signatures and node sockets with the design checks. Publish typed public modules, example-based API docs and a GUI-to-Python guide. Remove superseded construction paths once parity passes.
 

@@ -1,7 +1,9 @@
-"""Public scripting entry points for the registered Blender extension."""
+"""Public scripting API shared by development and installed extension imports."""
 from .api import Source, add_image, add_labels, load, open
-from ..data_model import Contrast, PerChannel
-from ..blender_state import Dataset
+from ..data_model import (
+    ChannelDataModel, ChannelVizModel, Contrast, DatasetModel, PerChannel, SceneModel, SourceModel,
+)
+from ..blender_state import Dataset, Scene
 from ..blender_objects.base import MeshChannelObject as MeshRepresentation
 from ..blender_objects.channels import MeshChannel, VolumeChannel
 from ..blender_objects.labelmask import LabelmaskObject as Labelmask
@@ -10,6 +12,9 @@ from ..blender_objects.volume import VolumeObject as Volume
 from ..blender_objects.styles import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 __all__ = [
-    "add_image", "add_labels", "Contrast", "PerChannel", "Source", "load", "open", "Dataset", "MeshChannel", "MeshRepresentation", "Volume", "VolumeChannel",
-    "MeshBranch", "VolumeBranch", "MeshShader", "VolumeShader", "Surface", "Labelmask",
+    "Source", "add_image", "add_labels", "load", "open",
+    "ChannelDataModel", "ChannelVizModel", "Contrast", "DatasetModel", "PerChannel",
+    "SceneModel", "SourceModel", "Dataset", "Scene", "Labelmask", "Surface", "Volume",
+    "MeshRepresentation", "MeshChannel", "VolumeChannel", "MeshBranch", "VolumeBranch",
+    "MeshShader", "VolumeShader",
 ]

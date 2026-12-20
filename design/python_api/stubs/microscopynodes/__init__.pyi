@@ -5,7 +5,7 @@ from . import nodes as nodes
 from .models import (
     ChannelDataModel as ChannelDataModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,
-    Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path, PixelSize, Resolution,
+    SceneModel as SceneModel, Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path, PixelSize, Resolution,
 )
 from .scene import (
     Scene as Scene, Dataset as Dataset, Volume as Volume, VolumeChannel as VolumeChannel,

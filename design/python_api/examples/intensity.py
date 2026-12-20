@@ -1,5 +1,10 @@
-"""NumPy preparation for signed data, processed overlays and linear RGB."""
+"""Map signed data onto a diverging palette, with zero at the neutral color."""
 import numpy as np
+
+# Blender Scripting workspace, installed from extensions.blender.org
+import bl_ext.blender_org.microscopynodes as micn
+# Python with a local checkout (use this import instead)
+# import microscopynodes as micn
 
 
 def diverging(data: np.ndarray, *, data_range: tuple[float, float] | None = None,
@@ -25,38 +30,6 @@ def diverging(data: np.ndarray, *, data_range: tuple[float, float] | None = None
     return display, (lo, hi), stops
 
 
-def raw_and_smoothed(image: np.ndarray) -> np.ndarray:
-    """Optional scikit-image step, ZYX with voxel spacing 0.4, 0.1, 0.1 µm."""
-    from skimage.filters import gaussian
-
-    if image.ndim != 3:
-        raise ValueError("Expected ZYX")
-    smooth = gaussian(image, sigma=(0.5, 2, 2), preserve_range=True)
-    return np.stack([image, smooth]).astype("float32")
-
-
-def linear_rgb(image: np.ndarray, *, white: float, srgb: bool) -> np.ndarray:
-    """Convert YXC or ZYXC to channel-first linear light with one white level."""
-    if image.ndim not in (3, 4) or image.shape[-1] != 3 or not 0 < white < np.inf:
-        raise ValueError("Expected RGB with a positive finite white level")
-    values = np.asarray(image, dtype=np.float32) / white
-    if not np.isfinite(values).all() or np.any((values < 0) | (values > 1)):
-        raise ValueError("Samples outside the declared range")
-    if srgb:
-        values = np.where(values <= 0.04045, values / 12.92, ((values + 0.055) / 1.055) ** 2.4)
-    return np.moveaxis(values, -1, 0)
-
-
-if __name__ == "__main__":
-    display, bounds, stops = diverging(
-        np.array([-2, 0, 6]), data_range=(-2, 6), color_range=(-1, 3),
-    )
-    np.testing.assert_allclose(display, [0, 0.25, 1])
-    assert stops == [(0.125, 0.0), (0.25, 0.5), (0.625, 1.0)]
-    rgb = linear_rgb(np.array([[[255, 64, 0]]]), white=255, srgb=False)
-    np.testing.assert_allclose(rgb[:, 0, 0], [1, 64 / 255, 0])
-
-
 def unit_display_range(channel):
     """Keep a static float image prepared in [0, 1] on a common display scale.
 
@@ -70,3 +43,14 @@ def unit_display_range(channel):
     inputs["VDB Minimum"].default_value = 0.
     inputs["VDB Maximum"].default_value = 1. / peak
     inputs["Normalized"].default_value = True
+
+
+if __name__ == "__main__":
+    z, y, x = np.ogrid[-10:11, -32:33, -32:33]
+    raw = x * np.exp(-(x**2 + y**2 + (2*z)**2) / 200)
+    display, bounds, stops = diverging(raw, color_range=(-3., 3.))
+    ds = micn.add_image(display, colormap="matplotlib:coolwarm",
+                        contrast_limits=[(x * .9999, y) for x, y in stops])
+    channel = next(iter(ds.volume.bundle.values()))
+    unit_display_range(channel)
+    print("Physical range", bounds)
