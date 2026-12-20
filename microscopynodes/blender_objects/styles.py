@@ -55,7 +55,7 @@ class _Branch:
     def __init__(self, channel):
         self._channel = channel
 
-    def apply_defaults(self, shader: MeshShader | VolumeShader):
+    def _apply_palette(self, shader: MeshShader | VolumeShader):
         """Reapply panel settings, skipping controls removed from a custom graph."""
         with suppress(KeyError):
             self.attribute.attribute_name = self.attribute.label = self._channel.name
@@ -124,7 +124,7 @@ class _Branch:
 
 class VolumeBranch(_Branch):
     def apply_defaults(self, shader: VolumeShader):
-        super().apply_defaults(shader)
+        self._apply_palette(shader)
         for name in ("contrast_limits", "opacity", "emission"):
             value = getattr(shader, name)
             if value is not None:
@@ -214,7 +214,7 @@ class VolumeBranch(_Branch):
 
 class MeshBranch(_Branch):
     def apply_defaults(self, shader: MeshShader):
-        super().apply_defaults(shader)
+        self._apply_palette(shader)
         with suppress(KeyError):
             strength = self.principled.inputs["Emission Strength"]
             if strength.default_value in (0., .5):
