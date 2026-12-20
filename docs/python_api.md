@@ -119,7 +119,7 @@ The default shader uses the native color for the new channel’s position in the
 
 The editor prepares new imports together on successful exit. Only bound import nodes appear in `ds.sources`. To reuse a binding later, pass `ds.sources["Signal"]` to `surface.import_grid` or `volume.import_grid`.
 
-To add an empty channel, call `volume.add_channel("Spare")` inside the edit block. This is the same operation as **Add Empty Channel** in Blender. It creates a shader and connects a reroute to the named input on Channel Bundle. Wire a grid into the reroute in Blender or use `volume.replace_channel("Spare", grid=channel.grid)` in Python. Omit `mesh=` for an empty surface or label mask channel.
+In scripts, `add_channel()` requires `grid=` for volumes or `mesh=` for surfaces and label masks. In Blender, **Add Empty Channel** creates a shader and a named bundle input that you can connect later in Geometry Nodes or with `replace_channel()`.
 
 Use `replace_channel` to change geometry while retaining the channel’s identity and shader. Use `target.shader.apply(channel.shader.copy())` to copy managed settings between compatible branches. Each representation shares one material. Direct bpy edits are live, and a copied style is independent of later edits.
 

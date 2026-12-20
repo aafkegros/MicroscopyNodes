@@ -74,13 +74,7 @@ class _EditSession:
     def replace(self, name, value, shader):
         socket = self.obj._channel_socket(value, shader)
         entry = self.obj.bundle[name]
-        target = entry._input
-        anchor = target.links[0].from_node if target.is_linked else None
-        self.node_tree.links.new(socket, target)
-        if (anchor and anchor.type == "REROUTE" and anchor.name == f"CHANNEL_INPUT_{target.identifier}"
-                and not anchor.inputs[0].is_linked
-                and not anchor.outputs[0].is_linked):
-            self.node_tree.nodes.remove(anchor)
+        self.node_tree.links.new(socket, entry._input)
         if shader is not None:
             entry.shader.apply(shader)
         return entry

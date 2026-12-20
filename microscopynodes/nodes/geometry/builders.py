@@ -146,13 +146,6 @@ def add_bundle_input(tree: bpy.types.GeometryNodeTree, name: str, socket: bpy.ty
     combine = tree.nodes["Channel Bundle"]
     item = combine.bundle_items.new("FLOAT" if grid else "GEOMETRY", name)
     target = combine.inputs[item.name]
-    if socket is None:
-        # Give an empty channel a visible connection point in the node editor.
-        anchor = tree.nodes.new("NodeReroute")
-        anchor.name = f"CHANNEL_INPUT_{target.identifier}"
-        anchor.label = name
-        anchor.parent = combine.parent
-        anchor.location = (combine.location.x - 180, combine.location.y - 36 * len(combine.bundle_items))
-        socket = anchor.outputs[0]
-    tree.links.new(socket, target)
+    if socket is not None:
+        tree.links.new(socket, target)
     return target

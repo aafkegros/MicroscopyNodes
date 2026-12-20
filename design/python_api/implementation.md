@@ -63,7 +63,7 @@ The GUI and convenience loaders choose the default visualizations. `build_reques
 
 `ImportBatch` groups these requests for one worker message or RAM read. It shares the storage policy and bounds calculation with the public model. Each source’s `products` mapping starts with empty constructors and metadata, then preparation fills the requested entries. The file worker can return those entries without replacing the original lazy arrays. RAM keeps a single buffer per imported source.
 
-`apply_import` passes the batch and display settings separately to `Dataset.update_dataset`. Default recipes, the Add Empty Channel operator and scripts all call `add_channel()`. Default recipes supply the prepared intensity range, histogram or label count and associate the import with the resulting Blender bundle socket. Scripts choose which sockets to add independently of source binding. The default color follows the new channel’s position in the bundle, including after shader rewiring.
+`apply_import` passes the batch and display settings separately to `Dataset.update_dataset`. Default recipes and scripts call `add_channel()` with a grid or mesh. The GUI’s Add Empty Channel operator calls the shared private `_add_channel()` helper directly to create an unlinked bundle input and its shader. Default recipes supply the prepared intensity range, histogram or label count and associate the import with the resulting Blender bundle socket. Scripts choose which sockets to add independently of source binding. The default color follows the new channel’s position in the bundle, including after shader rewiring.
 
 ### Channel controls
 

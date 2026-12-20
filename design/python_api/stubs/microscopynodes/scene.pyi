@@ -117,7 +117,7 @@ class _GridImport:
 class Volume(_Representation, _GridImport):
     bundle: Mapping[str, VolumeChannel]
     def add_channel(
-        self, name: str, *, grid: FloatSocketGrid | None = None,
+        self, name: str, *, grid: FloatSocketGrid,
         shader: VolumeShader | None = None,
     ) -> VolumeChannel: ...
     def replace_channel(
@@ -129,7 +129,7 @@ class Volume(_Representation, _GridImport):
 class MeshRepresentation(_Representation):
     bundle: Mapping[str, MeshChannel]
     def add_channel(
-        self, name: str, *, mesh: GeometrySocket | None = None,
+        self, name: str, *, mesh: GeometrySocket,
         shader: MeshShader | None = None,
     ) -> MeshChannel: ...
     def replace_channel(

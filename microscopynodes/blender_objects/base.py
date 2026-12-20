@@ -424,13 +424,11 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
     def _from_import(self, viz, socket, defaults):
         raise NotImplementedError
 
-    def _channel_socket(self, value, shader, *, allow_empty=False):
+    def _channel_socket(self, value, shader):
         volume = self.min_type == min_keys.VOLUME
         expected = FloatSocketGrid if volume else GeometrySocket
         if shader is not None and not isinstance(shader, VolumeShader if volume else MeshShader):
             raise TypeError("Shader settings must match the representation")
-        if value is None and allow_empty:
-            return None
         if not isinstance(value, expected):
             raise TypeError(f"Expected a nodebpy {expected.__name__}")
         socket = value.socket
@@ -449,12 +447,12 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
             upstream.extend(link.from_node for inp in node.inputs for link in inp.links)
         return socket
 
-    def _add_channel(self, name: str, value: FloatSocketGrid | GeometrySocket | None,
-                     shader: VolumeShader | MeshShader | None, defaults: _BranchDefaults | None) -> _ChannelT:
-        """Create a named bundle input and its corresponding material branch."""
+    def _add_channel(self, name: str, socket: bpy.types.NodeSocket | None,
+                     shader: VolumeShader | MeshShader | None = None,
+                     defaults: _BranchDefaults | None = None) -> _ChannelT:
+        """Create a bundle input and shader. Only the GUI passes an unlinked input."""
         if defaults is None and self.dataset is not None and self._session is None:
             raise RuntimeError(f"Use 'with ds.{self.min_type.name.lower()}()' to edit this graph")
-        socket = self._channel_socket(value, shader, allow_empty=True)
         if not name or not name.strip():
             raise ValueError("A channel needs a name")
         bundle = self.bundle
@@ -539,10 +537,10 @@ class ChannelObject(MiNObject, Generic[_ChannelT]):
 class MeshChannelObject(ChannelObject[MeshChannel]):
     _channel_type = MeshChannel
 
-    def add_channel(self, name: str, *, mesh: GeometrySocket | None = None,
+    def add_channel(self, name: str, *, mesh: GeometrySocket,
                     shader: MeshShader | None = None, _defaults: _BranchDefaults | None = None) -> MeshChannel:
-        """Add a mesh and shader to this bundle. Omit mesh for an empty channel."""
-        return self._add_channel(name, mesh, shader, _defaults)
+        """Add a mesh and shader to this bundle."""
+        return self._add_channel(name, self._channel_socket(mesh, shader), shader, _defaults)
 
     def replace_channel(self, name: str, *, mesh: GeometrySocket,
                         shader: MeshShader | None = None) -> MeshChannel:

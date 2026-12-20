@@ -15,10 +15,10 @@ class VolumeObject(_GridImport, ChannelObject[VolumeChannel]):
     gn_frame_label = "Volume"
     frame_color = (0.506, 0.537, 0.663)
 
-    def add_channel(self, name: str, *, grid: FloatSocketGrid | None = None,
+    def add_channel(self, name: str, *, grid: FloatSocketGrid,
                     shader: VolumeShader | None = None, _defaults: _BranchDefaults | None = None) -> VolumeChannel:
-        """Add a grid and shader to this bundle. Omit grid for an empty channel."""
-        return self._add_channel(name, grid, shader, _defaults)
+        """Add a grid and shader to this bundle."""
+        return self._add_channel(name, self._channel_socket(grid, shader), shader, _defaults)
 
     def _from_import(self, viz, socket, defaults):
         return self.add_channel(viz.name, grid=FloatSocketGrid(socket), shader=viz.volume_shader,

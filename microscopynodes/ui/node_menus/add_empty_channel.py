@@ -45,5 +45,5 @@ class MIN_OT_Add_Empty_Channel(Operator):
         index = len(channels)
         while f"Channel {index}" in channels:
             index += 1
-        min_object.add_channel(f"Channel {index}")
+        min_object._add_channel(f"Channel {index}", socket=None)
         return {"FINISHED"}

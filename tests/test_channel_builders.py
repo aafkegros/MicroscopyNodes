@@ -98,28 +98,24 @@ def test_label_mask_slicing_keeps_object_colors(sources):
 
 
 @pytest.mark.parametrize("kind", ["volume", "surface", "labelmask"])
-def test_empty_channel_is_wired_into_live_bundle(sources, kind):
-    from nodebpy import geometry as g
-
+def test_only_gui_can_add_empty_channel(sources, kind):
     ds = micn.Dataset()
     with getattr(ds, kind)() as obj:
-        channel = obj.add_channel("Spare")
-        target = obj.node_tree.nodes["Channel Bundle"].inputs["Spare"]
-        link = target.links[0]
-        anchor = link.from_node
-        assert link.is_valid and anchor.type == "REROUTE"
-        assert not anchor.inputs[0].is_linked and channel.source_id is None
-        assert channel.shader.frame["_MiN_bundle_socket"] == target.identifier
-        assert channel.shader.slot == 0
-        frame = channel.shader.frame
-        if kind == "volume":
-            socket = obj.import_grid(micn.Source(sources[0])).o.grid
-        else:
-            socket = g.Cube().o.mesh
-        obj.node_tree.links.new(socket.socket, anchor.inputs[0])
+        argument = "grid" if kind == "volume" else "mesh"
+        with pytest.raises(TypeError, match=argument):
+            obj.add_channel("Spare")
+        with pytest.raises(TypeError, match="Expected a nodebpy"):
+            obj.add_channel("Spare", **{argument: None})
+        assert not obj.bundle
+        assert not any(s.is_linked for s in obj.material.node_tree.nodes["Add Shaders"].inputs)
 
+    bpy.context.view_layer.objects.active = obj.object
+    nodes = set(obj.node_tree.nodes)
+    assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}
+    assert set(obj.node_tree.nodes) == nodes
     attached = micn.Dataset.from_holder(ds.holder.object)
-    live = getattr(attached, kind).bundle["Spare"]
-    assert live.shader.frame == frame and live.identifier == channel.identifier
-    assert (live.grid if kind == "volume" else live.mesh).node == anchor
-    assert anchor.inputs[0].links[0].from_socket == socket.socket
+    channel = getattr(attached, kind).bundle["Channel 0"]
+    target = obj.node_tree.nodes["Channel Bundle"].inputs[channel.name]
+    assert not target.is_linked and channel.source_id is None
+    assert channel.shader.frame["_MiN_bundle_socket"] == target.identifier
+    assert channel.shader.slot == 0

@@ -335,7 +335,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 **Add a channel.** Default imports, the GUI and scripts use `add_channel()` to connect a named input to Channel Bundle and create its shader branch. Default recipes apply the configured slice mode first. Scripts choose the exact grid or mesh to connect.
 
-Calling `volume.add_channel("Spare")` without a grid works like **Add Empty Channel** in Blender. It connects a reroute to the named bundle input and creates the shader immediately. Wire a grid into the reroute in Blender or call `volume.replace_channel("Spare", grid=...)` inside an edit. The same applies to meshes on surface and labelmask objects.
+Scripts must supply `grid=` for volumes or `mesh=` for surfaces and label masks. Only the GUI’s **Add Empty Channel** operator creates a bundle input without a geometry link.
 
 Derived outputs require no dummy source, cache or histogram. A custom output starts with 0–1 ramps and the native color for its zero-based position in the bundle. Free shader slots and source indices do not affect that color. Pass `shader=` to override those settings. For script-created outputs, direct links and reroutes to a managed import identify the source. A processing node such as a mask can have several inputs, so its output has no inferred source.
 
