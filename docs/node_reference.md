@@ -24,7 +24,7 @@ In Blender's extension system, use the installed package path, for example
 - A constructor inserts a node into the active tree. Pass a compatible value or output socket. The signatures below show accepted types and defaults. An ellipsis leaves a socket at its group default.
 - Read inputs through `.i` and outputs through `.o`. For example, `split.o.inside_mask` and `split.o["Inside Mask"]` refer to the same socket. Grid inputs can report a float socket before a grid is connected.
 - Use `.node` to access the Blender instance. Use `mg.MaskGrid.create_group()` to retrieve or build its definition without inserting a node. Variants take the same key as their constructors, for example `ms.AddShaders.create_group(4)`.
-- For a managed dataset, use `volume.import_grid(source)` inside `with ds.volume() as volume`. It handles source preparation, calibration and streaming. Calling `mg.ImportMicroscopyVolume()` directly creates an unbound node.
+- For a managed dataset, use `volume.import_grid(path, channel=0)` or pass an array or `SourceModel` inside `with ds.volume() as volume`. It handles source preparation, calibration and streaming. Calling `mg.ImportMicroscopyVolume()` directly creates an unbound node.
 - Both microscopy import groups expose `.affine` on bound instances. Their **Affine** inputs store the first three matrix rows relative to the holder. For example, `.i.affine_xt.socket` is the X translation. The optional **Channel Affine Matrix** input composes an external transform with these values. See [calibration and shared updates](python_api.md#change-an-import-or-its-calibration).
 
 ## Geometry

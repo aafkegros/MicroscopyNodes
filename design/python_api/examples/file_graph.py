@@ -24,8 +24,8 @@ def specimen() -> np.ndarray:
 def masked_signal(image_path: str, mask_path: str) -> micn.Dataset:
     with micn.Dataset("Overlay").volume() as volume:
         ds = volume.dataset
-        signal = volume.import_grid(micn.Source(image_path, name="Signal"))
-        mask = volume.import_grid(micn.Source(mask_path, name="Mask"))
+        signal = volume.import_grid(image_path, name="Signal")
+        mask = volume.import_grid(mask_path, name="Mask")
         assert ds.holder is not None
         split = mg.MaskGrid(
             grid=signal.o.grid, with_="Grid", mask=mask.o.grid, holder=ds.holder.object,

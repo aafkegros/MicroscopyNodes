@@ -14,10 +14,10 @@ def test_named_volume_and_mesh(sources, storage):
     objects = ds.objects
     assert not objects
     with ds.volume("Fluorescence") as first:
-        a = first.import_grid(micn.Source(sources[0], name="DNA"))
+        a = first.import_grid(sources[0], name="DNA")
         dna = first.add_channel("Signal", grid=a.o.grid)
     with ds.volume("EM") as second:
-        b = second.import_grid(first.sources["DNA"])
+        b = second.import_grid(sources[0], name="DNA")
         em = second.add_channel("Signal", grid=b.o.grid, shader=micn.VolumeShader(emission=False))
     with ds.mesh("Annotations") as mesh:
         grid = mesh.read_grid(em)
@@ -33,8 +33,7 @@ def test_named_volume_and_mesh(sources, storage):
     if storage == "IN_RAM":
         stream = streams.stream_for_holder(ds.holder.object)
         stream.sync_imports()
-        assert len(stream.channels) == 1
-        assert set(stream.channels[0].nodes) == {a.node, b.node}
+        assert {node for channel in stream.channels for node in channel.nodes} == {a.node, b.node}
     with ds.volume("Fluorescence") as same:
         assert same.object == first.object
         same.add_channel("Copy", grid=same.bundle["Signal"].grid)
@@ -76,11 +75,11 @@ def test_mapping_follows_blender(sources):
 def test_named_imports_reserve_slots_and_keep_default_recipes_separate(sources):
     ds = micn.Dataset()
     with ds.volume("Volume detail") as custom:
-        imported = custom.import_grid(micn.Source(sources[0], name="A"))
+        imported = custom.import_grid(sources[0], name="A")
         channel = custom.add_channel("Raw", grid=imported.o.grid)
     channel.shader.opacity = .23
     attached = micn.Dataset.from_holder(ds.holder.object)
-    source = attached.add_channel(micn.Source(sources[1], name="B"))
+    source = attached.add_channel(micn.SourceModel.from_file(sources[1], name="B"))
     assert source.node["_MiN_source_id"] != custom.sources["A"].node["_MiN_source_id"]
     assert set(ds.volume.bundle) == {"B"}
     assert set(custom.bundle) == {"Raw"}
@@ -93,7 +92,7 @@ def test_named_reopen_and_reload(sources, tmp_path):
     model = micn.DatasetModel.from_file(sources[0], cache_option="PATH", cache_path=tmp_path)
     ds = micn.load(model)
     with ds.volume("EM") as custom:
-        imported = custom.import_grid(next(iter(ds.volume.sources.values())))
+        imported = custom.import_grid(model.channels[0].source)
         signal = custom.add_channel("Density", grid=imported.o.grid)
         signal.shader.opacity = .31
         imported.node.inputs["Include"].default_value = False
@@ -126,11 +125,11 @@ def test_named_reopen_and_reload(sources, tmp_path):
 def test_named_placement_and_gui_channel(sources):
     ds = micn.Dataset()
     with ds.volume("A") as first:
-        a = first.import_grid(micn.Source(sources[0], name="DNA"))
+        a = first.import_grid(sources[0], name="DNA")
         first.add_channel("DNA", grid=a.o.grid)
     translation = a.i.affine_xt.socket
     before = translation.default_value
-    source = micn.Source(sources[1], name="B")
+    source = micn.SourceModel.from_file(sources[1], name="B")
     source.affine[0][3] -= 50
     ds.add_channel(source)
     assert translation.default_value == pytest.approx(before + 50)
@@ -241,9 +240,9 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
 def test_sources_are_individual_tree_instances(sources):
     ds = micn.Dataset()
     with ds.volume("First") as first:
-        a = first.import_grid(micn.Source(sources[0], name="DNA"))
+        a = first.import_grid(sources[0], name="DNA")
     with ds.volume("Second") as second:
-        b = second.import_grid(first.sources["DNA"])
+        b = second.import_grid(sources[0], name="DNA")
     assert first.sources["DNA"].node == a.node
     assert second.sources["DNA"].node == b.node != a.node
     assert not ds.volume.sources
@@ -252,7 +251,7 @@ def test_sources_are_individual_tree_instances(sources):
     # A lookup targets exactly this tree, even when both labels are identical.
     live = micn.Dataset.from_holder(ds.holder.object).objects["Second"].sources
     target = live["DNA"]
-    assert target.update_source(micn.Source(sources[1], name="DNA")) is target
+    assert target.update_source(micn.SourceModel.from_file(sources[1], name="DNA")) is target
     assert live["DNA"].node == b.node and b.path == str(sources[1])
     assert first.sources["DNA"].path == str(sources[0])
     b.node.label = "Signal"

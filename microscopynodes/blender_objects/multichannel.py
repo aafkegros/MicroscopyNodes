@@ -1,9 +1,10 @@
 """One live Blender wrapper for grid and mesh channel bundles."""
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
+from os import PathLike
 from types import MappingProxyType
 from typing import Generic, Self, TypeVar, cast, overload
 
@@ -15,7 +16,7 @@ from databpy.errors import LinkedObjectError
 
 from ..blender_state.sources import Import, Sources
 from ..data_model import (
-    MeshShader, SourceModel, VolumeShader, default_colormap, unique_channel_name, validate_channel_name,
+    Affine, FilePath, Image, PixelSize, MeshShader, SourceModel, VolumeShader, default_colormap, unique_channel_name, validate_channel_name,
 )
 from ..handle_blender_structs.node_handling import (
     channel_frame,
@@ -290,9 +291,62 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         return geometry.create_import(self.node_tree, self._gn_frame(), name=ch.name,
                                       identifier=ch.identifier, mesh=mesh)
 
-    def import_grid(self, source: SourceModel | Import, *, name: str | None = None) -> ImportMicroscopyVolume:
-        """Bind a grid or reuse an existing Import Microscopy Volume instance."""
-        return self._editing.import_grid(source, name=name)
+    @overload
+    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume: ...
+
+    @overload
+    def import_grid(
+        self, source: FilePath, *, channel: int = 0, name: str | None = None,
+        axes_order: str | None = None, resolution: int | None = None,
+    ) -> ImportMicroscopyVolume: ...
+
+    @overload
+    def import_grid(
+        self, source: Image, *, channel: int = 0, name: str | None = None,
+        axes_order: str | None = None, pixel_size: PixelSize | None = None,
+        affine: Affine | None = None, scale: Sequence[float] | None = None,
+        translate: Sequence[float] | None = None, unit: str | float = "µm",
+    ) -> ImportMicroscopyVolume: ...
+
+    def import_grid(
+        self, source: SourceModel | FilePath | Image, *, channel: int | None = None,
+        name: str | None = None, axes_order: str | None = None, resolution: int | None = None,
+        pixel_size: PixelSize | None = None, affine: Affine | None = None,
+        scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
+        unit: str | float | None = None,
+    ) -> ImportMicroscopyVolume:
+        """Create a grid import for one zero-based channel. Reuse its output for multiple links.
+
+        Files use reader calibration. Arrays accept XYZ pixel_size or affine, or spatial
+        scale and translate in array order. A SourceModel already specifies these settings.
+        """
+        session = self._editing
+        calibrated = any(v is not None for v in (pixel_size, affine, scale, translate, unit))
+        if isinstance(source, SourceModel):
+            if calibrated or channel is not None or axes_order is not None or resolution is not None:
+                raise TypeError("Only name can override a configured SourceModel")
+            return session.import_grid(source, name)
+
+        if isinstance(source, Import):
+            raise TypeError("Pass a file, array or SourceModel. Use an existing import's .o.grid directly.")
+        index = 0 if channel is None else channel
+        if isinstance(source, (str, PathLike)):
+            if calibrated:
+                raise TypeError("File sources use the reader's calibration")
+            model = SourceModel.from_file(source, channel=index, axes_order=axes_order, resolution=resolution)
+        else:
+            if resolution is not None:
+                raise TypeError("resolution is only available for file sources")
+            if scale is not None or translate is not None:
+                from ..api.adapters import spatial_affine
+                from ..file_to_array.arrays import array_axes
+
+                if pixel_size is not None or affine is not None:
+                    raise ValueError("Use scale and translate separately from pixel_size or affine")
+                affine = spatial_affine(array_axes(source, axes_order), scale, translate)
+            model = SourceModel.from_array(source, channel=index, axes_order=axes_order,
+                                           pixel_size=pixel_size, affine=affine, unit="µm" if unit is None else unit)
+        return session.import_grid(model, name)
 
     @overload
     def add_channel(self: MultiChannelObject[VolumeChannel], name: str, *, grid: FloatSocketGrid,

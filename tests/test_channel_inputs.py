@@ -14,7 +14,7 @@ def _panels(obj):
 
 def test_scripted_inputs_follow_blender(sources):
     with micn.Dataset().surface() as surface:
-        source = surface.import_grid(micn.Source(sources[0]))
+        source = surface.import_grid(sources[0])
         mesher = g.GridToMesh(grid=source.o.grid, threshold=.3, adaptivity=.2)
         channel = surface.add_channel("Cells", mesh=mesher.o.mesh)
         controls = channel.inputs
@@ -65,7 +65,7 @@ def test_include_drives_ram_and_survives_reload(sources):
 
 
 def test_default_thresholds_keep_identifiers(sources, tmp_path):
-    model = micn.DatasetModel(channels=[micn.Source(path, name=path.stem) for path in sources],
+    model = micn.DatasetModel(channels=[micn.SourceModel.from_file(path, name=path.stem) for path in sources],
                               cache_option="PATH", cache_path=str(tmp_path))
     for recipe in model.channels:
         recipe.viz.surface = True
@@ -104,7 +104,7 @@ def test_default_thresholds_keep_identifiers(sources, tmp_path):
 def test_refuse_to_replace_other_links_or_animation(sources):
     ds = micn.Dataset()
     with ds.surface() as surface:
-        src = surface.import_grid(micn.Source(sources[0]))
+        src = surface.import_grid(sources[0])
         mesh = g.GridToMesh(grid=src.o.grid)
         channel = surface.add_channel("Cells", mesh=mesh.o.mesh)
         with pytest.raises(ValueError, match="input"):
@@ -121,7 +121,7 @@ def test_refuse_to_replace_other_links_or_animation(sources):
         with pytest.raises(ValueError, match="linked"):
             channel.expose_input("Other", mesh.i.adaptivity)
     with ds.volume() as volume:
-        other = volume.import_grid(micn.Source(sources[1]))
+        other = volume.import_grid(sources[1])
         with pytest.raises(ValueError, match="input"):
             channel.expose_input("Include", other.i.include)
     assert list(channel.inputs) == ["Detail"]
@@ -158,7 +158,7 @@ def test_legacy_threshold_is_read_in_place(sources):
     from microscopynodes.handle_blender_structs.node_handling import new_socket, group_input_output_for_socket
 
     ds = micn.Dataset()
-    source = ds.add_channel(micn.Source(sources[0], name="DNA"), viz=micn.ChannelVizModel(surface=True))
+    source = ds.add_channel(micn.SourceModel.from_file(sources[0], name="DNA"), viz=micn.ChannelVizModel(surface=True))
     channel = ds.surface.bundle["DNA"]
     channel.remove_input("Threshold")
     tree = ds.surface.node_tree

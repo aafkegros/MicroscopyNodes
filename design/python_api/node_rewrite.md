@@ -14,8 +14,8 @@ from nodebpy import geometry as g
 
 ds = micn.Dataset("Overlay")
 with ds.volume() as volume:
-    dna = volume.import_grid(micn.Source(path, channel=2, name="DNA"))
-    signal = volume.import_grid(micn.Source(path, channel=1, name="Signal"))
+    dna = volume.import_grid(path, channel=2, name="DNA")
+    signal = volume.import_grid(path, channel=1, name="Signal")
     masked = mg.MaskGrid(
         grid=signal.o.grid, with_="Grid", mask=dna.o.grid, holder=ds.holder.object,
     )
@@ -35,7 +35,7 @@ The imports also work as `micn.nodes.geometry.MaskGrid` and `micn.nodes.shader.M
 | --- | --- | --- |
 | Get or build the shared group definition | `mg.MaskGrid.create_group()` | A Blender node tree. No active editing context or group instance is required. |
 | Insert a node into an active tree | `mg.MaskGrid(grid=signal.o.grid, mask=dna.o.grid, with_="Grid")` | A new group instance with nodebpy inputs, outputs and access to the underlying `.node`. |
-| Wrap an existing instance | `volume.import_grid(source)` when the source is already bound | An `mg.ImportMicroscopyVolume` pointing to the existing Blender node. Its links and input values stay intact. |
+| Wrap an existing instance | `volume.sources["DNA"]` | An `mg.ImportMicroscopyVolume` pointing to the existing Blender node. Its links and input values stay intact. |
 
 Blender owns group definitions, instances, sockets, links, animation and material branches. Resolve these from the live tree. Do not introduce a Python registry of instances or a second copy of socket values.
 

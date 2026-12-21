@@ -126,7 +126,7 @@ def test_protected_legacy_transform(sources, monkeypatch, control):
     before = ds.holder.object.location.copy()
     bounds = ds.holder.dataset_intermediate_bbox.copy()
     for operation in (lambda: source.update_affine(np.eye(4)), lambda: ds.update(model),
-                      lambda: ds.add_channel(micn.Source(np.ones((4, 4, 4)), name="New"))):
+                      lambda: ds.add_channel(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="New"))):
         with pytest.raises(ValueError, match="animated|custom linked"):
             operation()
         assert source.node.inputs["Channel Affine Matrix"].links[0].from_node == helper
@@ -139,7 +139,7 @@ def test_instance_values_survive_history_and_save(sources, tmp_path):
     ds = micn.open(sources[0], cache_option="PATH", cache_path=tmp_path)
     name = ds.holder.object.name
     with ds.volume() as volume:
-        second = volume.import_grid(micn.Source(sources[0], name="Copy"))
+        second = volume.import_grid(sources[0], name="Copy")
     first = next(iter(ds.volume.sources.values()))
     assert first.node.node_tree == second.node.node_tree
     initial = first.affine
@@ -188,7 +188,7 @@ def test_legacy_and_panel_placement_after_origin_shift(sources, monkeypatch):
     external_matrix(monkeypatch, ds.volume, ImportMicroscopyVolume)
     np.testing.assert_allclose(world_bounds(), before, atol=1e-5)
     origin = ds.holder.dataset_intermediate_bbox[0].copy()
-    extra = micn.Source(np.ones((4, 4, 4)), name="New")
+    extra = micn.SourceModel.from_array(np.ones((4, 4, 4)), name="New")
     extra.affine[0][3] = -20.
     ds.add_channel(extra, viz=micn.ChannelVizModel(volume=False, surface=True))
     assert ds.holder.dataset_intermediate_bbox[0][0] < origin[0]

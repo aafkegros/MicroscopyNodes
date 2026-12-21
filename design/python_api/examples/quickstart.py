@@ -22,8 +22,7 @@ labels = micn.add_labels(image[0].astype("uint16"))
 # Build a volume directly and keep the dataset for later edits.
 with micn.Dataset().volume() as volume:
     overlay = volume.dataset
-    source = micn.Source(image[1], name="Signal")
-    signal = volume.import_grid(source)
+    signal = volume.import_grid(image[1], name="Signal")
     volume.add_channel(
         "Signal", grid=signal.o.grid,
         shader=micn.VolumeShader(colormap="inferno"),

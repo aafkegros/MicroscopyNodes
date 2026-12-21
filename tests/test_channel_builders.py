@@ -13,7 +13,7 @@ from .test_dataset_state import sources
 
 def test_surface_from_live_grid_keeps_downstream_links(sources):
     with micn.Dataset().surface() as surface:
-        raw = surface.import_grid(micn.Source(sources[0], name="DNA"))
+        raw = surface.import_grid(sources[0], name="DNA")
         node = raw.node
         key = node["_MiN_source_id"]
         anchor = geometry.slice_anchor(node, key, enabled=False)
@@ -96,7 +96,7 @@ def test_label_mask_slicing_keeps_object_colors(sources):
     with ds.labelmask() as obj:
         custom = obj.add_channel("Custom", mesh=g.Cube().o.mesh)
         assert not custom.shader.color_lut.inputs["Fac"].is_linked
-        with pytest.raises(ValueError, match="no volume grid"):
+        with pytest.raises(TypeError, match="array"):
             obj.import_grid(ds.labelmask.sources["Objects"])
     model.slice_cube_mode = "SHADER"
     ds.update(model, update_data=False)

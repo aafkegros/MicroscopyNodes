@@ -80,7 +80,7 @@ def test_reuse_renamed_import(sources):
     calibration = source.affine
     for handle in (ds, micn.Dataset.from_holder(ds.holder.object)):
         with handle.volume() as volume:
-            wrapped = volume.import_grid(source)
+            wrapped = volume.sources[raw.label]
             assert type(wrapped) is mg.ImportMicroscopyVolume
             assert wrapped.node == raw
             assert wrapped.node_tree == raw.node_tree
@@ -101,7 +101,7 @@ def test_reject_incompatible_import(sources):
     raw.node_tree = mg.MaskGrid.create_group()
     with pytest.raises(ValueError, match="Include"):
         with ds.volume() as volume:
-            volume.import_grid(source)
+            volume.sources[raw.label]
     assert raw.node_tree == mg.MaskGrid.create_group()
 
 

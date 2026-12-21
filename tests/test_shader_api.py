@@ -232,8 +232,8 @@ def test_explicit_viz_shaders(sources):
 
     ds = micn.Dataset()
     with ds.volume() as volume:
-        first = volume.import_grid(micn.Source(sources[0], name="DNA"))
-        second = volume.import_grid(micn.Source(sources[1], name="Signal"))
+        first = volume.import_grid(sources[0], name="DNA")
+        second = volume.import_grid(sources[1], name="Signal")
         output = volume.add_channel("Custom", grid=first.o.grid, shader=volume_style)
     assert output.source.node == ds.volume.sources["DNA"].node
     assert output.shader.opacity == pytest.approx(.35) and not output.shader.emission

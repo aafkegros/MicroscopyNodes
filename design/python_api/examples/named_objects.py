@@ -14,11 +14,11 @@ membrane = np.exp(-((radius - 14) / 1.5)**2).astype("float32")
 
 ds = micn.Dataset("Cell")
 with ds.volume("Fluorescence") as fluorescence:
-    nucleus = fluorescence.import_grid(micn.Source(dna, name="DNA"))
+    nucleus = fluorescence.import_grid(dna, name="DNA")
     signal = fluorescence.add_channel("Signal", grid=nucleus.o.grid)
 
 with ds.volume("Membrane") as shell:
-    raw = shell.import_grid(micn.Source(membrane, name="Membrane signal"))
+    raw = shell.import_grid(membrane, name="Membrane signal")
     shell.add_channel("Signal", grid=raw.o.grid,
                       shader=micn.VolumeShader(colormap="magma", opacity=.15))
 

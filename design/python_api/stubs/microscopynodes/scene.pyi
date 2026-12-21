@@ -1,5 +1,5 @@
 """Live Blender handles. Graph operations require an active editing context."""
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Generic, Literal, Self, TypeVar, overload
 from numpy import ndarray
@@ -7,7 +7,7 @@ from bpy.types import Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
 from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
-from .models import Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
+from .models import Affine, Image, PixelSize, Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 class Scene:
@@ -124,11 +124,22 @@ class MultiChannelObject(ObjectHandle, Generic[_ChannelT]):
     def local_name(self) -> str: ...
     @property
     def bundle(self) -> Mapping[str, _ChannelT]: ...
+    @overload
+    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume: ...
+
+    @overload
     def import_grid(
-        self, source: SourceModel | ImportMicroscopyVolume | ImportMicroscopyMeshes, *, name: str | None = None,
-    ) -> ImportMicroscopyVolume:
-        """Register a new source if necessary and reuse its local pre-slice import."""
-        ...
+        self, source: Path, *, channel: int = 0, name: str | None = None,
+        axes_order: str | None = None, resolution: int | None = None,
+    ) -> ImportMicroscopyVolume: ...
+
+    @overload
+    def import_grid(
+        self, source: Image, *, channel: int = 0, name: str | None = None,
+        axes_order: str | None = None, pixel_size: PixelSize | None = None,
+        affine: Affine | None = None, scale: Sequence[float] | None = None,
+        translate: Sequence[float] | None = None, unit: str | float = "µm",
+    ) -> ImportMicroscopyVolume: ...
 
     @overload
     def add_channel(self: MultiChannelObject[VolumeChannel], name: str, *, grid: FloatSocketGrid,

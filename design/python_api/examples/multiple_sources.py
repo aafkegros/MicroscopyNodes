@@ -20,17 +20,9 @@ def specimen() -> np.ndarray:
 mask_data, signal_data = specimen()
 ds = micn.Dataset("Overlay")
 
-# Keep the input model if you want to configure it before importing.
-mask = micn.Source(
-    mask_data, name="Nucleus", axes_order="zyx", pixel_size=(0.1, 0.1, 0.4),
-)
-
 with ds.volume() as volume:
-    nucleus = volume.import_grid(mask)
-    # One-off inputs can go directly into import_grid.
-    signal = volume.import_grid(micn.Source(
-        signal_data, name="Signal", axes_order="zyx", pixel_size=(0.1, 0.1, 0.4),
-    ))
+    nucleus = volume.import_grid(mask_data, name="Nucleus", scale=(0.4, 0.1, 0.1))
+    signal = volume.import_grid(signal_data, name="Signal", scale=(0.4, 0.1, 0.1))
     assert ds.holder is not None
     split = mg.MaskGrid(
         grid=signal.o.grid, with_="Grid", mask=nucleus.o.grid, holder=ds.holder.object,
@@ -49,5 +41,5 @@ assert ds.volume.sources["Signal"].node != ds.volume.sources["Nucleus"].node
 
 def overlay_file(path: str) -> None:
     """Add a spatially registered file later. Its metadata must align with the data."""
-    reference = micn.Source(path, name="Reference")
+    reference = micn.SourceModel.from_file(path, name="Reference")
     ds.add_channel(reference, viz=micn.ChannelVizModel(surface=True))

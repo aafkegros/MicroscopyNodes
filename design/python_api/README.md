@@ -34,7 +34,7 @@ print(ds.volume.bundle["DNA"].grid, ds.surface.bundle["DNA"].mesh)
 print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
 ```
 
-`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` applies the configuration and returns a live dataset. Use `micn.Source(path, channel=0, name="Reference")` to select a single source. The public model types include `DatasetModel`, `SourceModel`, `ChannelModel`, `ChannelVizModel` and `SceneModel`.
+`DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` applies the configuration and returns a live dataset. Use `volume.import_grid(path, channel=0, name="Reference")` for one input in an active graph. The public model types include `DatasetModel`, `SourceModel`, `ChannelModel`, `ChannelVizModel` and `SceneModel`.
 
 Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
 
@@ -57,8 +57,8 @@ Each object exposes typed import nodes in `obj.sources`. The current node label 
 ```python
 attached = micn.Dataset.from_holder(ds.holder.object)
 attached.add_channels([
-    micn.Source("signal.tif", name="Signal"),
-    micn.Source("reference.tif", name="Reference"),
+    micn.SourceModel.from_file("signal.tif", name="Signal"),
+    micn.SourceModel.from_file("reference.tif", name="Reference"),
 ])
 print(ds.volume.sources["Signal"].channel_index)
 ```
@@ -68,15 +68,15 @@ print(ds.volume.sources["Signal"].channel_index)
 
 ### Sources and default channels
 
-`micn.Source(...)` returns a `SourceModel`. Its `.data` is a lazy array, `.ix` selects the original channel and `.affine` maps voxels into physical space. A `ChannelModel` pairs a source with a `ChannelVizModel` for default construction. Supplying a bare source creates a default recipe. For a single append, `ds.add_channel(source, viz=micn.ChannelVizModel(surface=True))` also works.
+Use `SourceModel.from_file` or `SourceModel.from_array` for explicit configuration. On the returned model, `.data` is a lazy array, `.ix` selects the original channel and `.affine` maps voxels into physical space. A `ChannelModel` pairs a source with a `ChannelVizModel` for default construction. Supplying a bare source creates a default recipe. For a single append, `ds.add_channel(source, viz=micn.ChannelVizModel(surface=True))` also works.
 
 `model.sources` is a read-only mapping over the current `model.channels`. It reads each recipe’s `.source` by name, disambiguating duplicate keys with `_001`, `_002` and so on. Editing a source affects the next load. Changing a visualization label leaves the source key alone. The live `ds.volume.sources` mapping reads Blender instead.
 
 ### Combine files
 
 ```python
-dna = micn.Source("dna.tif", channel=0, name="DNA")
-signal = micn.Source("signal.tif", channel=0, name="Signal")
+dna = micn.SourceModel.from_file("dna.tif", channel=0, name="DNA")
+signal = micn.SourceModel.from_file("signal.tif", channel=0, name="Signal")
 signal.affine[0][3] = 2.25
 nuclei = micn.ChannelModel(source=dna, viz=micn.ChannelVizModel(surface=True))
 model = micn.DatasetModel(channels=[nuclei, signal])
@@ -103,9 +103,8 @@ import bl_ext.blender_org.microscopynodes as micn
 mg = micn.nodes.geometry
 
 ds = micn.Dataset("Masked image")
-source = micn.Source("image.tif", channel=0, name="Signal")
 with ds.volume() as volume:
-    raw = volume.import_grid(source)
+    raw = volume.import_grid("image.tif", channel=0, name="Signal")
     split = mg.MaskGrid(grid=raw.o.grid, with_="Box",
                         object=ds.slicecube.object, holder=ds.holder.object)
     volume.add_channel("Inside", grid=split.o.inside_mask)
@@ -114,7 +113,7 @@ with ds.volume() as volume:
 ds.volume.bundle["Outside"].visible = False
 ```
 
-The editor creates its representation on entry. On successful exit it prepares the new grids together and places the holder and helpers. You can now reuse `ds.volume.sources["Signal"]` in another editor. To read metadata for a multichannel file once, use `model = micn.DatasetModel.from_file(path)` and pass individual sources such as `model.sources["Signal"]` to `import_grid`. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
+The editor creates its representation on entry. On successful exit it prepares the new grids together and places the holder and helpers. For another output in this tree, reuse `ds.volume.sources["Signal"].o.grid`. Each new call to `import_grid()` creates a separate input, even for the same file or model. To read metadata for a multichannel file once, use `model = micn.DatasetModel.from_file(path)` and pass individual sources such as `model.sources["Signal"]` to `import_grid`. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
 
 **Two independent controls** govern what is drawn and what is read.
 
@@ -269,18 +268,16 @@ The affine maps voxel centers to physical coordinates in the channel unit. The h
 | `PATH` | integer or omitted | Generate artifacts below the supplied `cache_path`. |
 | `WITH_PROJECT` | integer or omitted | Generate beside the saved .blend. Reject an unsaved project. |
 
-File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. The RAM level and buffer are shared by volume and surface imports for the same source. A single-level RAM source can still be strided in dynamic mode. The dataset owns storage and sampling mode, while each source retains its own reference level. Use separate datasets for different simultaneous storage policies.
+File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. The default volume and surface recipes share a RAM buffer. Separate scripted imports currently reserve separate slots. A single-level RAM source can still be strided in dynamic mode. The dataset owns storage and sampling mode, while each source retains its own reference level. Use separate datasets for different simultaneous storage policies.
 
 ## Inline sources
 
-`micn.Source(...)` returns a `SourceModel` without creating Blender objects. Paths use `SourceModel.from_file` and preserve reader calibration. NumPy and Dask arrays use `SourceModel.from_array`. 2D, 3D and 5D arrays default to YX, ZYX and TCZYX. Specify `axes_order` for other layouts, such as `"czyx"` or `"tzyx"`. The channel index starts at zero.
+Pass a file, an array or a configured `SourceModel` directly to `import_grid()`. Paths use `SourceModel.from_file` and preserve reader calibration. NumPy and Dask arrays use `SourceModel.from_array`. 2D, 3D and 5D arrays default to YX, ZYX and TCZYX. Specify `axes_order` for other layouts, such as `"czyx"` or `"tzyx"`. The channel index starts at zero.
 
 ```python
-from bl_ext.blender_org.microscopynodes import Source
-
 with ds.volume() as volume:
-    dna = volume.import_grid(Source(path, channel=2))
-    filtered = volume.import_grid(Source(processed, name="Filtered", pixel_size=(0.1, 0.1, 0.4)))
+    dna = volume.import_grid(path, channel=2)
+    filtered = volume.import_grid(processed, name="Filtered", pixel_size=(0.1, 0.1, 0.4))
     volume.add_channel("DNA", grid=dna.o.grid)
     volume.add_channel("Filtered", grid=filtered.o.grid)
 ```
@@ -292,8 +289,7 @@ with ds.volume() as volume:
 ```python
 with micn.Dataset().volume() as volume:
     ds = volume.dataset
-    gfp = micn.Source("second.ome.zarr", channel=1, name="GFP")
-    imported = volume.import_grid(gfp)
+    imported = volume.import_grid("second.ome.zarr", channel=1, name="GFP")
     volume.add_channel("GFP", grid=imported.o.grid)
 
 print(ds.volume.sources["GFP"].path)

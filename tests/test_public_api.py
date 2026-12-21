@@ -15,6 +15,7 @@ def test_scripting_signatures():
     assert list(signature(micn.Scene).parameters) == ["scene"]
     assert list(signature(micn.MultiChannelObject).parameters) == ["obj"]
     assert list(signature(micn.Dataset.update).parameters) == ["self", "model", "update_data", "update_settings"]
+    assert not hasattr(micn, "Source")
     assert not hasattr(micn, "ImportedSource")
     assert not hasattr(micn.Dataset, "sources")
     assert not hasattr(micn.Dataset, "set_state")

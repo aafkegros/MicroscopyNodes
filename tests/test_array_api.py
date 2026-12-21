@@ -327,7 +327,7 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
         translate=(-4, -2, -1),
     ).channels[0]
     with pytest.raises(ValueError, match="units"):
-        ds.add_channel(micn.Source(np.ones((5, 6)), unit="nm", name="Other"))
+        ds.add_channel(micn.SourceModel.from_array(np.ones((5, 6)), unit="nm", name="Other"))
     attached = micn.Dataset.from_holder(holder)
     if scripted:
         with attached.volume("Processed data") as volume:
@@ -352,7 +352,7 @@ def test_anonymous_export_stays_local_in_mixed_job(sources, monkeypatch, tmp_pat
     from types import SimpleNamespace
 
     model = micn.DatasetModel(
-        channels=[micn.Source(np.ones((4, 4, 4)), name="Computed"), micn.Source(sources[0], name="Raw")],
+        channels=[micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Computed"), micn.SourceModel.from_file(sources[0], name="Raw")],
         cache_option="PATH", cache_path=str(tmp_path),
     )
     request = import_pipeline.build_request(model)
@@ -388,7 +388,7 @@ def test_excluded_inline_array_defers_first_read(sources):
     data = da.from_delayed(pixels(), shape=(5, 6), dtype="f4")
     ds = micn.Dataset()
     with ds.volume() as volume:
-        raw = volume.import_grid(micn.Source(data))
+        raw = volume.import_grid(data)
         raw.node.inputs["Include"].default_value = False
     stream = streams.stream_for_holder(ds.holder.object)
     assert not reads and stream.last_budget == 0
@@ -403,7 +403,7 @@ def test_interrupted_custom_edit_releases_array(sources):
     ref = weakref.ref(data)
     with pytest.raises(RuntimeError, match="interrupted"):
         with ds.volume() as volume:
-            volume.import_grid(micn.Source(data, name="Unfinished"))
+            volume.import_grid(data, name="Unfinished")
             raise RuntimeError("interrupted")
     del data
     gc.collect()

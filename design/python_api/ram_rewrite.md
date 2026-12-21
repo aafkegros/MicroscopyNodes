@@ -1,6 +1,6 @@
 # RAM streaming from individual import nodes
 
-**Implementation plan.** Steps 1 and 2 are complete. Steps 3–7 describe proposed runtime changes. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
+**Implementation plan.** Steps 1 and 2 are complete. The `import_grid()` changes from step 7 are also complete. The request-based reader and remaining steps are planned. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
 
 ## Decision
 
@@ -16,19 +16,18 @@ The following examples describe the intended behavior after the API cutover.
 from nodebpy import geometry as g
 
 ds = micn.Dataset("Cells")
-dna = micn.Source(path, channel=0, name="DNA")
 
 with ds.volume() as volume:
-    raw = volume.import_grid(dna)
+    raw = volume.import_grid(path, channel=0, name="DNA")
     volume.add_channel("Signal", grid=raw.o.grid)
 
 with ds.surface() as surface:
-    raw = surface.import_grid(micn.Source(path, channel=0, name="DNA"))
+    raw = surface.import_grid(path, channel=0, name="DNA")
     surface.add_channel("Outline", mesh=g.GridToMesh(grid=raw.o.grid, threshold=.4).o.mesh)
 
 # Each lookup returns the typed import in that particular tree.
 outline = ds.surface.sources["DNA"]
-outline.update_source(micn.Source(other_path, name="DNA"))
+outline.update_source(micn.SourceModel.from_file(other_path, name="DNA"))
 
 # Register just the surface. Translation is in physical dataset units.
 affine = outline.affine
@@ -36,7 +35,7 @@ affine[0, 3] += 2.0
 outline.update_affine(affine)
 ```
 
-Passing `dna` again in the second block should give the same result and read count as constructing an equivalent file description. Reusing the Python object has no special meaning. Where a mesh should follow the **processed output** of a different tree, keep the explicit graph dependency.
+Passing the same `SourceModel` twice should eventually give the same result and read count as passing the path twice. Reusing the Python object has no special meaning. Where a mesh should follow the **processed output** of a different tree, keep the explicit graph dependency.
 
 ```python
 with ds.mesh("Measurements") as mesh:
@@ -47,7 +46,7 @@ with ds.mesh("Measurements") as mesh:
 | Public operation | Intended contract |
 | --- | --- |
 | `model.sources[name]` | Pre-import view of a `SourceModel`. It describes what to read. |
-| `obj.import_grid(model, *, name=None)` | Create one import instance per call. Reuse its returned grid socket for fan-out. Repeated labels receive local suffixes. |
+| `obj.import_grid(path_or_array_or_model, ...)` | Create one import instance per call. Reuse its returned grid socket for fan-out. Repeated labels receive local suffixes. |
 | `obj.sources[name]` | Resolve a typed import in this tree, including a pending import or one with no output channel. Resolve duplicate labels without mutating Blender. |
 | `channel.import_node` | Resolve the one associated node when possible. A derived output can return `None`. |
 | `node.affine` | Read a detached 4×4 NumPy array in absolute XYZ dataset units from the current Blender instance. Editing the array has no effect until applied. |
@@ -55,13 +54,13 @@ with ds.mesh("Measurements") as mesh:
 | `node.update_source(model)` | Stage the replacement data and its model affine together. On success, change only this instance. Preserve downstream links, Include and display controls. Return the same wrapper. |
 | `ds.add_channel(...)`, `ds.add_channels(...)` | Retain current convenience returns for the first enabled recipe per input. Select any other instance through its object. |
 
-Remove the overloads accepting another import node as input to `import_grid` and `update_source`, including the top-level update function. Keep raw bpy and typed wrappers as **targets**. Replace `surface.import_grid(volume.sources["DNA"])` with `surface.import_grid(dna)`. Keep the model if it is needed again. Reconstructing arbitrary original arrays from a saved graph is outside this work.
+The editor now accepts a path, array or model. Remove the remaining overload accepting another import node as input to `update_source`, including the top-level function, in step 7. Keep raw bpy and typed wrappers as **targets**. Use `surface.import_grid(path, name="DNA")` for a new input. Reconstructing arbitrary original arrays from a saved graph is outside this work.
 
 Retire the redundant runtime `channel.source` accessor once its bound-only checks are migrated. Preserve `ChannelModel.source`. Where callers need to know about pending data, use the existing internal binding check and document when a node can be updated. Keep dataset-wide enumeration private. Do not introduce a public request API or a persistent source registry.
 
 ## Where the current implementation couples nodes
 
-- [Editing](../../microscopynodes/blender_objects/editing.py) looks up matching local inputs and copies bindings across trees. [Node updates](../../microscopynodes/blender_state/node_updates.py) split and rejoin slots.
+- [Editing](../../microscopynodes/blender_objects/editing.py) creates a slot per scripted import, except when retrying a failed binding. [Node updates](../../microscopynodes/blender_state/node_updates.py) split and rejoin slots.
 - [StreamingDataset](../../microscopynodes/blender_state/in_memory.py) groups instances into a `ChannelStream`. It synchronizes Scale Mode, uses the first bound affine for culling and writes one packed view to all enabled siblings.
 - [Scene refresh](../../microscopynodes/blender_state/streams.py) divides the limit by visible holder, then visible channel. [ReaderPool](../../microscopynodes/io/reader_process.py) schedules one client at a time. [The worker](../../microscopynodes/io/reader_worker.py) namespaces caches by registration and slot.
 - [Multiscale reads](../../microscopynodes/io/multiscale.py) already plan visible blocks and interleave Dask misses. [Holder packing](../../microscopynodes/blender_objects/holder.py) packs three floats per vertex and preserves unchanged ranges during partial updates. Keep these primitives.
@@ -150,7 +149,7 @@ Enable node-local affine edits here. Remove source-ID propagation from `update_a
 
 ### 7. Simplify the API and GUI together
 
-After shared reads and packed ranges pass the parity checks, remove cross-tree import copying and implicit matching by name, path and channel. Update [the editor](../../microscopynodes/blender_objects/editing.py), [object methods](../../microscopynodes/blender_objects/multichannel.py), [node methods](../../microscopynodes/nodes/geometry/utilities/_import_access.py), update functions, type contracts, examples and generated reference inputs together. Migrate repeated calls intended to reuse a node to retain the returned wrapper or select `obj.sources[name]`.
+The editor no longer copies imports between trees or matches bound nodes by path, name and channel. Until shared reads land, separate calls can duplicate RAM usage. Today a full reload disables extra slots omitted from the model. Test that independent scripted consumers survive recipe reloads when the reader can collect them directly from Blender. Update [the editor](../../microscopynodes/blender_objects/editing.py), [object methods](../../microscopynodes/blender_objects/multichannel.py), [node methods](../../microscopynodes/nodes/geometry/utilities/_import_access.py), update functions, type contracts, examples and generated reference inputs together. Migrate repeated calls intended to reuse a node to retain the returned wrapper or select `obj.sources[name]`.
 
 Keep default GUI recipes simple. A volume and a surface each create their own import using the same input description. Continue preparing one compatible file artifact when possible. Verify file-backed reuse and offline cache behavior before removing the old reuse path. Keep graph and recipe identifiers needed for reload, material slots, animation and legacy scenes. Remove reader dependence on them. Remove any remaining calibration grouping by source ID. Update the GUI, public signatures, stubs, examples and migration notes to describe node-local edits.
 
