@@ -7,11 +7,8 @@ from nodebpy.builder import FloatSocketGrid
 
 from ..blender_state.sources import ImportedSource
 from ..io.artifacts import ChannelImportModel
-from ..data_model import (
-    ImportBatch, SourceImport, SourceModel, unique_channel_name,
-    validate_channel_name,
-)
-from ..nodes.geometry import ImportMicroscopyVolume
+from ..data_model import SourceImport, SourceModel, unique_channel_name, validate_channel_name
+from ..nodes.geometry import ImportMicroscopyVolume, builders as geometry
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel
 
@@ -54,11 +51,11 @@ def _depends_on(tree, target, visited):
 class _EditSession:
     """Temporary work for a single with block. Blender owns the edited graph."""
 
-    def __init__(self, obj):
+    def __init__(self, obj) -> None:
         self.dataset = obj.dataset
         self.obj = obj
         self.node_tree = obj.node_tree
-        self._pending: dict[str, SourceImport] = {}
+        self._pending: dict[bpy.types.Node, SourceImport] = {}
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         if not isinstance(channel, VolumeChannel):
@@ -79,50 +76,16 @@ class _EditSession:
         return entry
 
     def _commit_imports(self):
-        from ..blender_state.import_pipeline import build_request, prepare_data
-        from ..blender_state import streams
+        from ..blender_state.import_pipeline import bind_pending_imports
 
-        ds = self.dataset
-        holder = ds.holder.object
-        # Only prepare imports still present when the editor closes.
-        pending = {node["_MiN_source_id"]: node for node in self.obj.import_nodes
-                   if node.get("_MiN_source_id") in self._pending}
-        if not pending:
-            # Even an edit without new sources can delete or exclude an import.
-            if streams.stream_for_holder(holder) is not None:
-                streams._refresh_scene(ds.scene.scene)
-            return
-
-        channels = [self._pending[key] for key in pending]
-        model = ImportBatch(channels=channels, name=holder.name, cache_option=holder["_MiN_cache_option"],
-                             cache_path=holder["_MiN_cache_path"], dynamic_scale=holder["_MiN_scale"] == "DYNAMIC")
-        request = build_request(model, holder=holder, append=True)
-        job = prepare_data(request, pending_imports=set(pending.values()))
-        try:
-            ds._place_imports(job.model)
-            origin = -ds.holder.dataset_intermediate_bbox[0]
-            for ch in job.model.channels:
-                self.obj.update_ch_data(ch, ch.products["grid"], origin, preserve_include=True)
-            if job.stream:
-                ds.holder.enable_packed_volume_data(True)
-                job.stream.holder = holder
-                job.stream.dataset_origin = origin
-                job.stream.store_volume_data()
-                job.stream.attach(ds)
-                job.stream = None
-        finally:
-            job.close()
-
-    def _find_source(self, source, name):
-        existing = self.dataset.sources.get(name)
-        if existing and existing.matches(source):
-            return existing
-        return next((ch for ch in self._pending.values()
-                     if ch.data is source or (ch.name == name and ch.data.source == source.source
-                                                  and ch.data.ix == source.ix)), None)
+        # A user may have deleted or copied a node within the block. Only
+        # submit the actual nodes queued here, never a lookalike with its ID.
+        bind_pending_imports(self.dataset, {
+            node: self._pending[node] for node in self.obj.import_nodes if node in self._pending
+        })
 
     def _new_import(self, source, name):
-        from ..blender_state.import_pipeline import _reserved_slots, check_units
+        from ..blender_state.import_pipeline import _reserved_slots, allocate_slot, check_units
 
         ds = self.dataset
         holder = ds.holder.object
@@ -136,8 +99,7 @@ class _EditSession:
                      and n.label == name and n.inputs["original_path"].default_value == source.source
                      and n.inputs["channel_ix"].default_value == source.ix), None)
         if node is None:
-            used = _reserved_slots(ds)
-            slot = source.ix if source.ix not in used else max(used) + 1
+            slot = allocate_slot(source, _reserved_slots(ds))
         else:
             slot = int(node["_MiN_source_id"].removeprefix("ch_id"))
         check_units(ds, source)
@@ -147,17 +109,23 @@ class _EditSession:
             node.inputs["Holder"].default_value = holder
             node.inputs["original_path"].default_value = source.source
             node.inputs["channel_ix"].default_value = source.ix
-        self._pending[local.identifier] = local
+        self._pending[node] = local
         return node
 
     def import_grid(self, source: SourceModel | ImportedSource, *, name: str | None = None) -> ImportMicroscopyVolume:
         if isinstance(source, SourceModel):
             label = source.name if name is None else validate_channel_name(name)
-            local = self._find_source(source, label)
-            if local is None:
+            local = self.dataset.sources.get(label)
+            if local is None or not local.matches(source):
+                for node in self.obj.import_nodes:
+                    ch = self._pending.get(node)
+                    if ch is None:
+                        continue
+                    if ch.data is source or (ch.name, ch.data.source, ch.data.ix) == (label, source.source, source.ix):
+                        return _wrap_import(node)
                 return _wrap_import(self._new_import(source, label))
         elif isinstance(source, ImportedSource):
-            if name is not None or source.dataset.holder.object != self.dataset.holder.object:
+            if name is not None or source.dataset._require_holder().object != self.dataset.holder.object:
                 raise ValueError("Pass a SourceModel to rename or transfer a source")
             local = source
         else:
@@ -165,8 +133,6 @@ class _EditSession:
         node = self.obj.import_node(local)
         if node is not None and "Grid" not in node.outputs:
             raise ValueError("A label mask has no volume grid to reuse")
-        if node is None and isinstance(local, SourceImport):
-            return _wrap_import(self._new_import(local.data, local.name))
         if node is None and local.import_nodes:
             original = next((n for n in local.import_nodes if "Grid" in n.outputs), None)
             if original is None:
@@ -179,13 +145,12 @@ class _EditSession:
                     target = node.inputs[socket.name]
                     target.default_value = socket.default_value
                     target.hide = socket.hide
-            key = "channel_affine_" + local.identifier
-            affine = original.id_data.nodes.get(key)
+            affine = geometry.import_affine(original)
             if affine:
-                for target, value in zip(self.node_tree.nodes[key].inputs, affine.inputs):
+                for target, value in zip(geometry.import_affine(node).inputs, affine.inputs):
                     target.default_value = value.default_value
             node.pop("_MiN_unloaded", None)
-        if node is None or (node.get("_MiN_unloaded") and local.identifier not in self._pending):
+        if node is None or node.get("_MiN_unloaded"):
             raise ValueError("This source is no longer bound. Pass a SourceModel to import it again.")
         return _wrap_import(node)
 

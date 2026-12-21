@@ -59,6 +59,7 @@ def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_m
                                    high=metadata.get("threshold_upper", 1.), histogram=metadata.get("histogram"))
         entry = obj.add_channel(viz.name, grid=FloatSocketGrid(socket), shader=viz.volume_shader, _defaults=defaults)
     node["_MiN_bundle_socket"] = entry._input.identifier
+    return node
 
 
 def update_default_channel(obj: "MultiChannelObject", entry, ch, viz):
@@ -94,19 +95,15 @@ def _required_slots(model):
     return max(ch.slot for ch in model.channels) + 1 + buffer
 
 
-def refresh_imports(obj: "MultiChannelObject", model, holder, *, enabled: set[str] | None = None):
+def refresh_imports(obj: "MultiChannelObject", model, holder, origin, *, enabled: set[str] | None = None):
     """Rebind scripted imports to prepared data without applying default recipes."""
-    origin = -holder.dataset_intermediate_bbox[0]
     sources = {ch.identifier: ch for ch in model.channels}
     for node in obj.import_nodes:
         key = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
         # A renamed default tree may still use its original grid or label mesh.
         if enabled is None or _scripted_import(node):
             source = sources.get(key)
-            product = "grid" if "Grid" in node.outputs else "label_mesh"
-            artifact = source.products.get(product) if source is not None else None
-            if artifact is not None and artifact.constructors:
-                obj.update_ch_data(source, artifact, origin, preserve_include=True)
+            if source is not None and geometry.bind_import(node, source, holder.object, origin):
                 continue
         elif key in enabled:
             continue
@@ -115,15 +112,14 @@ def refresh_imports(obj: "MultiChannelObject", model, holder, *, enabled: set[st
         set_included(obj, node, False)
 
 
-def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, holder, slice_cube,
+def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, holder, origin, slice_cube,
                  *, append, update_settings, initialize):
     """Bind one prepared batch. Only a reload can unload omitted sources."""
     geometry_mode = slice_cube_mode == "GEOMETRY"
     count = _required_slots(model)
     obj.ensure_channel_capacity(count)
-    origin = -holder.dataset_intermediate_bbox[0]
     if not append:
-        refresh_imports(obj, model, holder, enabled={ch.identifier for ch, _ in channels})
+        refresh_imports(obj, model, holder, origin, enabled={ch.identifier for ch, _ in channels})
 
     for ch, viz in channels:
         node = obj.import_node(ch)
@@ -138,12 +134,13 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
                 material.node_tree.nodes["Add Shaders"].parent.color = frame_color(obj.local_name)
             if initialize:
                 obj.gn_frame().color = frame_color(obj.local_name)
-            add_default_channel(obj, ch, viz, artifact.metadata, geometry_mode)
-        obj.update_ch_data(ch, artifact, origin)
-        node = obj.import_node(ch)
+            node = add_default_channel(obj, ch, viz, artifact.metadata, geometry_mode)
         if node is None:
             continue
-        node.inputs["Holder"].default_value = holder.object
+        unloaded = node.get("_MiN_unloaded")
+        bound = geometry.bind_import(node, ch, holder.object, origin)
+        if bound and unloaded:
+            set_included(obj, node, True)
         if update_settings or initialize or append:
             update_channel_settings(obj, ch, viz)
             if initialize or update_settings:

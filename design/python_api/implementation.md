@@ -5,18 +5,18 @@ The [prototype](README.md), [typed contracts](stubs/microscopynodes/) and [examp
 ## Shared architecture
 
 ```text
-GUI panel → parse_blender_ui ───────────────┐
-Python factories → DatasetModel ────────────┴→ validated request
-                                                 ↓
-                                   prepare data and artifacts
-                                    ↙                       ↘
-                          synchronous script         modal GUI job
-                                    ↘                       ↙
-                                    apply on Blender main thread
-                                                 ↓
-                                   default representation recipes
-                                                 ↓
-Python with ds.volume() as volume ──────→ same graph and shader operations
+GUI panel → parse_blender_ui ───┐
+Python factories → DatasetModel ┼→ build_request → prepare_data
+ds.add_channels(...) ────────────┤                      ↓
+Scripted edits → queued nodes ──┘               apply_import
+                                                       ↓
+                                                Dataset.update_dataset
+                                               ↙                      ↘
+                                      default recipes           explicit targets
+                                               ↘                      ↙
+                                                geometry.bind_import
+                                                       ↓
+                                              attach RAM stream if used
 ```
 
 The GUI and Python API use the same [Dataset](../../microscopynodes/blender_state/dataset.py) class. It wraps a Blender holder using databpy, finds managed children on demand and exposes `.exists` for each representation. Pydantic models describe import requests. Blender owns the resulting scene.
@@ -50,8 +50,9 @@ Use the [ten workflow examples](workflows.md) as design checks. Keep domain algo
 | `build_channels_request` | Read storage and reserved IDs from the holder and validate the incoming batch. | `Dataset.add_channels` |
 | `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
-| `Dataset.update_dataset`, `recipes.add_channels` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | GUI and default loaders, including appends |
-| `_EditSession._commit_imports` | Prepare and bind new imports still present when the editor closes. | Scripted graph edits |
+| `_EditSession._commit_imports`, `bind_pending_imports` | Submit surviving import nodes in a single request on successful exit. | Scripted graph edits |
+| `Dataset.update_dataset` | Place the batch, apply recipes or bind explicit nodes, and finish the stream and timeline update. | Both runners |
+| `geometry.bind_import` | Write one prepared grid or label mesh to a specific Blender node and its managed affine. | Default recipes, reloads and scripted imports |
 | `add_channel`, `replace_channel` | Edit the actual bundle links and shader branches. Resolve slots from connections. | Default recipes and edit contexts |
 
 The GUI owns panel state, progress, redraw, error display, cancellation, selection and the reload pointer. Python raises exceptions and returns live handles without changing the panel's input file or active selection. Both paths use the same scene placement, cache, source and graph rules. No script should have to populate scene form fields or call a UI operator.
@@ -188,18 +189,17 @@ The local development package includes inline types and the [GUI and Python guid
 
 ## Next steps after the initial implementation
 
-These are design proposals. The hook table above describes the current code.
+Step A is implemented. The remaining sections describe proposals and measurements.
 
 ### A. Share the binding operation
 
-Keep the distinction between loading a dataset, appending sources and editing a graph. Consolidate the overlapping work in [the import pipeline](../../microscopynodes/blender_state/import_pipeline.py), [Dataset](../../microscopynodes/blender_state/dataset.py) and [the editor](../../microscopynodes/blender_objects/editing.py).
+The [editor](../../microscopynodes/blender_objects/editing.py) creates nodes immediately so a script can wire their outputs. On successful exit it submits only surviving queued nodes to [the import pipeline](../../microscopynodes/blender_state/import_pipeline.py). Reuse of an existing binding skips the import job. Edits without pending data still refresh live RAM inclusion.
 
-1. Let callers choose products and target nodes. A script needs an import node immediately so it can wire its outputs. Queue new imports and submit only those still present on successful exit. Default recipes can create their nodes after preparation. Reusing an existing binding should avoid another read.
-2. Share allocation of source IDs, unit checks and the holder's storage settings before preparation. Keep `prepare_data` responsible for readable artifacts and RAM samples. Preserve the modal GUI's ability to cancel before applying changes.
-3. Extract one internal operation to bind a prepared batch on the Blender main thread. Resolve placement and timeline once, update import sockets and affines, then store and attach the RAM stream once. Keep job cleanup on failure. Pass the existing batch and target nodes directly. No persistent queue or source registry is needed.
-4. Leave visualization, shader defaults and controls to recipes or the script. Settings-only changes must bypass preparation. An edit that only changes Include or deletes nodes must still refresh streaming.
+All entry points use the same slot allocation rule. Appends and edits check the holder's units and read its storage settings from Blender. Explicit nodes stay on the main-thread request, separate from the serializable data batch. The RAM reader checks their Include controls during staging. Before application, the pipeline verifies the holder, node membership and source IDs. A copied node with the same name or ID cannot take over a queued binding.
 
-Check equivalent source placement, affine, storage and timing across GUI load, Python load, append via `from_holder()` and scripted import. Include a shared volume/surface source, a batch extending the bounds, an offline file-backed sibling and a cancelled job.
+[Dataset.update_dataset](../../microscopynodes/blender_state/dataset.py) handles placement, packed data, stream attachment and timeline changes once per batch. Only the default path runs visualization recipes. Both paths use [geometry.bind_import](../../microscopynodes/nodes/geometry/builders.py) to write the prepared product to the actual node and its connected managed matrix. A settings-only request skips data reads. Closing a failed or cancelled job releases staged resources.
+
+[Editor tests](../../tests/test_geometry_api.py) cover exact node targeting, reuse and interrupted jobs. [Array tests](../../tests/test_array_api.py) compare bounds and timing for default and scripted appends. [Holder tests](../../tests/test_dataset_state.py) cover offline file-backed siblings. [Pipeline tests](../../tests/test_import_pipeline.py) cover GUI parity, shared products and modal cleanup.
 
 ### B. Update a single import node
 

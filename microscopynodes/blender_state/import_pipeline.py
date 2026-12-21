@@ -8,7 +8,7 @@ Blender objects and connects their nodes.
 from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import bpy
 
@@ -40,6 +40,9 @@ class ImportRequest:
     overwrite_background_color: bool
     overwrite_render_settings: bool
     append: bool = False
+    # Scripted imports already have sockets wired into a live graph. Keep
+    # these targets on the main thread, in the same order as the batch.
+    targets: tuple[bpy.types.Node, ...] = ()
 
     def validate_target(self, context):
         if context.scene != self.scene:
@@ -50,15 +53,17 @@ class ImportRequest:
 
 def build_request(
     model: DatasetModel | ImportBatch, *, context=None, holder=None, update_data=True, update_settings=True,
-    overwrite_background_color=False, overwrite_render_settings=False, append=False, reserved_slots=(),
+    overwrite_background_color=False, overwrite_render_settings=False, append=False, reserved_slots=(), targets=(),
 ) -> ImportRequest:
     """Freeze caller options and editable fields without copying lazy arrays or reading data."""
     context = context or bpy.context
+    if targets and (not isinstance(model, ImportBatch) or len(targets) != len(model.channels)):
+        raise ValueError("Explicit targets require one node per prepared source")
     if not model.channels:
         raise ValueError("Import requires at least one source channel")
     if holder is None and update_settings and not update_data:
         raise ValueError("A settings-only update requires a reload holder")
-    visualization = ()
+    visualization: tuple[ChannelVizModel, ...] = ()
     slice_cube_mode = "SHADER"
     if isinstance(model, DatasetModel):
         # Snapshot visualization independently. RAM and file workers only
@@ -72,9 +77,8 @@ def build_request(
         imports = []
         for name, ch in zip(config.sources, config.channels):
             source = ch.source
-            slot = source.ix if source.ix not in used else max(used) + 1
-            used.add(slot)
-            products = {}
+            slot = allocate_slot(source, used)
+            products: dict[Literal["grid", "label_mesh"], ChannelImportModel] = {}
             if ch.viz.volume or ch.viz.surface:
                 products["grid"] = ChannelImportModel()
             if ch.viz.labelmask:
@@ -93,7 +97,7 @@ def build_request(
         scene=context.scene, holder=holder,
         update_data=update_data, update_settings=update_settings,
         overwrite_background_color=overwrite_background_color,
-        overwrite_render_settings=overwrite_render_settings, append=append or holder is None,
+        overwrite_render_settings=overwrite_render_settings, append=append or holder is None, targets=targets,
     )
     request.validate_target(context)
     if update_data:
@@ -113,27 +117,39 @@ def _reserved_slots(dataset: Dataset) -> set[int]:
         for mat in obj.object.data.materials:
             if mat and mat.node_tree:
                 keys.update(node["_MiN_source_id"] for node in mat.node_tree.nodes if "_MiN_source_id" in node)
-    stream = stream_for_holder(dataset.holder.object)
+    stream = stream_for_holder(dataset._require_holder().object)
     if stream:
         keys.update(c.channel.identifier for c in stream.channels)
     return {int(key[5:]) for key in keys if key.startswith("ch_id") and key[5:].isdigit()}
 
 
+def allocate_slot(source: SourceModel, used: set[int]) -> int:
+    """Prefer the file channel index, reserving each slot once per batch."""
+    slot = source.ix if source.ix not in used else max(used) + 1
+    used.add(slot)
+    return slot
+
+
+def _storage(holder):
+    return dict(name=holder.name, cache_option=holder["_MiN_cache_option"],
+                cache_path=holder["_MiN_cache_path"], dynamic_scale=holder["_MiN_scale"] == "DYNAMIC")
+
+
 def check_units(dataset: Dataset, source: SourceModel):
-    holder = dataset.holder.object
-    if dataset.holder.DATASET_INPUT_SCALE in holder and source.unit != holder[dataset.holder.DATASET_INPUT_SCALE]:
+    holder = dataset._require_holder()
+    if holder.DATASET_INPUT_SCALE in holder.object and source.unit != holder.object[holder.DATASET_INPUT_SCALE]:
         raise ValueError("All sources must use the same spatial units as the holder")
 
 
 def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | ChannelModel]) -> ImportRequest:
     """Append default recipes without changing the source or its file index."""
-    holder = dataset.holder.object
+    holder = dataset._require_holder().object
     names = set(dataset.sources)
     representations = (dataset.volume, dataset.surface, dataset.labelmask)
     geometry = any(node.name.startswith("SLICE_CUBE_ch_id")
                    for obj in representations if obj.exists for node in obj.node_tree.nodes)
-    incoming = []
-    output_names = set()
+    incoming: list[ChannelModel] = []
+    output_names: set[str] = set()
     for channel in channels:
         if isinstance(channel, SourceModel):
             channel = ChannelModel(source=channel)
@@ -160,12 +176,27 @@ def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | Ch
             "viz": channel.viz.model_copy(update={"name": name}),
         }))
     model = DatasetModel(
-        channels=incoming, name=holder.name, cache_option=holder["_MiN_cache_option"],
-        cache_path=holder["_MiN_cache_path"], dynamic_scale=holder["_MiN_scale"] == "DYNAMIC",
+        channels=incoming, **_storage(holder),
         slice_cube_mode="GEOMETRY" if geometry else "SHADER",
     )
     return build_request(model, holder=holder, update_settings=False, append=True,
                          reserved_slots=_reserved_slots(dataset))
+
+
+def bind_pending_imports(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport]):
+    """Submit surviving editor nodes as one data-only append, without recipes."""
+    holder = dataset._require_holder().object
+    if not pending:
+        from .streams import stream_for_holder, _refresh_scene
+
+        # Removing an import or editing Include can change the active RAM set.
+        if stream_for_holder(holder) is not None:
+            _refresh_scene(dataset.scene.scene)
+        return
+    model = ImportBatch(channels=list(pending.values()), **_storage(holder))
+    request = build_request(model, holder=holder, append=True, update_settings=False,
+                            targets=tuple(pending))
+    run_import(request, dataset=dataset)
 
 
 @dataclass
@@ -214,8 +245,7 @@ class ImportJob:
             self.stream.cancel_load()
 
 
-def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_stream=None,
-                 pending_imports=()) -> ImportJob:
+def prepare_data(request: ImportRequest, *, context=None, modal=False) -> ImportJob:
     """Obtain the data needed for this update before editing the dataset's nodes.
 
     File imports need paths, node input values and display metadata for each
@@ -229,7 +259,7 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
     RAM channels retain their samples unless the view or shared budget requires
     another level.
 
-    For an edit, pending_imports identifies the new Blender nodes whose
+    For an edit, request.targets identifies the new Blender nodes whose
     Include controls determine whether their first read is needed.
 
     A synchronous job is ready on return. For a modal job, poll until ready
@@ -245,23 +275,19 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False, pending_s
         elif model.cache_option == "IN_RAM":
             from .in_memory import StreamingDataset
 
-            if pending_stream is not None:
-                job.stream = pending_stream
-                job.ready = True
-            else:
-                previous = None
-                if request.append and request.holder is not None:
-                    from .streams import stream_for_holder
-                    previous = stream_for_holder(request.holder)
-                    if previous is None and any(
-                            not node.get("_MiN_unloaded") and "Source" in node.inputs
-                            and node.inputs["Source"].default_value == "In RAM"
-                            for node in Dataset.from_holder(request.holder).sources.nodes()):
-                        raise ValueError("Reload the existing RAM sources before adding channels")
-                job.stream = StreamingDataset(context, model, previous=previous)
-                job.ready = job.stream.begin_load(
-                    request.holder, model, interactive=modal, pending_imports=pending_imports, append=request.append,
-                )
+            previous = None
+            if request.append and request.holder is not None:
+                from .streams import stream_for_holder
+                previous = stream_for_holder(request.holder)
+                if previous is None and any(
+                        not node.get("_MiN_unloaded") and "Source" in node.inputs
+                        and node.inputs["Source"].default_value == "In RAM"
+                        for node in Dataset.from_holder(request.holder).sources.nodes()):
+                    raise ValueError("Reload the existing RAM sources before adding channels")
+            job.stream = StreamingDataset(context, model, previous=previous)
+            job.ready = job.stream.begin_load(
+                request.holder, model, interactive=modal, pending_imports=set(request.targets), append=request.append,
+            )
         elif model.local_files_exist and not any(ch.force_remaking_files for ch in model.channels):
             job.ready = True
         elif generate_local_files(model, cached_only=True) is not None:
@@ -324,13 +350,19 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     elif (dataset.scene.scene != request.scene or
           (dataset.holder.object if dataset.holder else None) != request.holder):
         raise ValueError("The dataset does not match the prepared import target")
-    if request.append and request.holder is not None:
+    if not request.visualization and not request.targets:
+        raise ValueError("Applying a data batch requires explicit import nodes")
+    if request.targets:
+        # The editor reserved these slots by creating the nodes before the read.
+        live = set(dataset.sources.nodes())
+        for node, ch in zip(request.targets, job.model.channels, strict=True):
+            if node not in live or node.get("_MiN_source_id") != ch.identifier:
+                raise ValueError("The target import node changed during preparation")
+    elif request.append and request.holder is not None:
         # A modal export can outlive another append to this same holder.
         occupied = _reserved_slots(dataset)
         if any(ch.slot in occupied or ch.name in dataset.sources for ch in job.model.channels):
             raise ValueError("The dataset changed during import. Retry adding these channels.")
-    if not request.visualization:
-        raise ValueError("An editor must bind its own import nodes")
     if request.update_settings:
         if request.overwrite_background_color:
             set_background_color(request.visualization)
@@ -339,15 +371,15 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     with _preserve_selection(context):
         dataset.update_dataset(job.model, request.visualization, slice_cube_mode=request.slice_cube_mode,
                                update_data=request.update_data, update_settings=request.update_settings,
-                               stream=job.stream, append=request.append)
+                               stream=job.stream, append=request.append, targets=request.targets)
         job.stream = None  # The scene now owns the attached stream.
     job.close()
     return dataset
 
 
-def run_import(request: ImportRequest, *, context=None, dataset=None, pending_stream=None) -> Dataset | None:
+def run_import(request: ImportRequest, *, context=None, dataset=None) -> Dataset | None:
     """Prepare and apply synchronously without selecting the dataset in the GUI."""
-    job = prepare_data(request, context=context, pending_stream=pending_stream)
+    job = prepare_data(request, context=context)
     try:
         return apply_import(job, context=context, dataset=dataset)
     finally:

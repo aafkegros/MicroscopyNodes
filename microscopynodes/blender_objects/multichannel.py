@@ -26,7 +26,7 @@ from ..nodes.geometry import ImportMicroscopyVolume, builders as geometry
 from ..nodes.shader import builders as shaders
 from .base import MiNObject
 from .channel_inputs import sort_panels
-from .channels import MeshChannel, VolumeChannel, find_import_node, set_included
+from .channels import MeshChannel, VolumeChannel, find_import_node
 from .editing import _EditSession, _edit_representation
 
 
@@ -264,64 +264,11 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
 
     def shift_imports(self, shift):
         """Keep edited affine matrices aligned when the holder origin changes."""
-        for source in self.import_nodes:
-            key = source.get("_MiN_source_id", source.name.removeprefix("IMPORT_"))
-            node = self.node_group.nodes.get(f"channel_affine_{key}")
-            if node is not None:
-                for axis, delta in enumerate(shift):
-                    node.inputs[12 + axis].default_value += delta
-
-    def update_ch_data(self, ch, artifact, origin, *, preserve_include=False):
-        """Bind prepared data to an existing import, including script-created nodes."""
-        if not artifact.constructors:
-            return
-        importnode = self.import_node(ch)
-        inputs = artifact.constructors[0]
-        if "Grid" in importnode.outputs:
-            geometry.ensure_grid_group(importnode)
-            # Reset both menus when reusing an existing RAM node for a VDB.
-            inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **inputs}
-            importnode.inputs["Scale Mode"].hide = artifact.file_backed
-            geometry.apply_volume_metadata(importnode, artifact.metadata)
-        self.update_import_node(importnode, inputs, ch)
-        self.update_import_affine(ch, origin)
-        if importnode.get("_MiN_unloaded"):
-            if not preserve_include:
-                set_included(self, importnode, True)
-            importnode.pop("_MiN_unloaded", None)
-
-    def update_import_node(self, import_node, inputs, ch):
-        for key, val in inputs.items():
-            if key == 't':
-                key = 'Frame'
-            if import_node.inputs.get(key) is None:
-                continue
-            if key == "cache_dir":
-                try:
-                    if bpy.path.relpath(str(val)) in {"//", "//."}:
-                        val = "/"
-                except ValueError:
-                    pass
-            if import_node.inputs.get(key).type in {"STRING", "MENU"}:
-                import_node.inputs.get(key).default_value = str(val)
-                continue
-            try:
-                import_node.inputs.get(key).default_value = int(val)
-            except Exception:
-                import_node.inputs.get(key).default_value = str(val)
-        import_node.label = ch.name
-        return
-
-    def update_import_affine(self, ch, origin):
-        affine = ch.data.holder_affine(origin)
-        affine_node = self.node_group.nodes.get(f"channel_affine_{ch.identifier}")
-        if affine_node is None:
-            return
-        for row in range(4):
-            for column in range(4):
-                # Combine Matrix exposes sockets by column, with four row values per column.
-                affine_node.inputs[column * 4 + row].default_value = float(affine[row, column])
-        return
+        # Duplicated imports can share a single matrix.
+        matrices = {geometry.import_affine(node) for node in self.import_nodes}
+        for matrix in matrices - {None}:
+            for axis, delta in enumerate(shift):
+                matrix.inputs[12 + axis].default_value += delta
 
     @property
     def import_nodes(self):

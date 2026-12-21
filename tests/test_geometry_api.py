@@ -47,6 +47,80 @@ def test_empty_and_mask(sources, storage):
     assert a.grid.socket == b.grid.socket
 
 
+@pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
+def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch):
+    from microscopynodes.blender_state import import_pipeline
+    from microscopynodes.blender_state.in_memory import StreamingDataset
+
+    ds = micn.Dataset(cache_option=storage, cache_path=sources[0].parent)
+    jobs, attachments = [], []
+    apply = import_pipeline.apply_import
+    attach = StreamingDataset.attach
+
+    def track_apply(job, **kwargs):
+        jobs.append(job)
+        return apply(job, **kwargs)
+
+    def track_attach(stream, dataset):
+        attachments.append(dataset)
+        return attach(stream, dataset)
+
+    monkeypatch.setattr(import_pipeline, "apply_import", track_apply)
+    monkeypatch.setattr(StreamingDataset, "attach", track_attach)
+    with ds.volume("Custom") as volume:
+        dna = micn.Source(sources[0], name="DNA")
+        first = volume.import_grid(dna).node
+        second = volume.import_grid(micn.Source(sources[1], name="Signal")).node
+        second.inputs["Include"].default_value = False
+        # A copied instance with the old name and ID must not take over a pending binding.
+        first.name = "Renamed during editing"
+        copy = volume.node_tree.nodes.new("GeometryNodeGroup")
+        copy.node_tree = first.node_tree
+        copy.name = "IMPORT_ch_id0"
+        copy["_MiN_source_id"] = first["_MiN_source_id"]
+        copy["_MiN_unloaded"] = True
+        copy.label = "Untouched"
+        assert volume.import_grid(dna).node == first
+    job, = jobs
+    assert job.closed and job.stream is None
+    assert job.request.targets == (first, second)
+    assert attachments == ([ds] if storage == "IN_RAM" else [])
+    assert copy.get("_MiN_unloaded") and copy.label == "Untouched"
+    assert ds.sources["DNA"].import_nodes == (first,)
+    assert ds.sources["Signal"].import_nodes == (second,)
+    assert not second.inputs["Include"].default_value
+    assert not volume.bundle and not ds.volume.exists
+    with ds.mesh("Custom mesh") as mesh:
+        mesh.import_grid(ds.sources["Signal"])
+    assert len(jobs) == 1  # Reusing a binding does not prepare or apply another batch.
+
+
+def test_changed_target_cancels_staged_editor_read(sources, monkeypatch):
+    from microscopynodes.blender_state import import_pipeline
+
+    ds = micn.open(sources[0])
+    holder = ds.holder.object
+    previous = streams.stream_for_holder(holder)
+    original = list(ds.sources)
+    apply = import_pipeline.apply_import
+    jobs = []
+
+    def remove_target(job, **kwargs):
+        jobs.append(job)
+        node, = job.request.targets
+        node.id_data.nodes.remove(node)
+        return apply(job, **kwargs)
+
+    monkeypatch.setattr(import_pipeline, "apply_import", remove_target)
+    with pytest.raises(ValueError, match="target import node"):
+        with ds.volume() as volume:
+            volume.import_grid(micn.Source(sources[1], name="Interrupted"))
+    job, = jobs
+    assert job.closed and job.stream.registration not in streams.pool.limits
+    assert streams.stream_for_holder(holder) is previous
+    assert list(ds.sources) == original
+
+
 def test_lazy_projection(sources):
     ds = micn.Dataset()
     handle = ds.volume

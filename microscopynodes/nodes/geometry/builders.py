@@ -3,6 +3,7 @@ import bpy
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
+from ...data_model import SourceImport
 from . import ImportMicroscopyMeshes, ImportMicroscopyVolume, JoinMicroscopyGridsAndMeshes, MaskGrid, MaskMesh
 
 
@@ -77,6 +78,70 @@ def apply_volume_metadata(node, metadata):
     node.inputs["VDB Maximum"].default_value = metadata["vdb_max"]
     node.inputs["Original Maximum"].default_value = metadata["data_max"]
     node.inputs["Grid Name"].default_value = "data"
+
+
+def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Object, origin) -> bool:
+    """Bind this instance if its product is available. Leave Include and styling to the caller."""
+    grid = "Grid" in node.outputs
+    artifact = source.products.get("grid" if grid else "label_mesh")
+    if artifact is None or not artifact.constructors:
+        return False
+    inputs = artifact.constructors[0]
+    if grid:
+        ensure_grid_group(node)
+        # Reset both menus when reusing an existing RAM node for a VDB.
+        inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **inputs}
+        node.inputs["Scale Mode"].hide = artifact.file_backed
+        apply_volume_metadata(node, artifact.metadata)
+    _write_import_inputs(node, inputs)
+    node.label = source.name
+    if not node.inputs["Holder"].is_linked:
+        node.inputs["Holder"].default_value = holder
+    _write_import_affine(node, source, origin)
+    node.pop("_MiN_unloaded", None)
+    return True
+
+
+def _write_import_inputs(node, inputs):
+    for key, value in inputs.items():
+        socket = node.inputs.get("Frame" if key == "t" else key)
+        if socket is None:
+            continue
+        if key == "cache_dir":
+            try:
+                if bpy.path.relpath(str(value)) in {"//", "//."}:
+                    value = "/"
+            except ValueError:
+                pass
+        if socket.type in {"STRING", "MENU"}:
+            socket.default_value = str(value)
+        else:
+            try:
+                socket.default_value = int(value)
+            except (TypeError, ValueError, OverflowError):
+                socket.default_value = str(value)
+
+
+def import_affine(node):
+    """Find the managed matrix actually wired to this instance."""
+    matrix = node.inputs.get("Channel Affine Matrix")
+    if matrix is None or not matrix.is_linked:
+        return None
+    affine = matrix.links[0].from_node
+    if affine.name.startswith("channel_affine_") and len(affine.inputs) == 16:
+        return affine
+    return None
+
+
+def _write_import_affine(node, source, origin):
+    affine_node = import_affine(node)
+    if affine_node is None:
+        return
+    affine = source.data.holder_affine(origin)
+    for row in range(4):
+        for column in range(4):
+            # Combine Matrix exposes sockets by column, with four row values per column.
+            affine_node.inputs[column * 4 + row].default_value = float(affine[row, column])
 
 
 def _source(node):

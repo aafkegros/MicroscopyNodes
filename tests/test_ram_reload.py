@@ -336,16 +336,15 @@ def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
 
 def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
     import time
-    from microscopynodes.blender_state.in_memory import StreamingDataset
-    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+    from microscopynodes.blender_state.import_pipeline import apply_import, prepare_data
+    from microscopynodes.ui.ops import gui_request
 
     scene, _ = reload_scene
     scene.frame_set(0)
-    model = parse_blender_ui()
-    stream = StreamingDataset(bpy.context, model)
-    stream.begin_load(None, model)
+    job = prepare_data(gui_request(bpy.context), modal=True)
+    stream = job.stream
     deadline = time.monotonic() + 30
-    while not stream.refresh():
+    while not job.poll(bpy.context):
         assert time.monotonic() < deadline
         time.sleep(.005)
     assert scene.MiN_reload is None and not _streams
@@ -354,8 +353,8 @@ def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr("microscopynodes.blender_state.streams.pool.read_sync",
                       lambda *args: pytest.fail("Re-read the staged volume"))
-        dataset = Dataset()
-        dataset.set_state(model, pending_stream=stream)
+        dataset = apply_import(job)
+    assert job.closed and job.stream is None
     bpy.context.view_layer.update()
     assert _streams == [stream] and stream.holder == dataset.holder.object
     assert scene.MiN_reload is None
@@ -366,28 +365,26 @@ def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
 
 
 def test_cancel_pending_ram_load(reload_scene):
-    from microscopynodes.blender_state.in_memory import StreamingDataset
+    from microscopynodes.blender_state.import_pipeline import prepare_data
     from microscopynodes.blender_state.streams import pool
-    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+    from microscopynodes.ui.ops import gui_request
 
     scene, _ = reload_scene
-    model = parse_blender_ui()
-    stream = StreamingDataset(bpy.context, model)
-    stream.begin_load(None, model)
+    job = prepare_data(gui_request(bpy.context), modal=True)
+    stream = job.stream
     assert stream.channels[0].pending[2].level.name == "s0"
     assert pool.owner is stream and not _streams
-    stream.cancel_load()
+    job.close()
     assert pool.owner is None and scene.MiN_reload is None
 
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
     old, = _streams
-    model = parse_blender_ui()
-    stream = StreamingDataset(bpy.context, model)
-    stream.begin_load(old.holder, model)
+    job = prepare_data(gui_request(bpy.context), modal=True)
+    stream = job.stream
     assert stream.channels[0].pending[2].level.name == "s0"
     assert pool.owner is stream
     process = pool.reader.process
-    stream.cancel_load()
+    job.close()
     assert pool.owner is None and pool.reader.process is process
     assert _streams == [old] and scene.MiN_reload == old.holder
 

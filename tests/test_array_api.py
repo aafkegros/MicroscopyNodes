@@ -306,7 +306,8 @@ def test_dynamic_array_budget_and_undo_rebind(sources, monkeypatch):
     assert channel.key and channel.step == (1, 1, 1)
 
 
-def test_incremental_array_bounds_and_timing(sources):
+@pytest.mark.parametrize("scripted", [False, True])
+def test_incremental_array_bounds_and_timing(sources, scripted):
     scene = bpy.context.scene
     scene.frame_set(0)
     ds = micn.add_image(np.ones((4, 5, 6)), channel_names=["Raw"], scale=(3, 2, 1))
@@ -327,9 +328,20 @@ def test_incremental_array_bounds_and_timing(sources):
     ).channels[0]
     with pytest.raises(ValueError, match="units"):
         ds.add_channel(micn.Source(np.ones((5, 6)), unit="nm", name="Other"))
-    added = ds.add_channel(extra)
+    attached = micn.Dataset.from_holder(holder)
+    if scripted:
+        with attached.volume("Processed data") as volume:
+            volume.import_grid(extra.source)
+        added = ds.sources["Processed"]
+        assert not volume.bundle
+    else:
+        added = attached.add_channel(extra)
     bpy.context.view_layer.update()
     assert added.channel_index == 0 and added.identifier == "ch_id1"
+    node, = added.import_nodes
+    affine = node.inputs["Channel Affine Matrix"].links[0].from_node
+    expected = extra.source.holder_affine(-ds.holder.dataset_intermediate_bbox[0])
+    np.testing.assert_allclose([s.default_value for s in affine.inputs], np.asarray(expected).T.flatten())
     np.testing.assert_allclose(first_voxel(), original, atol=1e-5)
     np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[0], [-1.5, -2.5, -4.5])
     np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[1], [5.5, 9, 10.5])

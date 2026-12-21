@@ -13,6 +13,7 @@ from ..data_model import CacheOption, ChannelModel, ChannelVizModel, SourceModel
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
+from ..nodes.geometry import builders as geometry
 from .scene import Scene
 from .sources import ImportedSource, Sources
 
@@ -103,6 +104,11 @@ class Dataset:
             raise ValueError("Expected a microscopy holder in the current scene")
         return cls(holder=obj, scene=scene)
 
+    def _require_holder(self) -> Holder:
+        if self.holder is None:
+            raise RuntimeError("The dataset has no Blender holder")
+        return self.holder
+
     def _child_object(self, kind):
         """Resolve the current child, including changes made by other callers."""
         if self.holder is not None:
@@ -143,8 +149,7 @@ class Dataset:
         from .import_pipeline import _preserve_selection
 
         modifier_name(name)
-        if self.holder is None:
-            raise RuntimeError("The dataset has no Blender holder")
+        self._require_holder()
         obj = getattr(self, name) if name in recipes.DEFAULT_NAMES else self.objects.get(name)
         if obj is None:
             with _preserve_selection(bpy.context):
@@ -200,15 +205,6 @@ class Dataset:
             if kind == min_keys.AXES:
                 helper.set_holder(self.holder.object)
 
-    def _place_imports(self, model):
-        """Update physical placement only. No imports, data reads or shader edits."""
-        if self.holder.DATASET_INPUT_SCALE not in self.holder.object:
-            self._initialize_placement(model, True)
-            self.holder.store_reload_settings(model)
-        else:
-            self._extend_placement(model)
-        self._extend_timeline(model)
-
     def _extend_timeline(self, model):
         start, end = dataset_frame_bounds(model)
         scene = self.scene.scene
@@ -216,13 +212,13 @@ class Dataset:
             scene.frame_start = min(scene.frame_start, start)
         scene.frame_end = max(scene.frame_end, end)
 
-    def set_state(self, dataset_model, update_data=True, update_settings=True, *, pending_stream=None):
+    def set_state(self, dataset_model, update_data=True, update_settings=True):
         """Compatibility entry point for callers that already own this dataset."""
         from .import_pipeline import build_request, run_import
 
         request = build_request(dataset_model, holder=self.holder.object if self.holder else None,
                                 update_data=update_data, update_settings=update_settings)
-        run_import(request, dataset=self, pending_stream=pending_stream)
+        run_import(request, dataset=self)
 
     def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportedSource:
         """Prepare and bind a single source using the batch import path."""
@@ -241,7 +237,7 @@ class Dataset:
         return [ImportedSource(self, item.identifier) for item in request.model.channels]
 
     def update_dataset(self, dataset_model, visualization, *, slice_cube_mode, update_data,
-                       update_settings, stream, append=False):
+                       update_settings, stream, append=False, targets=()):
         """Create or update this dataset's Blender objects and their node links.
 
         For a data update, prepare_data has already supplied file paths and
@@ -249,12 +245,14 @@ class Dataset:
         inputs to the import nodes, write RAM samples to the holder and attach
         the stream for future frames. Record reload settings after the update.
 
+        Explicit targets are already wired by a script. Bind them directly
+        without constructing default channels or applying visualization.
         A settings-only update keeps the existing data and stream. A data-only
         update preserves existing styling and initializes new representations.
         """
-        objects = (self.volume, self.surface, self.labelmask)
-        channels = list(zip(dataset_model.channels, visualization, strict=True))
         if not update_data:
+            objects = (self.volume, self.surface, self.labelmask)
+            channels = list(zip(dataset_model.channels, visualization, strict=True))
             if update_settings:
                 for obj in objects:
                     if obj.exists:
@@ -272,28 +270,20 @@ class Dataset:
             update_settings = update_settings or append
             self._initialize_placement(dataset_model, update_settings)
 
+        origin = -self.holder.dataset_intermediate_bbox[0]
         self.holder.enable_packed_volume_data(stream is not None)
         if stream is not None:
             stream.holder = self.holder.object
-            stream.dataset_origin = -self.holder.dataset_intermediate_bbox[0]
+            stream.dataset_origin = origin
             stream.store_volume_data()
 
-        cube = self.slicecube
-        for obj in objects:
-            initialize = not obj.exists
-            selected = [(item, viz) for item, viz in channels if getattr(viz, obj.local_name)]
-            if not selected and (append or initialize):
-                continue
-            if initialize:
-                obj.init_obj()
-            recipes.add_channels(obj, dataset_model, selected, slice_cube_mode, self.holder,
-                                 cube.object if cube else None, append=append,
-                                 update_settings=update_settings, initialize=initialize)
-
-        if not append:
-            for name, obj in self.objects.items():
-                if name not in recipes.DEFAULT_NAMES:
-                    recipes.refresh_imports(obj, dataset_model, self.holder)
+        if targets:
+            for node, source in zip(targets, dataset_model.channels, strict=True):
+                if not geometry.bind_import(node, source, self.holder.object, origin):
+                    raise ValueError(f"No prepared data for import {source.name!r}")
+        else:
+            self._apply_recipes(dataset_model, visualization, slice_cube_mode, origin,
+                                append=append, update_settings=update_settings)
 
         if stream is not None:
             stream.attach(self)
@@ -305,6 +295,25 @@ class Dataset:
         if not extending:
             self.holder.store_reload_settings(dataset_model)
         self._extend_timeline(dataset_model)
+
+    def _apply_recipes(self, dataset_model, visualization, slice_cube_mode, origin, *, append, update_settings):
+        channels = list(zip(dataset_model.channels, visualization, strict=True))
+        cube = self.slicecube
+        for obj in (self.volume, self.surface, self.labelmask):
+            initialize = not obj.exists
+            selected = [(item, viz) for item, viz in channels if getattr(viz, obj.local_name)]
+            if not selected and (append or initialize):
+                continue
+            if initialize:
+                obj.init_obj()
+            recipes.add_channels(obj, dataset_model, selected, slice_cube_mode, self.holder, origin,
+                                 cube.object if cube else None, append=append,
+                                 update_settings=update_settings, initialize=initialize)
+
+        if not append:
+            for name, obj in self.objects.items():
+                if name not in recipes.DEFAULT_NAMES:
+                    recipes.refresh_imports(obj, dataset_model, self.holder, origin)
 
     def _expand_bounds(self, model, bounds):
         """Keep existing voxels fixed when a new source extends the holder bounds."""
