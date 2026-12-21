@@ -132,8 +132,10 @@ Contrast stays fixed during navigation, so later brighter samples may clip.
 
 Each channel uses **Import Microscopy Volume** in the volume and surface trees.
 Its **Scale Mode** menu switches between **Multiscale** and **Static Scale**.
-The volume and surface share this setting per channel. Static Scale returns
-to the scale chosen at import, or the smallest scale for a Dynamic Data Scale import.
+Each import keeps its own menu setting. Static Scale returns to the scale
+chosen at import, or the smallest scale for a Dynamic Data Scale import.
+While the volume and surface share one packed range, Static Scale takes
+precedence when the enabled, visible imports request different modes.
 Its **Source** menu defaults to **VDB** for file imports. The loader sets it
 to **In RAM** for streaming. Changing the menu alone does not start a stream
 or generate a file. In RAM mode, the holder stores three consecutive

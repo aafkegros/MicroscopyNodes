@@ -92,6 +92,8 @@ class Level:
     def txyz(self):
         if self.axes == "txyz":
             return self.array
+        if self.source is None:
+            raise ValueError("A channel source is required to convert axes to TXYZ")
         return as_txyz(self.array, self.axes, self.source["channel"])
 
     def frame(self, index):
@@ -156,13 +158,13 @@ class Plan:
 
 def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
     """Fill zeroed XYZ buffers with visible blocks, interleaving misses across channels."""
-    pending = deque()
+    pending: deque = deque()
     batch_size = 32
     for plan, frame, cache, limit, values in reads:
         if cancelled and cancelled():
             return False
         cache.trim(limit)
-        missing = deque()
+        missing: deque = deque()
         for index in plan.blocks:
             key = (plan.level.name, frame, index)
             block = cache.items.get(key)
@@ -186,7 +188,8 @@ def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
     while pending:
         if cancelled and cancelled():
             return False
-        tasks, targets = [], []
+        tasks: list[da.Array] = []
+        targets = []
         while pending and len(tasks) < batch_size:
             item = pending.popleft()
             xyz, missing, plan, cache, limit, values = item
@@ -207,13 +210,13 @@ def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
     return True
 
 
-def _candidate(level, view, budget):
+def _candidate(level, view, budget, resident):
     transform = np.diag([*level.step, 1.])
     transform[:3, 3] = level.offset
     local = Frustum(view.clip @ transform) if view else None
     # Reject whole subtrees of offscreen blocks before building compute tasks.
     pending = [(np.zeros(3, dtype=int), np.array([len(e)-1 for e in level.edges]))]
-    blocks = []
+    blocks: list[tuple] = []
     lower = np.array([e[-1] for e in level.edges])
     upper = np.zeros(3, dtype=int)
     while pending:
@@ -240,16 +243,28 @@ def _candidate(level, view, budget):
         blocks.extend(product(*(range(i, j) for i, j in zip(first, stop))))
     if not blocks:
         return None
+    # Check the selected extent, including XYZ padding and the previous mesh.
+    # A partial repack copies the old positions before resizing the holder.
+    voxels = prod(map(int, upper - lower))
+    output = voxels * 4
+    packed = ((voxels + 2) // 3) * 12
+    available = budget * 3 // 4
+    repack = resident + max(resident, packed) + packed + output
+    # Worker transfer and detached float32 output overlap before the mapping
+    # closes. Reserve both cancellation flags and bound the decode batch too.
+    remaining = min(remaining, available - resident - 2 * output - 2)
+    if repack > available or remaining < level.block_bytes:
+        raise ViewBudgetExceeded(level.name)
     return Plan(level, tuple(map(int, lower)), tuple(map(int, upper)), tuple(blocks),
                 min(32, remaining // max(level.block_bytes, 1)))
 
 
-def plan_view(levels, view, budget):
+def plan_view(levels, view, budget, *, resident=0):
     """Return the finest visible native level within the channel budget."""
     exceeded = False
     for level in levels:
         try:
-            plan = _candidate(level, view, budget)
+            plan = _candidate(level, view, budget, resident)
         except ViewBudgetExceeded:
             exceeded = True
             continue
@@ -260,10 +275,10 @@ def plan_view(levels, view, budget):
     return None
 
 
-def plan_dynamic(levels, view, budget):
+def plan_dynamic(levels, view, budget, *, resident=0):
     """Only subsample when even the coarsest native level is too large."""
     try:
-        return plan_view(levels, view, budget)
+        return plan_view(levels, view, budget, resident=resident)
     except ViewBudgetExceeded:
         pass
 
@@ -274,7 +289,7 @@ def plan_dynamic(levels, view, budget):
     while factor <= max(caps):
         stride = tuple(min(factor, cap) for cap in caps)
         try:
-            return _candidate(base.sampled(stride), view, budget)
+            return _candidate(base.sampled(stride), view, budget, resident)
         except ViewBudgetExceeded:
             factor *= 2
     raise ViewBudgetExceeded("No visible level fits. Increase RAM Limit or narrow the view.")

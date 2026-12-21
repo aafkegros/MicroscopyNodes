@@ -88,6 +88,8 @@ class _EditSession:
         if node is None:
             node = self.obj._create_import(local)
             node.inputs["Holder"].default_value = holder
+            if holder.get("_MiN_scale") == "DYNAMIC":
+                node.inputs["Scale Mode"].default_value = "Multiscale"
             node.inputs["original_path"].default_value = source.source
             node.inputs["channel_ix"].default_value = source.ix
         self._pending[node] = local

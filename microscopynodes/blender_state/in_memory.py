@@ -1,14 +1,13 @@
 """Live, session-only streams for MicroscopyNodes volume and surface objects."""
 from copy import copy
+from dataclasses import dataclass
 import time
 
 import bpy
 import numpy as np
 from mathutils import Matrix
 
-from ..blender_objects.channels import inclusion_control
 from ..blender_objects.holder import Holder
-from ..nodes.geometry import affine as calibration
 from ..nodes.geometry.builders import apply_volume_metadata
 from ..nodes.shader.histogram import update_histogram
 from ..file_to_array.options import read_source_options
@@ -18,11 +17,12 @@ from ..handle_blender_structs.keyframe_handling import (
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
-    BlockCache, Frustum, Level, ViewBudgetExceeded, plan_dynamic, plan_view,
+    BlockCache, Level, Plan, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
 from ..io.volume import NR_HIST_BINS, HISTOGRAM_SAMPLE_SIZE, normalize_volume, ram_import, volume_metadata
 from ..ui.preferences import addon_preferences
 from . import streams
+from .ram_requests import GridRequest, collect
 
 
 def _camera_projection(scene, depsgraph):
@@ -54,6 +54,15 @@ def _viewport_projection(window):
     return view.perspective_matrix if view else None
 
 
+def scene_view(scene, window, render_graph=None):
+    """Evaluate one world projection for the scene. None means full viewport extent."""
+    deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
+    culling = addon_preferences().ram_view
+    if culling == "CAMERA" or (culling == "AUTO" and render_graph is not None):
+        return deps, _camera_projection(scene, deps)
+    return deps, _viewport_projection(window) if culling == "AUTO" else None
+
+
 def _scale_label(data, level):
     # The applied step already includes the pyramid spacing and any extra stride.
     xyz = np.linalg.norm(data.affine_matrix[:3, :3], axis=0) * level.step
@@ -66,8 +75,23 @@ def _scale_label(data, level):
     return f"{path} · {size} {unit}" if path else f"{size} {unit}"
 
 
+@dataclass
+class ViewPlan:
+    """One resolution decision shared by equal requests for this source slot."""
+    requests: list[GridRequest]
+    plan: Plan | None = None
+    error: str | None = None
+
+
+def _clip_key(view):
+    return view.clip.tobytes() if view is not None else None
+
+
 class ChannelStream:
     """One volume buffer and one chunk cache, even when both outputs are enabled."""
+
+    requests: list[GridRequest]
+    views: dict[tuple, ViewPlan]
 
     def __init__(self, channel, options, dynamic):
         self.channel = channel
@@ -85,10 +109,14 @@ class ChannelStream:
         self.vertex_offset = 0
         self.values = None
         self.nodes = []
+        self.requests = []
+        self.views = {}
+        self.inputs_dirty = False
         self.enabled = True  # Before attachment the import selection is authoritative.
         self.key = None
         self.scale_label = None
         self.last_view = None
+        self.last_resident = 0
         self.scale = None
         self.refine = None
         self.error = None
@@ -113,44 +141,82 @@ class ChannelStream:
         staged = copy(self)
         staged.channel = channel
         staged.nodes = []
+        staged.requests = []
+        staged.views = {}
+        staged.inputs_dirty = False
         staged.pending = staged.last_view = staged.values = None
         return staged
 
-    def _sync_mode(self):
-        # A channel has one packed buffer shared between volume and surface.
-        # Editing either import node changes the reader for both.
-        sockets = [node.inputs["Scale Mode"] for node in self.nodes]
-        for socket in sockets:
-            if socket.default_value != self.mode:
-                self.mode = socket.default_value
-                for other in sockets:
-                    if other.default_value != self.mode:
-                        other.default_value = self.mode
-                break
+    def prepare_view(self):
+        """Group equal voxel-space demand before dividing the holder budget."""
+        previous, self.views = self.views, {}
+        for request in self.requests:
+            if not request.visible:
+                continue
+            key = (request.frame, request.mode, _clip_key(request.view))
+            if key not in self.views:
+                group = previous.get(key) or ViewPlan([])
+                group.requests = []
+                self.views[key] = group
+            self.views[key].requests.append(request)
+        self.visible = bool(self.views)
+        if self.visible and self.views.keys() != previous.keys():
+            self.last_view = None
+        # Delivery still has one packed range per slot. Never crop to just one sibling.
+        self.view = None
+        if self.requests:
+            first = self.requests[0].view
+            if first is not None and all(r.view is not None and np.array_equal(r.view.clip, first.clip)
+                                         for r in self.requests[1:]):
+                self.view = first
+        if self.visible:
+            # A fixed resolution takes precedence for the shared range. Both
+            # decisions survive in views, and neither Blender menu is changed.
+            self.mode = ("Static Scale" if any(mode == "Static Scale" for _, mode, _ in self.views)
+                         else "Multiscale")
 
-    def plan(self, view, offset, budget):
-        """Queue a changed view without reading any voxels."""
-        data = self.channel.data
-        frame = min(data.frame_start + offset, data.frame_end)
-        state = (self.mode, frame, budget, view.clip.tobytes() if view else None) if self.visible else ()
-        if state == self.last_view:
+    def _select(self, mode, view, budget, resident):
+        if mode == "Multiscale":
+            return plan_dynamic(self.levels, view, budget, resident=resident)
+        return plan_view([self.static_level], view, budget, resident=resident)
+
+    def plan(self, view, frame, budget, *, resident=0):
+        """Select every visible view before queuing the shared delivery."""
+        crop = _clip_key(view)
+        state = (self.mode, frame, budget, crop, tuple(self.views)) if self.visible else ()
+        # A committed view needs no allocation on an idle tick. Recheck the
+        # footprint while work is pending or a previous plan could not fit.
+        if state == self.last_view and (resident == self.last_resident or (self.key and self.pending is None)):
             return
-        try:
-            if not self.visible:
-                self.refine = plan = None
-            elif self.mode == "Multiscale":
-                plan = plan_dynamic(self.levels, view, budget)
-            else:
-                plan = plan_view([self.static_level], view, budget)
-            self.error = None
-        except ViewBudgetExceeded as exc:
-            self.error = str(exc)
-            plan = None
+        self.last_resident = resident
+        self.error = None
+        plan = None
+        if not self.visible:
+            self.refine = None
+        else:
+            shared = False
+            for (_, mode, clip), group in self.views.items():
+                group.error = None
+                try:
+                    group.plan = self._select(mode, group.requests[0].view, budget, resident)
+                except ViewBudgetExceeded as exc:
+                    group.plan = None
+                    group.error = str(exc)
+                if mode == self.mode and clip == crop:
+                    plan, self.error = group.plan, group.error
+                    shared = True
+            if not shared:
+                # Divergent crops still require a conservative common range.
+                try:
+                    plan = self._select(self.mode, view, budget, resident)
+                except ViewBudgetExceeded as exc:
+                    self.error = str(exc)
         key = (frame, plan.level.name, plan.blocks) if plan else ()
         self.last_view = state
         if self.key == key:
             self.pending = None
-        elif self.pending is None or self.pending[:2] != (key, budget):
+        elif (self.pending is None or self.pending[:2] != (key, budget)
+              or (plan and self.pending[2].batch_size > plan.batch_size)):
             # Small pans within the same blocks do not invalidate useful work.
             self.pending = (key, budget, plan)
             self.ready_at = time.monotonic() + 0.04 if plan else 0.
@@ -180,6 +246,8 @@ class ChannelStream:
             self.next_label = f"t={key[0]} · {self.next_label}"
 
     def apply_inputs(self, nodes=None):
+        if nodes is None:
+            self.inputs_dirty = False
         for node in self.nodes if nodes is None else nodes:
             node.inputs["Vertex Offset"].default_value = self.vertex_offset
             node.inputs["Grid Origin"].default_value = self.origin
@@ -192,12 +260,16 @@ class StreamingDataset:
     def __init__(self, context, model, *, previous=None, replacing=()):
         self.scene, self.window = context.scene, context.window
         self.holder_uid = None
+        self._staging_holder = None
+        self._pending_imports = {}
+        self._recipes = ()
         self.slice_cube = None
         self.dataset_origin = model.dataset_origin_world
         self.registration = next(streams.registrations)
         self.reader = streams.pool.reader
         self.retrying_read = False
         self.last_budget = None
+        self.resident_per_view = 0
         self.fast_until = 0.
         self.channels = []
         if any("label_mesh" in ch.products for ch in model.channels):
@@ -207,7 +279,7 @@ class StreamingDataset:
             # job must not edit the active stream or its metadata on cancellation.
             from .dataset import Dataset
             from .sources import source_id
-            live = {source_id(n): n for n in Dataset.from_holder(previous.holder)._imports()
+            live = {source_id(n) for n in Dataset.from_holder(previous.holder)._imports()
                     if n not in replacing and not n.get("_MiN_unloaded") and "Source" in n.inputs
                     and n.inputs["Source"].default_value == "In RAM"}
             self.dataset_origin = previous.dataset_origin
@@ -215,36 +287,29 @@ class StreamingDataset:
                 if old.channel.identifier in live:
                     products = {"grid": old.channel.products["grid"].model_copy(deep=True)}
                     ch = old.channel.model_copy(update={"products": products})
-                    # Staging has no attached nodes yet. Plan retained samples
-                    # against their current calibration, even after an affine edit.
-                    try:
-                        affine = calibration.absolute(live[ch.identifier])
-                    except ValueError:
-                        # Keep a staged model for a custom link the CPU cannot evaluate.
-                        pass
-                    else:
-                        ch.data = ch.data.model_copy(update={"affine": affine.tolist()})
                     self.channels.append(old.for_replacement(ch))
-        options_by_source = {}
+        options_by_source: dict[tuple[str, str], list] = {}
         for ch in model.channels:
             if "grid" in ch.products:
                 self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source))
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
-    def begin_load(self, holder, model, *, interactive=True, pending_imports=(), append=False):
+    def begin_load(self, holder, model, *, interactive=True, pending_imports=(), recipes=(), append=False):
         """Plan without changing an existing holder or creating a placeholder."""
         # A blank Dataset already has a holder, but its transform and frame
         # input are placeholders until the first batch is applied.
         self.holder = holder
         self.frame_start, self.frame_end = dataset_frame_bounds(model, holder if append else None)
-        if append and holder is not None:
-            self.sync_imports(pending_imports=pending_imports, staging=True)
-            if not pending_imports:
-                incoming = {ch.identifier for ch in model.channels}
-                for channel in self.channels:
-                    if channel.channel.identifier in incoming:
-                        channel.enabled = True
+        self._staging_holder = holder if append else None
+        self._pending_imports = dict(pending_imports)
+        # Preserve a scripted scale choice even when Include defers the first read.
+        modes = {key: n.inputs["Scale Mode"].default_value for n, key in self._pending_imports.items()
+                 if "Scale Mode" in n.inputs}
+        for channel in self.channels:
+            if channel.channel.identifier in modes:
+                channel.mode = modes[channel.channel.identifier]
+        self._recipes = recipes
         if holder is None or (append and Holder.DATASET_INPUT_SCALE not in holder):
             self.holder = None
             from .scene import Scene
@@ -274,6 +339,9 @@ class StreamingDataset:
             streams.pool.close()
 
     def attach(self, dataset):
+        self._staging_holder = None
+        self._pending_imports.clear()
+        self._recipes = ()
         self.scene_uid = self.scene.session_uid
         self.holder_uid = self.holder.session_uid
         self.needs_rebind = False
@@ -288,90 +356,25 @@ class StreamingDataset:
         self.slice_cube = cube.object if cube else None
         self.sync_imports()
 
-    def sync_imports(self, render_graph=None, *, pending_imports=(), staging=False):
-        """One buffer per source, shared by every live RAM import using it."""
-        sources = {c.channel.identifier: c for c in self.channels}
-        bound = set()
-        for channel in self.channels:
-            for node in channel.nodes:
-                try:
-                    bound.add(node.as_pointer())
-                except ReferenceError:
-                    pass  # The user removed this instance.
-        for channel in self.channels:
-            channel.enabled = False
-            channel.nodes.clear()
-
-        trees = {}
-        required = set()
-        for obj in self.holder.children:
-            mod = get_min_gn(obj)
-            if mod is None or mod.node_group is None:
-                continue
-            trees[obj] = mod
-            visible = (not obj.evaluated_get(render_graph).hide_render if render_graph is not None
-                       else not (obj.hide_viewport or obj.hide_get()))
-            if visible:
-                required.add(obj)
-        # A visible surface may read a grid from a hidden volume.
-        pending = list(required)
-        while pending:
-            for node in trees[pending.pop()].node_group.nodes:
-                if node.bl_idname == "GeometryNodeObjectInfo":
-                    other = node.inputs["Object"].default_value
-                    if other in trees and other not in required:
-                        required.add(other)
-                        pending.append(other)
-
-        for obj in required:
-            mod = trees[obj]
-            tree = mod.node_group
-            for node in tree.nodes:
-                if (node.bl_idname != "GeometryNodeGroup"
-                        or "Vertex Offset" not in node.inputs or "Include" not in node.inputs
-                        or "Holder" not in node.inputs or node.inputs["Holder"].default_value != self.holder
-                        or "Source" not in node.inputs):
-                    continue
-                # During editor preparation the requested nodes still have
-                # placeholder inputs. Their live Include controls already apply.
-                if node not in pending_imports and (
-                        node.get("_MiN_unloaded") or node.inputs["Source"].default_value != "In RAM"):
-                    continue
-                # Staging uses the prospective ID without changing the live node.
-                key = (pending_imports[node] if node in pending_imports else
-                       node.get("_MiN_source_id", node.name.removeprefix("IMPORT_")))
-                channel = sources.get(key)
-                if (channel is None and "_MiN_source_id" not in node
-                        and "original_path" in node.inputs and "channel_ix" in node.inputs):
-                    # An independently created instance may have no managed ID.
-                    matches = [c for c in self.channels
-                               if c.channel.data.source == node.inputs["original_path"].default_value
-                               and c.channel.data.ix == node.inputs["channel_ix"].default_value]
-                    if len(matches) == 1:
-                        channel = matches[0]
-                if channel is None:
-                    continue
-                # Check the instance itself, even when disconnected or duplicated.
-                # A computed Include stays resident because GN evaluates its field.
-                current = node
-                if tree.animation_data:
-                    deps = render_graph or bpy.context.evaluated_depsgraph_get()
-                    current = tree.evaluated_get(deps).nodes.get(node.name, node)
-                evaluated_mod = mod
-                if current.inputs["Include"].is_linked and (render_graph is not None or obj.animation_data):
-                    deps = render_graph or bpy.context.evaluated_depsgraph_get()
-                    evaluated_mod = obj.evaluated_get(deps).modifiers[mod.name]
-                control = inclusion_control(evaluated_mod, current)
-                if control is None or getattr(*control):
-                    channel.enabled = True
-                    if staging:
-                        if node not in pending_imports:
-                            channel.mode = node.inputs["Scale Mode"].default_value
-                        continue  # Bind and write sockets only after successful preparation.
-                    channel.nodes.append(node)
-                    # A second instance can join while the buffer stays unchanged.
-                    if node.as_pointer() not in bound and channel.key:
-                        channel.apply_inputs([node])
+    def sync_imports(self, render_graph=None, *, projection=None):
+        """Discover consumers without writing to the graph or starting any reads."""
+        deps, world_clip = projection or scene_view(self.scene, self.window, render_graph)
+        placement, clips = self._view_context(deps, world_clip)
+        attached = self.holder_uid is not None
+        requests = collect(
+            self.channels, holder=self.holder if attached else self._staging_holder,
+            deps=deps, render=render_graph is not None, placement=placement, clips=clips,
+            offset=self.frame_offset, origin=self.dataset_origin,
+            pending=self._pending_imports, recipes=self._recipes,
+        )
+        for channel, consumers in requests.items():
+            channel.requests = consumers
+            channel.enabled = bool(consumers)
+            if attached:
+                nodes = [r.node for r in consumers]
+                if nodes != channel.nodes:
+                    channel.inputs_dirty = True
+                channel.nodes = nodes
 
     def rebind(self):
         """Undo can replace every RNA reference, including the import nodes."""
@@ -385,7 +388,8 @@ class StreamingDataset:
                 or holder.get("_MiN_cache_option") != "IN_RAM"):
             return False
         self.scene, self.holder, self.window = scene, holder, bpy.context.window
-        self._bind_nodes(Dataset._from_scene(scene, holder))
+        cube = Dataset._from_scene(scene, holder).slicecube
+        self.slice_cube = cube.object if cube else None
         # The restored mesh and offsets may belong to a different view.
         for channel in self.channels:
             channel.pending = channel.last_view = channel.key = None
@@ -481,17 +485,31 @@ class StreamingDataset:
         results = streams.pool.read_sync(self, reads) if reads else []
         self._apply_batch(batch, results)
 
-    def refresh(self, *, interactive=True, budget=None, render_graph=None):
+    def resident_bytes(self):
+        """Actual packed positions and arrays retained across a refresh."""
+        packed = len(self.holder.data.vertices) * 12 if self.holder is not None else 0
+        # A deferred histogram can retain the same array as a staged result.
+        arrays = {}
+        for channel in self.channels:
+            if channel.values is not None:
+                arrays[id(channel.values)] = channel.values.nbytes
+            if channel.refine is not None:
+                values = channel.refine[0]
+                arrays[id(values)] = values.nbytes
+        return packed + sum(arrays.values())
+
+    def refresh(self, *, interactive=True, budget=None, render_graph=None, defer=False):
         if budget is None:
             self.prepare_view(render_graph)
             budget = streams.budget_for(self)
         self.last_budget = budget
         for channel in self.channels:
             previous_view = channel.last_view
-            channel.plan(channel.view, self.frame_offset, budget)
+            frame = channel.requests[0].frame if channel.requests else None
+            channel.plan(channel.view, frame, budget, resident=self.resident_per_view)
             if previous_view != channel.last_view:
                 self.fast_until = time.monotonic() + .5
-        return self.pump(interactive=interactive)
+        return defer or self.pump(interactive=interactive)
 
     def pump(self, *, interactive=True):
         """Stage a complete batch. Only attached streams can update the holder."""
@@ -503,6 +521,10 @@ class StreamingDataset:
             self._read_now()
         if self.holder_uid is not None:
             self.store_volume_data()
+            for channel in self.channels:
+                # A new consumer can join a resident range without another read.
+                if channel.inputs_dirty and channel.key is not None:
+                    channel.apply_inputs()
         elif interactive:
             # Recheck the final placement and animation when the holder is attached.
             self.last_budget = None
@@ -577,13 +599,15 @@ class StreamingDataset:
             # A zero scale has no inverse. Keep the view readable during edits.
             return None
 
-    def prepare_view(self, render_graph=None) -> None:
+    def prepare_view(self, render_graph=None, *, projection=None) -> None:
         """Determine visibility before dividing RAM or choosing a resolution."""
-        if self.holder_uid is not None:
-            self.sync_imports(render_graph)
+        self.sync_imports(render_graph, projection=projection)
+        for channel in self.channels:
+            channel.prepare_view()
+
+    def _view_context(self, deps, projection):
+        """Evaluate timing and scene clip matrices once per holder."""
         prefs = addon_preferences()
-        deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
-        culling = prefs.ram_view
         if self.holder is None:
             placement = self.placement
             offset = max(0, min(self.scene.frame_current, self.frame_end) - self.frame_start)
@@ -595,37 +619,10 @@ class StreamingDataset:
             else:
                 offset = int(holder_frame_socket(holder)[1].value)
         self.frame_offset = offset
-        # Share the world-to-clip transforms. Each channel still has its own affine.
-        clips = []
-        if culling == "CAMERA" or (culling == "AUTO" and render_graph is not None):
-            clips.append(_camera_projection(self.scene, deps))
-        elif culling == "AUTO":
-            # A maximized editor can hide every viewport. Plan the full extent
-            # within budget and check for a viewport again on the next refresh.
-            projection = _viewport_projection(self.window)
-            if projection is not None:
-                clips.append(projection)
+        clips = [] if projection is None else [projection]
         if prefs.ram_slice_cube:
             cube = self._world_to_cube(deps)
             if cube is not None:
                 clips.append(cube)
 
-        holder_clips = [clip @ placement for clip in clips]
-        for channel in self.channels:
-            channel._sync_mode()
-            channel.view = None
-            channel.visible = channel.enabled
-            if holder_clips and channel.enabled:
-                # All uses of a source share calibration. During staging the
-                # new source has no bound matrix yet.
-                if not channel.nodes:
-                    affine = Matrix(channel.channel.data.holder_affine(self.dataset_origin))
-                else:
-                    try:
-                        affine = Matrix(calibration.read(channel.nodes[0]))
-                    except ValueError:
-                        # Custom GN links can only be evaluated by Blender. Keep the full view.
-                        continue
-                channel.view = Frustum([clip @ affine for clip in holder_clips])
-                levels = channel.levels if channel.mode == "Multiscale" else [channel.static_level]
-                channel.visible = any(channel.view.classify(*level.bounds) >= 0 for level in levels)
+        return placement, clips

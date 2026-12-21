@@ -2,6 +2,7 @@
 from itertools import count
 import time
 import traceback
+from typing import TYPE_CHECKING
 
 import bpy
 
@@ -11,7 +12,10 @@ from ..io.reader_process import ReaderPool
 from ..ui.preferences import addon_preferences
 
 
-_streams = []
+if TYPE_CHECKING:
+    from .in_memory import StreamingDataset
+
+_streams: list["StreamingDataset"] = []
 registrations = count(1)
 pool = ReaderPool()
 
@@ -81,25 +85,60 @@ def _history_changed(*_):
         stream.needs_rebind = True
 
 
-def budget_for(stream):
-    # Count the replacement once, before committing changes to its holder.
-    others = [s for s in _streams if s.holder != stream.holder]
-    return _budgets([*others, stream])[stream]
+def _demand(stream):
+    return sum(len(c.views) for c in stream.channels)
 
 
 def _budgets(streams):
-    """Split the shared limit by dataset, then by visible channel."""
-    counts = {s: sum(c.visible for c in s.channels) for s in streams}
+    """Split the limit fairly across active holders, then unique visible views."""
+    counts = {s: _demand(s) for s in streams}
     share = (addon_preferences().ram_limit_mib << 20) // max(1, sum(bool(n) for n in counts.values()))
     return {s: share // n if n else 0 for s, n in counts.items()}
 
 
+def _limits(budgets):
+    # The current worker owns one cache per source slot, even for divergent views.
+    return {s.registration: {c.channel.slot: budget // 4 for c in s.channels if c.visible}
+            for s, budget in budgets.items()}
+
+
+def _reserve(budgets):
+    """Charge each old mesh once, including a holder awaiting replacement."""
+    active = sum(bool(b) for b in budgets.values())
+    if not active:
+        return
+    # Inactive holders can still contain the previous frame until the clear commits.
+    idle = sum(s.resident_bytes() for s, b in budgets.items() if not b)
+    # The worker may still be draining a cancelled or replaced transfer.
+    # An unchanged owner's transfer already fits its selected plan.
+    owner = pool.owner
+    if pool.reader.buffer is not None and (
+            owner is None or not budgets.get(owner) or budgets[owner] != owner.last_budget):
+        idle += pool.reader.buffer.size
+    for stream in budgets:
+        count = _demand(stream)
+        if count:
+            held = stream.resident_bytes() + (idle + active - 1) // active
+            stream.resident_per_view = (held + count - 1) // count
+        else:
+            stream.resident_per_view = 0
+
+
+def budget_for(stream):
+    # A staged replacement borrows its holder's share. Evict old caches before
+    # allocating the incoming transfer, without registering an uncommitted job.
+    others = [s for s in _streams if s.holder != stream.holder]
+    budgets = _budgets([*others, stream])
+    _reserve(budgets)
+    if stream.holder_uid is None and stream.last_budget != budgets[stream]:
+        pool.reader.configure(_limits(budgets))
+    return budgets[stream]
+
+
 def _rebalance():
     budgets = _budgets(_streams)
-    pool.configure({
-        s.registration: {c.channel.slot: budget // 4 for c in s.channels if c.visible}
-        for s, budget in budgets.items()
-    })
+    _reserve(budgets)
+    pool.configure(_limits(budgets))
     return budgets
 
 
@@ -132,7 +171,7 @@ def _frame_changed(scene, depsgraph=None):
 
 def _loaded_scale(channels):
     """Report the applied levels, even while the next view is pending."""
-    sources = {}
+    sources: dict[str, list] = {}
     for c in channels:
         if c.enabled:
             sources.setdefault(c.channel.data.source, []).append(c)
@@ -176,18 +215,28 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         pool.release(stream)
 
     interactive = not bpy.app.background and render_graph is None
+    from .in_memory import scene_view
     ready = []
-    for stream in list(_streams):
+    active = [s for s in _streams if s.scene == scene]
+    for stream in _streams:
         if stream.scene != scene:
             pool.release(stream)
-            continue
+    if active:
         try:
-            stream.prepare_view(render_graph)
+            projection = scene_view(scene, bpy.context.window or active[0].window, render_graph)
+        except Exception as error:
+            for stream in active:
+                _refresh_failed(stream, error)
+            active.clear()
+    for stream in active:
+        try:
+            stream.prepare_view(render_graph, projection=projection)
             ready.append(stream)
         except Exception as error:
             _refresh_failed(stream, error)
 
     budgets = _rebalance()
+    planned = []
     for stream in ready:
         # Registering a replacement can exchange visible sources without
         # changing the total budget. Replan whenever the live selection differs.
@@ -195,17 +244,24 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
                 and all(bool(c.last_view) == c.visible for c in stream.channels)):
             continue
         try:
-            stream.refresh(interactive=interactive,
-                           budget=budgets[stream], render_graph=render_graph)
+            if stream.refresh(interactive=interactive, budget=budgets[stream], defer=True):
+                planned.append(stream)
+        except Exception as error:
+            _refresh_failed(stream, error)
+
+    # No reader submission or mesh update until every holder has been planned.
+    for stream in planned:
+        try:
+            stream.pump(interactive=interactive)
         except Exception as error:
             _refresh_failed(stream, error)
 
     channels = [c for s in _streams if s.scene == scene for c in s.channels]
-    errors = {}
+    errors: dict[str, set[str]] = {}
     for channel in channels:
         if channel.error:
             errors.setdefault(channel.channel.data.source, set()).add(channel.error)
-    error = source_lines({path: "\n".join(sorted(lines)) for path, lines in errors.items()})
+    error_log = source_lines({path: "\n".join(sorted(lines)) for path, lines in errors.items()})
     loading = any(c.pending is not None for c in channels)
     selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
     if any(s.retrying_read for s in _streams if s.scene == scene):
@@ -222,7 +278,7 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     # Only update our own errors. Other logs belong to the import operator.
     current = scene.MiN_progress_str
     if not current or current.startswith("RAM error:"):
-        log = f"RAM error: {error}" if error else ""
+        log = f"RAM error: {error_log}" if error_log else ""
         if current != log:
             scene.MiN_progress_str = log
     if not _streams:

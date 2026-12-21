@@ -1,6 +1,6 @@
 # RAM streaming from individual import nodes
 
-**Implementation plan.** Steps 1 and 2 are complete. The `import_grid()` changes from step 7 are also complete. The request-based reader and remaining steps are planned. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
+**Implementation plan.** Steps 1–4 are complete. The `import_grid()` changes from step 7 are also complete. Steps 5–7 cover shared reads, delivery and the remaining API changes. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
 
 ## Decision
 
@@ -61,8 +61,8 @@ Retire the redundant runtime `channel.source` accessor once its bound-only check
 ## Where the current implementation couples nodes
 
 - [Editing](../../microscopynodes/blender_objects/editing.py) creates a slot per scripted import, except when retrying a failed binding. [Node updates](../../microscopynodes/blender_state/node_updates.py) split and rejoin slots.
-- [StreamingDataset](../../microscopynodes/blender_state/in_memory.py) groups instances into a `ChannelStream`. It synchronizes Scale Mode, uses the first bound affine for culling and writes one packed view to all enabled siblings.
-- [Scene refresh](../../microscopynodes/blender_state/streams.py) divides the limit by visible holder, then visible channel. [ReaderPool](../../microscopynodes/io/reader_process.py) schedules one client at a time. [The worker](../../microscopynodes/io/reader_worker.py) namespaces caches by registration and slot.
+- [StreamingDataset](../../microscopynodes/blender_state/in_memory.py) groups instances into a `ChannelStream`. Each instance contributes a separate request. The planner reads each Scale Mode independently. The current reader writes one packed view to all enabled siblings. Different clip matrices or an unresolved transform require a full view within budget.
+- [Scene refresh](../../microscopynodes/blender_state/streams.py) divides the limit by active holder, then distinct visible views within each holder. [ReaderPool](../../microscopynodes/io/reader_process.py) schedules one client at a time. [The worker](../../microscopynodes/io/reader_worker.py) namespaces caches by registration and slot.
 - [Multiscale reads](../../microscopynodes/io/multiscale.py) already plan visible blocks and interleave Dask misses. [Holder packing](../../microscopynodes/blender_objects/holder.py) packs three floats per vertex and preserves unchanged ranges during partial updates. Keep these primitives.
 - [Geometry builders](../../microscopynodes/nodes/geometry/builders.py) now store calibration per instance. [Origin shifts](../../microscopynodes/blender_state/dataset.py) compensate each transform. `update_affine` still propagates edits by shared source ID until step 6.
 
@@ -115,6 +115,10 @@ Land the storage and read path first. Keep independent writes gated until step 6
 
 ### 3. Collect one request per node
 
+**Complete.** [The collector](../../microscopynodes/blender_state/ram_requests.py) rebuilds the requests from the live Blender trees on every refresh. Each request belongs to one channel of the current reader registration. It carries the original node for delivery, a resolved frame, Scale Mode, holder-relative affine, clip volume and visibility. A pending default recipe has a role in place of its node until attachment. Scripted imports use the exact queued node and the incoming model calibration. The [request tests](../../tests/test_ram_requests.py) cover both paths, duplicated inputs, animated placement and fallback under the RAM limit.
+
+Collection leaves the graph untouched. A disconnected import with Include enabled still requests data. Multiple links from one import make a single request. The current adapter uses a common crop only when all clip matrices agree. The reader keeps one packed range per slot until independent delivery is available.
+
 Split discovery from planning in `sync_imports` and `prepare_view`. Keep Blender reads on the main thread. Resolve holder timing, evaluated Include, object dependencies, Scale Mode, visibility, camera or viewport, slice cube and the evaluated affine of each instance. Use the same transform for geometry and frustum planning. If a custom matrix link cannot be resolved on the CPU, use the uncropped view within budget and report any budget failure. Never borrow another node’s transform. Keep computed Include conservative. A node used by two outputs makes one request. Two imported instances make two requests.
 
 Use the same collector for interactive updates, background loads, rendering and pending imports. Before a node exists, stage a request per intended recipe from the import job and bind it to the actual created instance on commit. Preserve exact pending-node targeting during scripted edits. Initially adapt requests to the old reader and compare plans before enabling divergent sibling views.
@@ -122,6 +126,12 @@ Use the same collector for interactive updates, background loads, rendering and 
 **Exit check** Duplicating, renaming or disconnecting a node has the expected effect without modifying the tree during collection. No visible 3D viewport means full-extent planning within budget, with culling restored when a viewport returns.
 
 ### 4. Plan views and memory across holders
+
+**Complete.** [Scene refresh](../../microscopynodes/blender_state/streams.py) evaluates one camera or viewport projection, collects all holders and plans their views before dispatch. Slice cubes remain holder-specific. Within each source slot, equal frame, Scale Mode and voxel-space clip matrices have one [view plan](../../microscopynodes/blender_state/in_memory.py). Each distinct visible group gets a share of the holder budget. Separate slots still reserve separate allocations because the current reader assembles and packs each separately.
+
+[Level selection](../../microscopynodes/io/multiscale.py) checks the selected extent, aligned XYZ storage, previous holder positions, partial repacking, dense output, transfer and bounded decode batch. Cache limits are trimmed before the next batch. A staging job replaces its holder in the budget while the previous mesh remains charged. The shared reader permits one transfer at a time. These limits cover managed sample buffers, excluding Blender and third-party allocator overhead.
+
+**Temporary delivery behavior.** Each group retains its own plan or error. If visible siblings disagree, the single shared range uses Static Scale when requested and the full extent when crops differ. Neither menu is rewritten. A failed static selection reports a RAM limit error. [Planning tests](../../tests/test_ram_planning.py) cover shared projection, grouping, independent levels, differing crops and replacement pressure.
 
 Gather all visible demand before dispatch. Preserve the current fair share per active holder. Within a holder, group identical demand before dividing its share so a default volume and surface do not halve one another’s resolution. Split incompatible demands and run `plan_view` or `plan_dynamic` independently. Recheck actual allocation sizes after level selection. Preserve static resolution errors and dynamic fallback to coarser native levels, then subsampling.
 
@@ -139,7 +149,7 @@ First deduplicate identical selected blocks. Then coalesce overlapping requests 
 
 ### 6. Commit independent results safely
 
-Move pending state, errors and normalization history to the consumer. Remove `ChannelStream._sync_mode` and first-node view selection when independent delivery is ready. Protect shared raw arrays from in-place normalization. Pack equal final samples once per holder and point all matching nodes at that range. Split ranges when results diverge. Retain the previous packed data for unchanged consumers and update all affected offsets after resizing.
+Move pending state, errors and normalization history to the consumer. Remove the shared resolution and crop fallback when independent delivery is ready. Protect shared raw arrays from in-place normalization. Pack equal final samples once per holder and point all matching nodes at that range. Split ranges when results diverge. Retain the previous packed data for unchanged consumers and update all affected offsets after resizing.
 
 Before publishing, validate the instance, binding generation and current view again. Discard obsolete completions after scrubbing, deletion, replacement or undo. Stage mixed local and file results before mutating Blender. On failure keep the last valid graph and data. Release job resources, shared memory and obsolete waiters on cancellation, reader restart, scene close and unregister.
 

@@ -545,11 +545,20 @@ def test_scale_menu_and_live_mode_switch():
         assert stream.key[1] == "s1" and stream.shape == (3, 3, 3)
         surface.default_value = "Multiscale"
         session.refresh(interactive=False)
-        assert volume.default_value == "Multiscale"
+        assert volume.default_value == "Static Scale"
+        assert surface.default_value == "Multiscale"
+        assert {group.requests[0].mode: group.plan.level.name for group in stream.views.values()} == {
+            "Static Scale": "s1", "Multiscale": "s0",
+        }
+        # The current shared range honors the fixed level until both request dynamic.
+        assert stream.key[1] == "s1"
+        volume.default_value = "Multiscale"
+        session.refresh(interactive=False)
+        assert len(stream.views) == 1
         assert stream.key[1] == "s0" and stream.shape == (5, 5, 5)
         volume.default_value = "Static Scale"
         session.refresh(interactive=False)
-        assert surface.default_value == "Static Scale"
+        assert surface.default_value == "Multiscale"
         assert stream.key[1] == "s1" and stream.shape == (3, 3, 3)
     finally:
         stop_streams()

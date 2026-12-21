@@ -288,9 +288,14 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False) -> Import
                         for node in Dataset.from_holder(request.holder)._imports()):
                     raise ValueError("Reload the existing RAM sources before adding channels")
             pending = {node: ch.identifier for node, ch in zip(request.targets, model.channels)}
+            recipes = tuple(
+                (ch.identifier, kind)
+                for ch, viz in zip(model.channels, request.visualization)
+                for kind in ("volume", "surface") if getattr(viz, kind)
+            )
             job.stream = StreamingDataset(context, model, previous=previous, replacing=pending)
             job.ready = job.stream.begin_load(
-                request.holder, model, interactive=modal, pending_imports=pending, append=request.append,
+                request.holder, model, interactive=modal, pending_imports=pending, recipes=recipes, append=request.append,
             )
         elif model.local_files_exist and not any(ch.force_remaking_files for ch in model.channels):
             job.ready = True
