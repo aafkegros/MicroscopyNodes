@@ -37,8 +37,8 @@ The panel and Python API share the file readers, data preparation, scene builder
 | Hide a shader contribution while retaining its grid | `ds.volume.bundle["Signal"].visible = False` |
 | Edit its contrast ramp | `ds.volume.bundle["Signal"].shader.contrast_limits = (.1, .9)` |
 | Open the underlying material tree | `ds.volume.material.node_tree` |
-| Update Data only | `ds.set_state(model, update_data=True, update_settings=False)` |
-| Update Settings only | `ds.set_state(model, update_data=False, update_settings=True)` |
+| Update Data only | `ds.update(model, update_data=True, update_settings=False)` |
+| Update Settings only | `ds.update(model, update_data=False, update_settings=True)` |
 
 **Update Data** refreshes source bindings and preserves styling. **Update Settings** reapplies the requested managed controls even when the panel values have not changed. A manual palette edit can therefore be overwritten. Custom shader links and derived outputs stay in the graph.
 
@@ -176,7 +176,9 @@ Use `replace_channel` to change geometry while retaining the channel’s identit
 
 ## Change an import or its calibration
 
-After the editor closes, the typed import node has two update methods. The same calls work on the underlying Blender node through `micn.update_source(node, source)` and `micn.update_affine(node, affine)`. A managed channel exposes its Blender node as `channel.import_node`. This can be `None` for derived outputs.
+After the editor closes, the typed import node has two update methods. The same calls work on the underlying Blender node through `micn.update_source(node, source)` and `micn.update_affine(node, affine)`. Read `channel.import_node` to get a typed nodebpy wrapper for the current import. Volume and default surface channels return `ImportMicroscopyVolume`. Label masks return `ImportMicroscopyMeshes`. A derived output without a single associated import returns `None`. Use `.i` and `.o` for typed sockets and `.node` for the underlying Blender node. Iterating `obj.import_nodes` or `source.import_nodes` still yields raw Blender nodes.
+
+See the [Python API reference](python_reference.md) for signatures, overloads and model fields.
 
 ```python
 import numpy as np
@@ -188,6 +190,12 @@ with ds.volume() as volume:
 
 with ds.surface() as surface:
     reference = surface.import_grid(ds.sources["DNA"])
+
+# Retrieve the existing import through the channel, including after reopening a file.
+dna = ds.volume.bundle["Signal"].import_node
+if dna is None:
+    raise ValueError("Signal has no single associated import")
+print(dna.node.name, dna.o.grid.socket.name)
 
 # Both imports use the same calibration. XYZ spacing is in dataset units.
 dna.update_affine(np.diag([0.2, 0.2, 0.8, 1.0]))

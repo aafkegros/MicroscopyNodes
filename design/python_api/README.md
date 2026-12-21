@@ -4,6 +4,8 @@ Blender owns the scene. The Python API wraps its objects and nodes. Read the [ow
 
 The [node rewrite subplan](node_rewrite.md) describes how the GUI and Python builders share nodebpy classes. The [Python node reference](../../docs/node_reference.md) is generated from their signatures and socket declarations when the documentation builds.
 
+The [Python API reference](../../docs/python_reference.md) is generated from public signatures and Pydantic field descriptions during the documentation build. [Runtime checks](../../tests/test_public_api.py) verify that type hints resolve inside Blender and model schemas remain readable.
+
 ## Run the examples in Blender
 
 Enable the development extension, open **Scripting → Text Editor → Open**, choose a [script](examples/) and press **Alt P**. Each script includes its demo data or generates temporary inputs. You can paste the entire script into a new text block. Without a visible 3D Viewport, automatic RAM culling loads the full extent within budget and resumes when the viewport returns. Start each example in an empty scene to avoid overlapping objects. The [GUI guide](../../docs/python_api.md) maps panel actions to Python calls.
@@ -82,7 +84,7 @@ ds = micn.load(model)
 
 Both sources have `ix == 0`. Import assigns a distinct source ID to each. A source may feed multiple representations. Each output is identified by its representation and Blender bundle socket. Shader slots follow the actual links into Add Shaders.
 
-The reload panel works with one file. Keep the Python model for multi-file imports. To reapply it to an existing holder, use `ds.set_state(model)` with the complete configuration.
+The reload panel works with one file. Keep the Python model for multi-file imports. To reapply it to an existing holder, use `ds.update(model)` with the complete configuration.
 
 Multi-file progress and RAM status display separate lines for each source.
 

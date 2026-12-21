@@ -117,13 +117,14 @@ def apply_pixel_sizes(affine, sizes):
 
 class SourceModel(BaseModel):
     """Lazy source data, frame range and XYZ affine in physical units."""
-    name: str = ""
-    source_name: str | None = None  # Unmodified label from reader metadata.
-    dataset_resolution: int
+    name: str = Field(default="", description="Name used when adding this source.")
+    source_name: str | None = Field(default=None, description="Original channel label from the reader.")
+    dataset_resolution: int = Field(description="Zero-based resolution index in the source dataset.")
 
     @classmethod
     def from_file(cls, path: FilePath, *, channel: int = 0, name: str | None = None,
                   resolution: int | None = None, axes_order: str | None = None) -> "SourceModel":
+        """Select one channel and resolution from file metadata without loading a scene."""
         from .file_to_array.options import read_source_options, select_source
         from .ui.preferences import addon_preferences
 
@@ -144,6 +145,7 @@ class SourceModel(BaseModel):
         axes_order: str | None = None, pixel_size: PixelSize | None = None,
         affine: Affine | None = None, unit: str | float = "µm",
     ) -> "SourceModel":
+        """Select one array channel with XYZ calibration, keeping the data lazy."""
         from .file_to_array.arrays import array_sources
 
         sources = array_sources(data, axes_order=axes_order, pixel_size=pixel_size, affine=affine, unit=unit)
@@ -154,18 +156,18 @@ class SourceModel(BaseModel):
             source.name = validate_channel_name(name)
         return source
 
-    ix: int  # Index in the original array.
-    axes_order: str # removes channel axis - optional later: make xarray?
-    source_axes_order: str | None = None
-    mask_path: str | None = None
-    affine: List[List[float]] = Field(default_factory=lambda: np.eye(4).tolist()) #transforms into unit space
-    unit: float #the data-unit in meters, affine transform maps into this
-    frame_start: int | None = None
-    frame_end: int | None = None
+    ix: int = Field(description="Zero-based channel index in the original array.")
+    axes_order: str = Field(description="Array axes after selecting the channel, for example zyx.")
+    source_axes_order: str | None = Field(default=None, description="Original axis order including c for multichannel data.")
+    mask_path: str | None = Field(default=None, description="Optional NumPy mask file.")
+    affine: List[List[float]] = Field(description="4×4 transform from XYZ voxel coordinates to physical coordinates.", default_factory=lambda: np.eye(4).tolist())
+    unit: float = Field(description="Length of one physical unit in meters. Also accepts a unit label such as µm.")
+    frame_start: int | None = Field(default=None, description="First source frame, zero-based and inclusive.")
+    frame_end: int | None = Field(default=None, description="Last source frame, zero-based and inclusive.")
 
-    source: str  # URI of the data
-    internal_path: str | None = None # path inside container sources such as zarr
-    min_rescale_xyz: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    source: str = Field(description="File path or URI identifying the array.")
+    internal_path: str | None = Field(default=None, description="Array path inside a container such as Zarr.")
+    min_rescale_xyz: Tuple[float, float, float] = Field(default=(1.0, 1.0, 1.0), description="Minimum rescaling factors in XYZ order.")
     _source_levels: tuple = PrivateAttr(default=())
     _source_chunk_bytes: int = PrivateAttr(default=0)
     _source_array_cache: Any = PrivateAttr(default=None)
@@ -204,7 +206,7 @@ class SourceModel(BaseModel):
         return self.source.startswith("array://")
 
     @property
-    def mask(self):
+    def mask(self) -> np.ndarray | None:
         if self.mask_path is None:
             return None
         if self._mask_cache is None:
@@ -212,23 +214,24 @@ class SourceModel(BaseModel):
         return self._mask_cache
 
     @field_validator("min_rescale_xyz")
-    def validate_min_rescale_xyz(cls, v):
+    def _validate_min_rescale_xyz(cls, v):
         if any(value < 1 for value in v):
             raise ValueError("min_rescale_xyz values must be greater than or equal to 1.")
         return tuple(float(value) for value in v)
 
     @field_validator("axes_order")
-    def validate_axes_order(cls, value):
+    def _validate_axes_order(cls, value):
         return _validate_axis_order(value, "txyz", "axes_order")
 
     @field_validator("source_axes_order")
-    def validate_source_axes_order(cls, value):
+    def _validate_source_axes_order(cls, value):
         if value is None:
             return None
         return _validate_axis_order(value, "tcxyz", "source_axes_order")
 
     @property
-    def data(self):
+    def data(self) -> da.Array:
+        """Lazy array with the channel axis removed."""
         channel_axis = self.channel_axis
         if channel_axis is None:
             return self._source_array
@@ -265,13 +268,13 @@ class SourceModel(BaseModel):
         return data[tuple(slices)]
 
     @property
-    def channel_axis(self):
+    def channel_axis(self) -> int | None:
         if self.source_axes_order is None or "c" not in self.source_axes_order:
             return None
         return self.source_axes_order.find("c")
 
     @property
-    def data_shape(self):
+    def data_shape(self) -> tuple[int, ...]:
         shape = tuple(self._source_array.shape)
         channel_axis = self.channel_axis
         if channel_axis is None:
@@ -283,12 +286,12 @@ class SourceModel(BaseModel):
         )
 
     @property
-    def data_dtype(self):
+    def data_dtype(self) -> np.dtype:
         return self._source_array.dtype
 
     @field_validator('affine')
     @classmethod
-    def validate_affine(cls, v: Affine) -> list[list[float]]:
+    def _validate_affine(cls, v: Affine) -> list[list[float]]:
         a = np.asarray(v, dtype=float)
         if a.shape != (4, 4):
             raise ValueError('Affine must be 4×4.')
@@ -299,14 +302,14 @@ class SourceModel(BaseModel):
         return a.tolist()
 
     @field_validator("unit", mode="before")
-    def parse_unit_scale(cls, v):
+    def _parse_unit_scale(cls, v):
         scale = unit_value(v)
         if not np.isfinite(scale) or scale <= 0:
             raise ValueError("Unit must be a positive finite scale")
         return scale
 
     @model_validator(mode="after")
-    def validate_frame_order(self):
+    def _validate_frame_order(self):
         if self.source_axes_order is None:
             self.source_axes_order = self.axes_order
         if self.source_axes_order.replace("c", "") != self.axes_order:
@@ -341,10 +344,10 @@ class SourceModel(BaseModel):
         return bounds("x"), bounds("y"), bounds("z")
 
     @property
-    def affine_matrix(self):
+    def affine_matrix(self) -> np.ndarray:
         return np.asarray(self.affine)
 
-    def holder_affine(self, dataset_origin):
+    def holder_affine(self, dataset_origin: np.ndarray) -> np.ndarray:
         # Apply the same offset to every channel before Blender converts
         # coordinates to single precision. Keep the source affine unchanged.
         affine = np.array(self.affine, dtype=float)
@@ -352,7 +355,7 @@ class SourceModel(BaseModel):
         return affine
 
     @property
-    def transformed_bbox(self):
+    def transformed_bbox(self) -> tuple[tuple[float, float], ...]:
         xs, ys, zs = self.intrinsic_bbox
         corners = np.array([
             [x, y, z, 1]
@@ -399,16 +402,16 @@ class MeshShader:
 
 class ChannelVizModel(BaseModel):
     """Default representations and material settings for one channel."""
-    ix: int = 0
-    name: str = Field(default_factory=lambda data: f"Channel {data['ix']}")
-    volume: bool = True
-    surface: bool = False
-    labelmask: bool = False
-    emission: bool = True
-    cmap: Colormap = Field(default_factory=lambda data: default_colormap(data["ix"]))
-    surf_resolution: int = 0 # will be deprecated?
-    contrast_limits: Contrast | None = None
-    opacity: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    ix: int = Field(default=0, description="Channel position used to choose the default name and color.")
+    name: str = Field(description="Name of the channel in the Blender bundle.", default_factory=lambda data: f"Channel {data['ix']}")
+    volume: bool = Field(default=True, description="Create a volume channel.")
+    surface: bool = Field(default=False, description="Extract a surface from the scalar grid.")
+    labelmask: bool = Field(default=False, description="Import integer labels as meshes.")
+    emission: bool = Field(default=True, description="Enable emission on the default shader.")
+    cmap: Colormap = Field(description="Color palette for this channel. Defaults to a color based on its position.", default_factory=lambda data: default_colormap(data["ix"]))
+    surf_resolution: int = Field(default=0, description="Resolution setting for mesh generation.")
+    contrast_limits: Contrast | None = Field(default=None, description="Lower and upper limits or a sequence of (stop, value) pairs.")
+    opacity: float | None = Field(description="Opacity setting from 0 to 100.", default=None, ge=0, le=100, allow_inf_nan=False)
 
     @property
     def volume_shader(self) -> VolumeShader:
@@ -424,21 +427,21 @@ class ChannelVizModel(BaseModel):
 
     @field_validator("contrast_limits")
     @classmethod
-    def validate_contrast(cls, limits):
+    def _validate_contrast(cls, limits):
         if limits is not None:
             contrast_stops(limits)
         return limits
 
     @field_validator("name")
     @classmethod
-    def valid_channel_name(cls, name):
+    def _valid_channel_name(cls, name):
         if name is None:
             return None
         return validate_channel_name(name)
 
     @model_validator(mode="before")
     @classmethod
-    def set_ix_defaults(cls, data):
+    def _set_ix_defaults(cls, data):
         if data is None:
             data = {}
         if not isinstance(data, dict):
@@ -450,7 +453,7 @@ class ChannelVizModel(BaseModel):
                 data.pop(key, None)
         return data
 
-    def for_channel(self, ix: int, name: str) -> "ChannelVizModel":
+    def _for_channel(self, ix: int, name: str) -> "ChannelVizModel":
         """Resolve omitted names and palettes when the output index is known."""
         settings = {key: getattr(self, key) for key in self.model_fields_set}
         settings.setdefault("name", name)
@@ -461,9 +464,9 @@ class ChannelVizModel(BaseModel):
 class ChannelModel(BaseModel):
     """One default visualization recipe for a data source."""
 
-    source: SourceModel
-    viz: ChannelVizModel = Field(default_factory=lambda data: ChannelVizModel(name=data["source"].name))
-    force_remaking_files: bool = False
+    source: SourceModel = Field(description="Data and calibration for one input channel.")
+    viz: ChannelVizModel = Field(description="Display settings for the default recipes.", default_factory=lambda data: ChannelVizModel(name=data["source"].name))
+    force_remaking_files: bool = Field(default=False, description="Rebuild cached files even when they already exist.")
 
     @property
     def data(self) -> SourceModel:
@@ -474,10 +477,11 @@ class ChannelModel(BaseModel):
         return self.viz.name
 
     @property
-    def source_name(self):
+    def source_name(self) -> str | None:
         return self.source.source_name
 
-    def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
+    def apply_viz_defaults(self, defaults: List[ChannelVizModel]) -> None:
+        """Apply display templates in source index order, preferring reader labels."""
         ix = self.source.ix
         template = defaults[ix % len(defaults)] if defaults else self.viz
         if self.source_name and self.source_name.strip():
@@ -515,54 +519,6 @@ class _SourcesView(Mapping[str, SourceModel]):
         return len(self.dataset.channels)
 
 
-_Channel = TypeVar("_Channel")
-
-
-class _Dataset(BaseModel, Generic[_Channel]):
-    channels: Annotated[List[_Channel], Field(min_length=1)]
-    name: str | None = None
-    cache_option: CacheOption = "IN_RAM"
-    cache_path: str = ""
-    dynamic_scale: bool = False
-
-    @property
-    def unit_label(self):
-        return unit_label_from_value(self.channels[0].data.unit) or "unit"
-
-    @field_validator("channels")
-    def no_different_units(cls, channels):
-        units = [ch.data.unit for ch in channels]
-        if len(set(units)) != 1:
-            raise ValueError("All channel units need to currently be the same")
-        return channels
-
-    @property
-    def intermediate_bbox(self):
-        # this is pre-loc and output transform, in channel units
-        bbs = [ch.data.transformed_bbox for ch in self.channels]
-        mins = [min(b[i][0] for b in bbs) for i in range(3)]
-        maxs = [max(b[i][1] for b in bbs) for i in range(3)]
-        mins = np.array(mins, dtype=float)
-        maxs = np.array(maxs, dtype=float)
-        return mins, maxs, maxs - mins
-
-    @property
-    def dataset_origin_world(self):
-        mins, _, _ = self.intermediate_bbox
-        return -mins
-
-    @property
-    def dataset_center_world(self):
-        _, _, extent = self.intermediate_bbox
-        return extent / 2.0
-
-    @model_validator(mode="after")
-    def set_defaults(self):
-        if not self.name:
-            self.name = 'Microscopy Dataset'
-        return self
-
-
 class SourceImport(BaseModel):
     """One source and its requested grid or label mesh, shared by every consumer."""
     data: SourceModel
@@ -578,6 +534,51 @@ class SourceImport(BaseModel):
     def identifier(self):
         return f"ch_id{self.slot}"
 
+
+_Channel = TypeVar("_Channel", ChannelModel, SourceImport)
+
+
+class _Dataset(BaseModel, Generic[_Channel]):
+    channels: Annotated[List[_Channel], Field(description="Ordered channels to import. All must use the same physical unit.", min_length=1)]
+    name: str | None = Field(default=None, description="Dataset name used when creating the holder.")
+    cache_option: CacheOption = Field(default="IN_RAM", description="Storage mode for imported data.")
+    cache_path: str = Field(default="", description="Directory used for a custom file cache.")
+    dynamic_scale: bool = Field(default=False, description="Allow RAM streaming to choose the sampling resolution dynamically.")
+
+    @property
+    def unit_label(self) -> str:
+        return unit_label_from_value(self.channels[0].data.unit) or "unit"
+
+    @field_validator("channels")
+    def _no_different_units(cls, channels):
+        units = [ch.data.unit for ch in channels]
+        if len(set(units)) != 1:
+            raise ValueError("All channel units need to currently be the same")
+        return channels
+
+    @property
+    def intermediate_bbox(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # this is pre-loc and output transform, in channel units
+        bbs = [ch.data.transformed_bbox for ch in self.channels]
+        mins = np.array([min(b[i][0] for b in bbs) for i in range(3)], dtype=float)
+        maxs = np.array([max(b[i][1] for b in bbs) for i in range(3)], dtype=float)
+        return mins, maxs, maxs - mins
+
+    @property
+    def dataset_origin_world(self) -> np.ndarray:
+        mins, _, _ = self.intermediate_bbox
+        return -mins
+
+    @property
+    def dataset_center_world(self) -> np.ndarray:
+        _, _, extent = self.intermediate_bbox
+        return extent / 2.0
+
+    @model_validator(mode="after")
+    def _set_defaults(self):
+        if not self.name:
+            self.name = 'Microscopy Dataset'
+        return self
 
 
 class ImportBatch(_Dataset[SourceImport]):
@@ -615,17 +616,17 @@ class DatasetModel(_Dataset[ChannelModel]):
 
     @field_validator("channels", mode="before")
     @classmethod
-    def default_channels(cls, channels):
+    def _default_channels(cls, channels):
         result = []
         for i, ch in enumerate(channels):
             if isinstance(ch, SourceModel):
                 ch = ChannelModel(source=ch)
             if isinstance(ch, ChannelModel) and "ix" not in ch.viz.model_fields_set:
-                ch = ch.model_copy(update={"viz": ch.viz.for_channel(i, ch.source.name)})
+                ch = ch.model_copy(update={"viz": ch.viz._for_channel(i, ch.source.name)})
             result.append(ch)
         return result
 
-    slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER"
+    slice_cube_mode: Literal["GEOMETRY", "SHADER"] = Field(default="SHADER", description="Apply slicing in geometry or in the shader.")
 
     @classmethod
     def from_array(
@@ -702,18 +703,19 @@ class DatasetModel(_Dataset[ChannelModel]):
             ch.viz.labelmask = True
         return model
 
-    def apply_viz_defaults(self, defaults: List[ChannelVizModel]):
+    def apply_viz_defaults(self, defaults: List[ChannelVizModel]) -> None:
+        """Apply display templates in source index order, preferring reader labels."""
         # Blender's name callback only runs in the UI. Keep source_name
         # intact and disambiguate labels that sanitize to the same bundle key.
-        used = set()
+        used: set[str] = set()
         for channel in self.channels:
             channel.apply_viz_defaults(defaults)
             channel.viz.name = unique_channel_name(channel.name, used)
             used.add(channel.name)
 
     @field_validator("channels")
-    def deduplicate_channel_names(cls, channels):
-        used = set()
+    def _deduplicate_channel_names(cls, channels: list[ChannelModel]) -> list[ChannelModel]:
+        used: set[str] = set()
         for i, ch in enumerate(channels):
             name = unique_channel_name(ch.name, used)
             if name != ch.name:
@@ -723,10 +725,11 @@ class DatasetModel(_Dataset[ChannelModel]):
         return channels
 
 class SceneModel(BaseModel):
-    output_scale: float # conversion factor for blender scales
-    import_transform: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """Scale and initial placement for imported datasets."""
+    output_scale: float = Field(description="Meters represented by one Blender unit.")
+    import_transform: Tuple[float, float, float] = Field(default=(0.0, 0.0, 0.0), description="Anchor fractions along XYZ for initial holder placement.")
 
-    def import_placement(self, input_scale, bbox):
+    def import_placement(self, input_scale: float, bbox: tuple[np.ndarray, np.ndarray, np.ndarray]) -> tuple[float, np.ndarray]:
         """Scale and origin offset before any user edits to the holder."""
         scale = float(input_scale) / self.output_scale
         # Origin preserves source coordinates. Center modes anchor the bounds.
@@ -735,11 +738,11 @@ class SceneModel(BaseModel):
         return scale, offset * scale
 
     @field_validator("output_scale", mode="before")
-    def parse_output_scale(cls, v):
+    def _parse_output_scale(cls, v):
         return cls.output_scale_value(v)
 
     @field_validator("import_transform", mode="before")
-    def parse_import_transform(cls, value):
+    def _parse_import_transform(cls, value):
         if isinstance(value, str):
             return {
                 "ZERO": (0.0, 0.0, 0.0),
@@ -749,5 +752,5 @@ class SceneModel(BaseModel):
         return tuple(float(component) for component in value)
 
     @classmethod
-    def output_scale_value(cls, value):
+    def output_scale_value(cls, value: str | float) -> float:
         return output_scale_for_import_scale(value)

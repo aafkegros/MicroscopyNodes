@@ -80,7 +80,9 @@ class _Branch:
 
 
 class VolumeBranch(_Branch):
-    def apply_defaults(self, shader: VolumeShader):
+    """Live shading controls for one grid in the shared volume material."""
+
+    def _apply_defaults(self, shader: VolumeShader):
         self._apply_palette(shader)
         for name in ("contrast_limits", "opacity", "emission"):
             value = getattr(shader, name)
@@ -153,11 +155,13 @@ class VolumeBranch(_Branch):
         self.microscopy_shading.inputs["Emission / Scattering"].default_value = float(not value)
 
     def copy(self) -> VolumeShader:
+        """Capture managed settings as a detached style that another volume channel can apply."""
         return VolumeShader(colormap=self.colormap, contrast_limits=self.contrast_limits,
                             alpha_limits=self.alpha_limits, opacity=self.opacity,
                             emission=self.emission, alpha_mode=self.alpha_mode)
 
-    def apply(self, style: VolumeShader):
+    def apply(self, style: VolumeShader) -> None:
+        """Update only the shader settings supplied in style."""
         if not isinstance(style, VolumeShader):
             raise TypeError("Expected VolumeShader")
         for field in fields(VolumeShader):
@@ -166,11 +170,14 @@ class VolumeBranch(_Branch):
                 setattr(self, field.name, value)
 
     def edit(self) -> AbstractContextManager[VolumeShaderEdit]:
+        """Open this material in nodebpy and connect the edited sockets on successful exit."""
         return edit_shader(VolumeShaderEdit(self))
 
 
 class MeshBranch(_Branch):
-    def apply_defaults(self, shader: MeshShader):
+    """Live shading controls for one geometry channel in the shared mesh material."""
+
+    def _apply_defaults(self, shader: MeshShader):
         self._apply_palette(shader)
         with suppress(KeyError):
             strength = self.principled.inputs["Emission Strength"]
@@ -189,14 +196,15 @@ class MeshBranch(_Branch):
         return None
 
     @property
-    def principled(self):
+    def principled(self) -> bpy.types.ShaderNodeBsdfPrincipled:
         return self._node("principled")
 
     @property
-    def filter(self):
+    def filter(self) -> bpy.types.ShaderNodeGroup:
         return self._node("filter_geometry_by_attribute")
 
     def copy(self) -> MeshShader:
+        """Capture managed settings as a detached style that another mesh channel can apply."""
         signal = self.signal_attribute
         style = MeshShader(attribute=signal.attribute_name if signal else None, colormap=self.colormap)
         # Custom strengths and removed Principled nodes have no boolean equivalent.
@@ -206,7 +214,8 @@ class MeshBranch(_Branch):
                 style.emission = bool(strength)
         return style
 
-    def apply(self, style: MeshShader):
+    def apply(self, style: MeshShader) -> None:
+        """Update only the shader settings supplied in style."""
         if not isinstance(style, MeshShader):
             raise TypeError("Expected MeshShader")
         if style.colormap is not None:
@@ -227,4 +236,5 @@ class MeshBranch(_Branch):
             builder.link(reader.o.factor, lut.inputs["Fac"])
 
     def edit(self) -> AbstractContextManager[ShaderEdit]:
+        """Open this material in nodebpy and connect the edited sockets on successful exit."""
         return edit_shader(ShaderEdit(self))

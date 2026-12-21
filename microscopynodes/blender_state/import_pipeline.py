@@ -2,7 +2,7 @@
 
 DatasetModel describes what to load. prepare_data obtains the inputs that
 Blender's import nodes will use. apply_import selects the target and hands
-those inputs to Dataset.update_dataset, which builds or updates the live
+those inputs to Dataset._apply_batch, which builds or updates the live
 Blender objects and connects their nodes.
 """
 from collections.abc import Iterable
@@ -120,7 +120,7 @@ def _reserved_slots(dataset: Dataset) -> set[int]:
         for mat in obj.object.data.materials:
             if mat and mat.node_tree:
                 keys.update(node["_MiN_source_id"] for node in mat.node_tree.nodes if "_MiN_source_id" in node)
-    stream = stream_for_holder(dataset._require_holder().object)
+    stream = stream_for_holder(dataset.holder.object)
     if stream:
         keys.update(c.channel.identifier for c in stream.channels)
     return {int(key[5:]) for key in keys if key.startswith("ch_id") and key[5:].isdigit()}
@@ -139,14 +139,14 @@ def _storage(holder):
 
 
 def check_units(dataset: Dataset, source: SourceModel):
-    holder = dataset._require_holder()
+    holder = dataset.holder
     if holder.DATASET_INPUT_SCALE in holder.object and source.unit != holder.object[holder.DATASET_INPUT_SCALE]:
         raise ValueError("All sources must use the same spatial units as the holder")
 
 
 def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | ChannelModel]) -> ImportRequest:
     """Append default recipes without changing the source or its file index."""
-    holder = dataset._require_holder().object
+    holder = dataset.holder.object
     names = set(dataset.sources)
     representations = (dataset.volume, dataset.surface, dataset.labelmask)
     geometry = any(node.name.startswith("SLICE_CUBE_ch_id")
@@ -162,7 +162,7 @@ def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | Ch
         primary = next(obj for obj in representations if getattr(channel.viz, obj.local_name))
         kind = primary.local_name
         ix = (len(primary.bundle) if primary.exists else 0) + sum(getattr(ch.viz, kind) for ch in incoming)
-        channel = channel.model_copy(update={"viz": channel.viz.for_channel(ix, channel.source.name)})
+        channel = channel.model_copy(update={"viz": channel.viz._for_channel(ix, channel.source.name)})
         used = output_names.copy()
         for obj in representations:
             if obj.exists and getattr(channel.viz, obj.local_name):
@@ -188,7 +188,7 @@ def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | Ch
 
 def bind_pending_imports(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport]):
     """Prepare and bind explicit nodes in one data-only job, without recipes."""
-    holder = dataset._require_holder().object
+    holder = dataset.holder.object
     if not pending:
         from .streams import stream_for_holder, _refresh_scene
 
@@ -336,7 +336,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     """Apply a ready job once on Blender's main thread and return the live dataset.
 
     Revalidate the original target after any wait, apply scene-wide options
-    and delegate object and node changes to Dataset.update_dataset. On success
+    and delegate object and node changes to Dataset._apply_batch. On success
     the dataset takes over the RAM stream. Call job.close() on failure.
     """
     if job.closed or not job.ready:
@@ -348,20 +348,21 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         job.close()
         return None
 
-    if dataset is None:
-        dataset = (Dataset.from_holder(request.holder, request.scene)
-                   if request.holder is not None else Dataset(scene=request.scene, _defer=True))
-    elif (dataset.scene.scene != request.scene or
-          (dataset.holder.object if dataset.holder else None) != request.holder):
+    if dataset is not None and (
+            dataset.scene.scene != request.scene or dataset.holder.object != request.holder):
         raise ValueError("The dataset does not match the prepared import target")
+    if dataset is None and request.holder is not None:
+        dataset = Dataset._from_scene(request.scene, request.holder)
     if not request.visualization and not request.targets:
         raise ValueError("Applying a data batch requires explicit import nodes")
     if request.targets:
+        if dataset is None:
+            raise ValueError("Explicit targets require an existing dataset")
         live = set(dataset.sources.nodes())
         for node, original in zip(request.targets, request.original_ids, strict=True):
             if node not in live or source_id(node) != original:
                 raise ValueError("The target import node changed during preparation")
-    elif request.append and request.holder is not None:
+    elif request.append and dataset is not None:
         # A modal export can outlive another append to this same holder.
         occupied = _reserved_slots(dataset)
         if any(ch.slot in occupied or ch.name in dataset.sources for ch in job.model.channels):
@@ -372,7 +373,9 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         if request.overwrite_render_settings:
             set_render_settings()
     with _preserve_selection(context):
-        dataset.update_dataset(job.model, request.visualization, slice_cube_mode=request.slice_cube_mode,
+        if dataset is None:
+            dataset = Dataset._from_scene(request.scene)
+        dataset._apply_batch(job.model, request.visualization, slice_cube_mode=request.slice_cube_mode,
                                update_data=request.update_data, update_settings=request.update_settings,
                                stream=job.stream, append=request.append, targets=request.targets)
         job.stream = None  # The scene now owns the attached stream.

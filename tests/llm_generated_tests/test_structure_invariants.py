@@ -4,14 +4,15 @@ import bpy
 import numpy as np
 
 import microscopynodes
-from microscopynodes.blender_state import Dataset, Scene
+from microscopynodes.blender_state import Dataset
+from microscopynodes.blender_state.import_pipeline import build_request, run_import
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
 from ..utils import prep_load, do_load
 
 
 def _dataset_from_reload():
-    return Dataset(holder=bpy.context.scene.MiN_reload)
+    return Dataset.from_holder(bpy.context.scene.MiN_reload)
 
 
 def _set_slice_cube_to_normalized_bounds(dataset_model, dataset, bounds_min, bounds_max):
@@ -52,13 +53,13 @@ def _load_single_surface_with_affine_translation(translation):
     affine[:3, 3] = np.array(translation, dtype=float)
     dataset_model.channels[0].data.affine = affine.tolist()
 
-    Scene.from_blender_ui()
-    dataset = Dataset(holder=bpy.context.scene.MiN_reload)
-    dataset.set_state(
-        dataset_model,
-        update_data=bpy.context.scene.MiN_update_data,
-        update_settings=bpy.context.scene.MiN_update_settings,
-    )
+    scene = bpy.context.scene
+    dataset = run_import(build_request(
+        dataset_model, holder=scene.MiN_reload,
+        update_data=scene.MiN_update_data, update_settings=scene.MiN_update_settings,
+        overwrite_background_color=scene.MiN_overwrite_background_color,
+        overwrite_render_settings=scene.MiN_overwrite_render_settings,
+    ))
     dataset.slicecube.object.scale = tuple(
         float(value) * 100.0
         for value in dataset.slicecube.object.scale
@@ -133,8 +134,8 @@ def test_surface_reload_does_not_reconnect_removed_shader_link():
     mat.node_tree.links.remove(output_input.links[0])
     assert len(output_input.links) == 0
 
-    reloaded = Dataset(holder=bpy.context.scene.MiN_reload)
-    reloaded.set_state(
+    reloaded = Dataset.from_holder(bpy.context.scene.MiN_reload)
+    reloaded.update(
         dataset_model,
         update_data=bpy.context.scene.MiN_update_data,
         update_settings=bpy.context.scene.MiN_update_settings,
@@ -156,7 +157,7 @@ def test_visibility_socket_matches_channel_visibility():
     for ch in dataset_model.channels:
         if not ch.viz.volume:
             continue
-        assert dataset.volume.bundle[ch.name].import_node.inputs["Include"].default_value
+        assert dataset.volume.bundle[ch.name].import_node.node.inputs["Include"].default_value
 
 
 def test_volume_infer_visibility_returns_boolean_mask():

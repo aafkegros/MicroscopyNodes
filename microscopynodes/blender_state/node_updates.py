@@ -44,8 +44,8 @@ def _editable_matrix(node):
 def update_affine(node: ImportNode, affine: Affine) -> None:
     """Set the absolute XYZ calibration on all imports sharing this node's source."""
     ds, node = _target(node)
-    holder = ds._require_holder()
-    values = np.asarray(SourceModel.validate_affine(affine), dtype=np.float64)
+    holder = ds.holder
+    values = np.asarray(SourceModel._validate_affine(affine), dtype=np.float64)
     values[:3, 3] -= holder.dataset_intermediate_bbox[0]
     source = ImportedSource(ds, source_id(node))
     # Validate every use before writing any matrix, including hidden siblings.
@@ -57,8 +57,8 @@ def update_affine(node: ImportNode, affine: Affine) -> None:
 
 
 def _reuse(ds, node, source):
-    holder = ds._require_holder().object
-    if source.dataset._require_holder().object != holder:
+    holder = ds.holder.object
+    if source.dataset.holder.object != holder:
         raise ValueError("Use a SourceModel to transfer data between datasets")
     if source.identifier == source_id(node):
         return source
@@ -98,7 +98,7 @@ def update_source(node: ImportNode, source: SourceModel | ImportedSource) -> Imp
     if not isinstance(source, SourceModel):
         raise TypeError("Expected a SourceModel or an ImportedSource")
     check_units(ds, source)
-    SourceModel.validate_affine(source.affine)
+    SourceModel._validate_affine(source.affine)
     current = ImportedSource(ds, source_id(node))
     names = set(ds.sources)
     if len(current.import_nodes) > 1:
@@ -115,7 +115,7 @@ def update_source(node: ImportNode, source: SourceModel | ImportedSource) -> Imp
     )
     bind_pending_imports(ds, {node: item})
     # Maintain the panel's reload hint after replacing the last source.
-    holder = ds._require_holder().object
+    holder = ds.holder.object
     if len(ds.sources) == 1:
         holder["_MiN_source"] = source.source
         if holder["_MiN_scale"] != "DYNAMIC":

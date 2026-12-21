@@ -9,8 +9,8 @@ from ..handle_blender_structs.min_keys import min_keys
 class SliceCubeObject(MiNObject):
     min_type = min_keys.SLICECUBE
 
-    def init_obj(self):
-        super().init_obj()
+    def _init_obj(self):
+        super()._init_obj()
         slicecube = self.object
         slicecube.name = "slice cube"
 

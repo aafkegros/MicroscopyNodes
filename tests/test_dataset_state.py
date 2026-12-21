@@ -54,8 +54,8 @@ def test_live_views(sources, storage):
         entry = ds.volume.bundle[path.stem]
         assert entry.source == ds.sources[path.stem]
         assert entry.source_id == f"ch_id{i}"
-        assert entry.import_node.inputs["channel_ix"].default_value == 0
-        assert entry.import_node.inputs["original_path"].default_value == str(path)
+        assert entry.import_node.node.inputs["channel_ix"].default_value == 0
+        assert entry.import_node.node.inputs["original_path"].default_value == str(path)
         assert entry.visible
     assert ds.surface.bundle["DNA"].identifier != ds.volume.bundle["DNA"].identifier
     assert ds.surface.bundle["DNA"].mesh is not None
@@ -83,7 +83,7 @@ def test_live_views(sources, storage):
     bundle.bundle_items.new("FLOAT", "Derived")
     tree.links.new(bundle.inputs[0].links[0].from_socket, bundle.inputs["Derived"])
     derived = attached.volume.bundle["Derived"]
-    assert derived.import_node == entry.import_node and derived.source == attached.sources["DNA"]
+    assert derived.import_node.node == entry.import_node.node and derived.source == attached.sources["DNA"]
     assert derived.grid is not None and derived.shader_slot is None
 
     surface = ds.surface.object
@@ -154,7 +154,7 @@ def test_reopen_offline(sources, tmp_path, monkeypatch):
     restored = min.Dataset.from_holder(holder)
     assert restored.sources["Signal"].path == str(sources[1])
     signal = restored.volume.bundle["Signal"]
-    assert signal.import_node.inputs["original_path"].default_value == str(sources[1])
+    assert signal.import_node.node.inputs["original_path"].default_value == str(sources[1])
     assert signal.shader_slot == 1
     restored.add_channel(min.Source(np.ones((4, 4, 4)), name="New"))
     with restored.volume("Computed") as volume:
@@ -202,7 +202,7 @@ def test_legacy_recovery_is_read_only(sources):
     entry = min.Dataset.from_holder(holder).volume.bundle["DNA"]
     assert entry.source_id == "ch_id0"
     assert entry.shader_slot == 0
-    assert "_MiN_source_id" not in entry.import_node
+    assert "_MiN_source_id" not in entry.import_node.node
 
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])

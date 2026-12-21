@@ -6,13 +6,16 @@ from numpy import ndarray
 from bpy.types import Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
-from .nodes.geometry import ImportMicroscopyVolume
-from .models import Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path
+from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
+from .models import Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 class Scene:
     """Live scene-wide placement controls shared by all holders."""
     scene: BlenderScene
+    def __init__(self, scene: BlenderScene | None = None) -> None: ...
+    @property
+    def scene_model(self) -> SceneModel: ...
     import_scale: Literal[
         "AUTO_SCALE", "NANOMETER_SCALE", "NANOMETER_DECIMETER_SCALE",
         "NANOMETER_CENTIMETER_SCALE", "MICROMETER_SCALE",
@@ -56,8 +59,6 @@ class _Channel:
     def expose_input(self, name: str, socket: Socket | NodeSocket, *,
                      min_value: float | None = None, max_value: float | None = None) -> ChannelInput: ...
     @property
-    def import_node(self) -> Node | None: ...
-    @property
     def source_id(self) -> str | None: ...
     @property
     def shader_slot(self) -> int | None: ...
@@ -76,6 +77,8 @@ class _Channel:
     visible: bool
 
 class VolumeChannel(_Channel):
+    @property
+    def import_node(self) -> ImportMicroscopyVolume | None: ...
     shader: VolumeBranch
     @property
     def grid(self) -> FloatSocketGrid:
@@ -83,6 +86,8 @@ class VolumeChannel(_Channel):
         ...
 
 class MeshChannel(_Channel):
+    @property
+    def import_node(self) -> ImportMicroscopyVolume | ImportMicroscopyMeshes | None: ...
     shader: MeshBranch
     @property
     def mesh(self) -> GeometrySocket: ...
@@ -95,6 +100,9 @@ class MultiChannelObject(ObjectHandle, Generic[_ChannelT]):
     def exists(self) -> bool:
         """Whether the representation already has a Blender object."""
         ...
+    def __init__(self, obj: Object) -> None: ...
+    @property
+    def import_nodes(self) -> Iterable[Node]: ...
     material: Material
     node_tree: GeometryNodeTree
     @property
@@ -163,8 +171,8 @@ class Dataset:
     objects: Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]
     def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject[MeshChannel]]: ...
     holder: Holder
-    axes: ObjectHandle
-    slicecube: ObjectHandle
+    axes: ObjectHandle | None
+    slicecube: ObjectHandle | None
     @property
     def volume(self) -> MultiChannelObject[VolumeChannel]: ...
     @property
@@ -179,4 +187,4 @@ class Dataset:
         ...
     def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportedSource: ...
     def add_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[ImportedSource]: ...
-    def set_state(self, dataset_model: DatasetModel, update_data: bool = True, update_settings: bool = True) -> None: ...
+    def update(self, model: DatasetModel, *, update_data: bool = True, update_settings: bool = True) -> None: ...

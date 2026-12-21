@@ -25,7 +25,7 @@ class Holder(MiNObject):
     SCENE_IMPORT_OFFSET = "_MiN_scene_import_offset"
     SCENE_IMPORT_TRANSFORM_ATTRIBUTE = "scene import transform"
 
-    def init_obj(self):
+    def _init_obj(self):
         self.object = create_object(
             vertices=np.zeros((1, 3), dtype=float),
             name=self.min_type.name.lower(),

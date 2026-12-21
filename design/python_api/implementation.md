@@ -10,7 +10,7 @@ Python factories → DatasetModel ┼→ build_request → prepare_data
 ds.add_channels(...) ────────────┤                      ↓
 Scripted edits → queued nodes ──┘               apply_import
                                                        ↓
-                                                Dataset.update_dataset
+                                                Dataset._apply_batch
                                                ↙                      ↘
                                       default recipes           explicit targets
                                                ↘                      ↙
@@ -51,7 +51,7 @@ Use the [ten workflow examples](workflows.md) as design checks. Keep domain algo
 | `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
 | `_EditSession._commit_imports`, `bind_pending_imports` | Submit surviving import nodes in a single request on successful exit. | Scripted graph edits |
-| `Dataset.update_dataset` | Place the batch, apply recipes or bind explicit nodes, and finish the stream and timeline update. | Both runners |
+| `Dataset._apply_batch` | Place the batch, apply recipes or bind explicit nodes, and finish the stream and timeline update. | Both runners |
 | `geometry.bind_import` | Write one prepared grid or label mesh to a specific Blender node and its managed affine. | Default recipes, reloads and scripted imports |
 | `add_channel`, `replace_channel` | Edit the actual bundle links and shader branches. Resolve slots from connections. | Default recipes and edit contexts |
 
@@ -65,7 +65,7 @@ The GUI and convenience loaders choose the default visualizations. `build_reques
 
 `ImportBatch` groups these requests for one worker message or RAM read. It shares the storage policy and bounds calculation with the public model. Each source’s `products` mapping starts with empty constructors and metadata, then preparation fills the requested entries. The file worker can return those entries without replacing the original lazy arrays. RAM keeps a single buffer per imported source.
 
-`apply_import` passes the batch and display settings separately to `Dataset.update_dataset`. Default recipes and scripts call `add_channel()` with a grid or mesh. The GUI’s Add Empty Channel operator calls the shared private `_add_channel()` helper directly to create an unlinked bundle input and its shader. Default recipes supply the prepared intensity range, histogram or label count and associate the import with the resulting Blender bundle socket. Scripts choose which sockets to add independently of source binding. The default color follows the new channel’s position in the bundle, including after shader rewiring.
+`apply_import` passes the batch and display settings separately to `Dataset._apply_batch`. Scripts call `add_channel()` with a grid or mesh. The public method and default recipes share `_add_channel()`, which keeps prepared shader defaults out of the scripting signature. The GUI’s Add Empty Channel operator calls the shared private `_add_channel()` helper directly to create an unlinked bundle input and its shader. Default recipes supply the prepared intensity range, histogram or label count and associate the import with the resulting Blender bundle socket. Scripts choose which sockets to add independently of source binding. The default color follows the new channel’s position in the bundle, including after shader rewiring.
 
 ### Channel controls
 
@@ -91,7 +91,7 @@ The local names `volume`, `surface` and `labelmask` select the default recipes f
 
 Source discovery, slot reservation, placement updates and the mixed-file reload check include all managed objects. Default handles take precedence in source lookup. Named objects participate in data rebinding without running default graph construction or style updates. [Named object tests](../../tests/test_named_objects.py) cover shared RAM grids, reopening, placement and edits across trees.
 
-The GUI, loaders and dataset appends use [default recipes](../../microscopynodes/blender_objects/recipes.py). Each recipe creates an import, adds the slicing control and calls the same `add_channel()` used by scripts. The volume recipe supplies the histogram and intensity range. The surface recipe runs Grid to Mesh and exposes its threshold. The label recipe imports meshes and remaps object IDs for coloring. The import’s Include control remains shared by its consumers.
+The GUI, loaders and dataset appends use [default recipes](../../microscopynodes/blender_objects/recipes.py). Each recipe creates an import, adds the slicing control and calls the same private channel builder as the scripting method. The volume recipe supplies the histogram and intensity range. The surface recipe runs Grid to Mesh and exposes its threshold. The label recipe imports meshes and remaps object IDs for coloring. The import’s Include control remains shared by its consumers.
 
 A scripted edit starts with the existing graph or an empty bundle. It can import a grid into any tree and choose the processing before adding an output. A mesh added by a script has no implicit threshold or object-ID mapping. On reload, a scripted grid import with a matching prepared grid reuses that data while keeping its Include setting and downstream graph. The recipes read the import’s Blender bundle binding to identify their own paths. No recipe or source configuration is saved on the wrapper.
 
@@ -197,13 +197,13 @@ The [editor](../../microscopynodes/blender_objects/editing.py) creates nodes imm
 
 All entry points use the same slot allocation rule. Appends and edits check the holder's units and read its storage settings from Blender. Explicit nodes stay on the main-thread request, separate from the serializable data batch. The RAM reader checks their Include controls during staging. Before application, the pipeline verifies the holder, node membership and source IDs. A copied node with the same name or ID cannot take over a queued binding.
 
-[Dataset.update_dataset](../../microscopynodes/blender_state/dataset.py) handles placement, packed data, stream attachment and timeline changes once per batch. Only the default path runs visualization recipes. Both paths use [geometry.bind_import](../../microscopynodes/nodes/geometry/builders.py) to write the prepared product to the actual node and its connected managed matrix. A settings-only request skips data reads. Closing a failed or cancelled job releases staged resources.
+[Dataset._apply_batch](../../microscopynodes/blender_state/dataset.py) handles placement, packed data, stream attachment and timeline changes once per batch. Only the default path runs visualization recipes. Both paths use [geometry.bind_import](../../microscopynodes/nodes/geometry/builders.py) to write the prepared product to the actual node and its connected managed matrix. A settings-only request skips data reads. Closing a failed or cancelled job releases staged resources.
 
 [Editor tests](../../tests/test_geometry_api.py) cover exact node targeting, reuse and interrupted jobs. [Array tests](../../tests/test_array_api.py) compare bounds and timing for default and scripted appends. [Holder tests](../../tests/test_dataset_state.py) cover offline file-backed siblings. [Pipeline tests](../../tests/test_import_pipeline.py) cover GUI parity, shared products and modal cleanup.
 
 ### B. Update a single import node
 
-The [node update functions](../../microscopynodes/blender_state/node_updates.py) accept a live Blender node or the typed import returned by nodebpy. Both microscopy import groups expose the same operations as methods. These operations apply to a bound node, including an import with no bundle entry. A channel can supply `channel.import_node` when the binding is unambiguous. Scripts can pass a selected node directly for derived graphs.
+The [node update functions](../../microscopynodes/blender_state/node_updates.py) accept a live Blender node or the typed import returned by nodebpy. Both microscopy import groups expose the same operations as methods. These operations apply to a bound node, including an import with no bundle entry. A channel resolves `channel.import_node` to a typed nodebpy wrapper when the binding is unambiguous. Use `.node` for the existing Blender node. No wrapper or source snapshot is persisted. Scripts can pass a selected node directly for derived graphs.
 
 - `micn.update_source(node, model)` prepares the requested grid or label mesh through A. Replacing a shared use allocates a separate source ID and leaves sibling imports intact. Replacing the sole use keeps its slot. Only the chosen node switches binding. All downstream outputs see the change.
 - `micn.update_source(node, ds.sources[name])` joins an existing compatible binding on that holder, including its calibration. If this removes the final use of a RAM source, drop the old reader channel and repack retained samples.
@@ -233,7 +233,7 @@ saved = ds.volume.bundle[name]
 saved.shader.opacity = 0.29
 ds.volume.gn_mod.name = "[Microscopy Nodes Archive]"
 model.channels[0].viz.opacity = 0.8
-ds.set_state(model)  # creates a new volume
+ds.update(model)  # creates a new volume
 saved.shader.opacity = 0.45
 ```
 

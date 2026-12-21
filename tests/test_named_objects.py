@@ -114,8 +114,8 @@ def test_named_reopen_and_reload(sources, tmp_path):
         assert current.identifier == identifier
         frame = current.shader.frame
     model.channels[0].viz.opacity = .7
-    restored.set_state(model, update_data=False)
-    restored.set_state(model)
+    restored.update(model, update_data=False)
+    restored.update(model)
     assert current.identifier == identifier and current.shader.frame == frame
     assert current.shader.opacity == pytest.approx(.31) and not current.included
     assert tuple(reopened.object.scale) == (2, 2, 2)
@@ -208,7 +208,7 @@ def test_modifier_keys_are_independent_of_object_and_frame_names(sources):
     axes = ds.axes.object
     with ds.mesh("channels") as obj:
         obj.object.name = "Display name"
-        obj.gn_frame().name = "[Channels Frame]"
+        obj._gn_frame().name = "[Channels Frame]"
     attached = micn.Dataset.from_holder(ds.holder.object)
     assert attached.objects["channels"].object == obj.object
     for name in ("slicecube", "Axes detail", "surface detail"):
@@ -229,7 +229,7 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
     assert not ds.volume.exists and ds.objects["Archive"].object == original
     archived = ds.objects["Archive"].bundle[name]
     model.channels[0].viz.opacity = .8
-    ds.set_state(model)
+    ds.update(model)
     assert ds.volume.object != original
     assert ds.volume.bundle[name].shader.opacity == pytest.approx(.8)
     assert archived.shader.opacity == pytest.approx(.29)

@@ -1,7 +1,6 @@
 """Live views of Blender bundle inputs. No source model is required."""
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import bpy
 from nodebpy.builder import FloatSocketGrid, GeometrySocket, Socket
@@ -12,9 +11,35 @@ from .channel_inputs import (
 )
 from .styles import MeshBranch, VolumeBranch
 
-if TYPE_CHECKING:
-    from ..blender_state.sources import ImportedSource
-    from .multichannel import MultiChannelObject
+from .. import blender_objects as _objects
+from ..blender_state.sources import ImportedSource
+from ..nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
+
+
+def _validate_import(node, *, mesh=False):
+    """Check the live interface before adopting it, including renamed groups."""
+    if not isinstance(node, bpy.types.GeometryNodeGroup) or node.node_tree is None:
+        raise TypeError(f"{node.name!r} is not a geometry group instance")
+    inputs = {"Holder": "OBJECT", "Include": "BOOLEAN", "original_path": "STRING", "channel_ix": "INT"}
+    if mesh:
+        inputs["resolution"] = "INT"
+    else:
+        inputs["Normalized"] = "BOOLEAN"
+    outputs = {"Geometry": "GEOMETRY"} if mesh else {"Volume": "GEOMETRY", "Grid": "VALUE"}
+    for sockets, required in ((node.inputs, inputs), (node.outputs, outputs)):
+        for name, kind in required.items():
+            socket = sockets.get(name)
+            if socket is None or socket.type != kind:
+                raise ValueError(f"{node.name!r} needs a {kind} socket named {name!r}")
+
+
+def _wrap_volume(node: bpy.types.Node) -> ImportMicroscopyVolume:
+    _validate_import(node)
+    # Adopt without invoking the constructor, which would add a new instance.
+    wrapped = ImportMicroscopyVolume._from_node(node)
+    if not isinstance(wrapped.o.grid, FloatSocketGrid):
+        raise ValueError(f"{node.name!r} must output a float grid")
+    return wrapped
 
 
 def find_import_node(tree, source_id: str) -> bpy.types.Node | None:
@@ -53,7 +78,7 @@ def set_included(obj, node, value):
 
 @dataclass
 class _Channel:
-    _representation: "MultiChannelObject"
+    _representation: "_objects.multichannel.MultiChannelObject"
     _socket_id: str
 
     @property
@@ -91,7 +116,7 @@ class _Channel:
         remove_input(self, name)
 
     @property
-    def import_node(self) -> bpy.types.Node | None:
+    def _raw_import(self) -> bpy.types.Node | None:
         """Managed source node, if this output has one."""
         tree = self._representation.node_tree
         bundle = tree.nodes["Channel Bundle"]
@@ -118,7 +143,7 @@ class _Channel:
 
     @property
     def source_id(self) -> str | None:
-        node = self.import_node
+        node = self._raw_import
         if node is None:
             return None
         return node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
@@ -180,7 +205,7 @@ class _Channel:
     @property
     def included(self) -> bool | None:
         """Source inclusion, unknown for derived outputs and computed links."""
-        node = self.import_node
+        node = self._raw_import
         if node is None:
             return None
         control = inclusion_control(self._representation.gn_mod, node)
@@ -195,6 +220,14 @@ class _Channel:
 
 
 class VolumeChannel(_Channel):
+    """One volume bundle entry and its live shader branch."""
+
+    @property
+    def import_node(self) -> ImportMicroscopyVolume | None:
+        """Typed import for this grid, or None for a derived output. Use .node for bpy."""
+        node = self._raw_import
+        return _wrap_volume(node) if node is not None else None
+
     @property
     def shader(self) -> VolumeBranch:
         return VolumeBranch(self)
@@ -205,6 +238,19 @@ class VolumeChannel(_Channel):
 
 
 class MeshChannel(_Channel):
+    """One mesh bundle entry, built from a grid, imported labels or custom geometry."""
+
+    @property
+    def import_node(self) -> ImportMicroscopyVolume | ImportMicroscopyMeshes | None:
+        """Typed grid or label import, or None when no single import is associated."""
+        node = self._raw_import
+        if node is None:
+            return None
+        if "Grid" in node.outputs:
+            return _wrap_volume(node)
+        _validate_import(node, mesh=True)
+        return ImportMicroscopyMeshes._from_node(node)
+
     @property
     def shader(self) -> MeshBranch:
         return MeshBranch(self)

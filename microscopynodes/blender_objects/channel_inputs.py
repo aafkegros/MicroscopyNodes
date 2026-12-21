@@ -1,14 +1,13 @@
 """Channel controls backed by the Geometry Nodes modifier and its interface."""
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import bpy
 from nodebpy.builder import Socket
 
 from ..handle_blender_structs.node_handling import modifier_input
 
-if TYPE_CHECKING:
-    from .channels import _Channel
+from .. import blender_objects as _objects
 
 
 def is_animated(owner, prop):
@@ -79,7 +78,7 @@ def sort_panels(obj):
 class ChannelInput:
     """Live modifier value. Resolve the Blender socket by identifier after each edit."""
 
-    def __init__(self, channel: "_Channel", identifier: str):
+    def __init__(self, channel: "_objects.channels._Channel", identifier: str):
         self._channel = channel
         self.identifier = identifier
 
@@ -91,7 +90,8 @@ class ChannelInput:
         raise ReferenceError("The channel input was removed")
 
     @property
-    def modifier_input(self):
+    def modifier_input(self) -> Any:
+        """Blender modifier property whose type depends on the interface socket."""
         return modifier_input(self._channel._representation.gn_mod, self.socket)
 
     @property
@@ -114,7 +114,7 @@ def _sockets(channel):
                 yield item.name, item
 
     # Earlier default trees used tagged, flat modifier inputs. Leave them in place.
-    node = channel.import_node
+    node = channel._raw_import
     if node is None or node.get("_MiN_bundle_socket", channel._socket_id) != channel._socket_id:
         return
     key = channel.source_id

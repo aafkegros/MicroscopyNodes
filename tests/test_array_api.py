@@ -118,9 +118,9 @@ def test_image_branch_settings_and_reload(sources):
     assert nodes["[volume_alpha_ch_id1]"].inputs["Alpha Multiplier"].default_value == 7
     assert len(nodes["[alpha_limits_ch_id1]"].color_ramp.elements) == 2
     nodes["[contrast_limits_ch_id1]"].color_ramp.elements[1].position = .3
-    ds.set_state(model, update_settings=False)
+    ds.update(model, update_settings=False)
     assert stops(1)[1][0] == pytest.approx(.3)
-    ds.set_state(model, update_data=False)
+    ds.update(model, update_data=False)
     np.testing.assert_allclose(stops(1), curve)
 
 
@@ -134,7 +134,7 @@ def test_label_export_and_ram_rejection(sources):
     ds = micn.add_labels(data, channel_names=["Objects"], colormap="viridis")
     assert ds.holder.object["_MiN_cache_option"] == "TEMPORARY"
     assert ds.labelmask.exists and not ds.volume.exists and not ds.surface.exists
-    assert ds.sources["Objects"].import_nodes == (ds.labelmask.bundle["Objects"].import_node,)
+    assert ds.sources["Objects"].import_nodes == (ds.labelmask.bundle["Objects"].import_node.node,)
     assert streams.stream_for_holder(ds.holder.object) is None
 
 
@@ -175,8 +175,8 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     assert len(a.nodes) == 2 and len(b.nodes) == 1
     assert reads == [(0, 0), (1, 0)]
     initial = stream.last_budget
-    node = ds.volume.bundle["A"].import_node
-    ds.surface.import_node(ds.sources["A"]).inputs["Include"].default_value = False
+    node = ds.volume.bundle["A"].import_node.node
+    ds.surface.bundle["A"].import_node.node.inputs["Include"].default_value = False
     node.inputs["Include"].default_value = False
     with ds.volume() as volume:
         # A disconnected but included duplicate remains a consumer.
@@ -231,11 +231,11 @@ def test_array_cache_switch_and_cancellation(sources, tmp_path):
     job.close()
     assert streams.stream_for_holder(holder) is previous
     model = model.model_copy(update={"cache_option": "PATH", "cache_path": str(tmp_path)})
-    ds.set_state(model, update_settings=False)
+    ds.update(model, update_settings=False)
     assert streams.stream_for_holder(holder) is None
     ch = next(iter(ds.sources.values()))
-    assert Path(ds.volume.import_node(ch).inputs["cache_dir"].default_value) == tmp_path
-    assert ds.volume.import_node(ch).inputs["Source"].default_value == "VDB"
+    assert Path(ds.volume.bundle[ch.name].import_node.node.inputs["cache_dir"].default_value) == tmp_path
+    assert ds.volume.bundle[ch.name].import_node.node.inputs["Source"].default_value == "VDB"
 
 
 @pytest.mark.parametrize("script", ["calibrated", "multiple_sources", "masking", "quickstart", "projection", "shading"])

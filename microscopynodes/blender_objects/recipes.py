@@ -5,7 +5,7 @@ These functions build or update Blender nodes. No recipe is retained on a handle
 from typing import TYPE_CHECKING
 
 import bpy
-from nodebpy.builder import FloatSocketGrid, GeometrySocket
+from nodebpy.builder import FloatSocketGrid
 
 from ..handle_blender_structs.node_handling import get_socket, insert_slicing, remove_slicing, set_name_socket
 from ..nodes.geometry import builders as geometry
@@ -42,22 +42,22 @@ def configure_material(material, kind):
 def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_mode):
     """Build the default path only when an import is first added to this tree."""
     labels = obj.local_name == "labelmask"
-    node = obj.create_import(ch, mesh=labels)
+    node = obj._create_import(ch, mesh=labels)
     socket = geometry.slice_anchor(node, ch.identifier, enabled=geometry_mode)
     entry: MeshChannel | VolumeChannel
     if labels:
         defaults = BranchDefaults(ch.identifier, ch.slot, label_count=metadata["max"])
-        entry = obj.add_channel(viz.name, mesh=GeometrySocket(socket), shader=viz.mesh_shader, _defaults=defaults)
+        entry = obj._add_channel(viz.name, socket, viz.mesh_shader, defaults)
     elif obj.local_name == "surface":
         mesher = geometry.grid_to_mesh(FloatSocketGrid(socket), identifier=ch.identifier,
                                        threshold=metadata["threshold"])
-        entry = obj.add_channel(viz.name, mesh=mesher.o.mesh, shader=viz.mesh_shader,
-                                _defaults=BranchDefaults(ch.identifier, ch.slot))
+        entry = obj._add_channel(viz.name, mesher.o.mesh.socket, viz.mesh_shader,
+                                 BranchDefaults(ch.identifier, ch.slot))
         entry.expose_input("Threshold", mesher.i.threshold, min_value=0., max_value=1.001)
     else:
         defaults = BranchDefaults(ch.identifier, ch.slot, low=metadata.get("threshold", 0.),
                                    high=metadata.get("threshold_upper", 1.), histogram=metadata.get("histogram"))
-        entry = obj.add_channel(viz.name, grid=FloatSocketGrid(socket), shader=viz.volume_shader, _defaults=defaults)
+        entry = obj._add_channel(viz.name, socket, viz.volume_shader, defaults)
     node["_MiN_bundle_socket"] = entry._input.identifier
     return node
 
@@ -74,7 +74,7 @@ def update_default_channel(obj: "MultiChannelObject", entry, ch, viz):
         return
     branch = entry.shader
     branch.frame.label = entry.name
-    branch.apply_defaults(viz.volume_shader if obj.is_volume else viz.mesh_shader)
+    branch._apply_defaults(viz.volume_shader if obj.is_volume else viz.mesh_shader)
     if obj.is_volume:
         grid = ch.products.get("grid")
         if grid is not None and "histogram" in grid.metadata:
@@ -117,23 +117,23 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
     """Bind one prepared batch. Only a reload can unload omitted sources."""
     geometry_mode = slice_cube_mode == "GEOMETRY"
     count = _required_slots(model)
-    obj.ensure_channel_capacity(count)
+    obj._ensure_channel_capacity(count)
     if not append:
         refresh_imports(obj, model, holder, origin, enabled={ch.identifier for ch, _ in channels})
 
     for ch, viz in channels:
-        node = obj.import_node(ch)
+        node = obj._import_node(ch)
         if node is not None and _scripted_import(node):
             continue
         artifact = ch.products["label_mesh" if obj.local_name == "labelmask" else "grid"]
         if artifact.constructors and node is None:
             new_material = not obj.object.data.materials or not obj.object.data.materials[0]
-            material = obj.add_material(count=count)
+            material = obj._add_material(count=count)
             if new_material:
                 configure_material(material, obj.local_name)
                 material.node_tree.nodes["Add Shaders"].parent.color = frame_color(obj.local_name)
             if initialize:
-                obj.gn_frame().color = frame_color(obj.local_name)
+                obj._gn_frame().color = frame_color(obj.local_name)
             node = add_default_channel(obj, ch, viz, artifact.metadata, geometry_mode)
         if node is None:
             continue
@@ -154,7 +154,7 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
                 slicer.inputs["Object"].default_value = slice_cube
     obj.sort_channel_inputs()
     if not append:
-        obj.set_holder(holder.object)
+        obj._set_holder(holder.object)
     if channels and update_settings:
         obj.object.rotation_euler = (0.0, 0.0, 0.0)
         obj.object.scale = (1.0, 1.0, 1.0)
@@ -165,7 +165,7 @@ def _scripted_import(node):
 
 
 def update_settings(obj: "MultiChannelObject", dataset_model, channels):
-    obj.ensure_channel_capacity(_required_slots(dataset_model))
+    obj._ensure_channel_capacity(_required_slots(dataset_model))
     for ch, viz in channels:
         update_channel_settings(obj, ch, viz)
     obj.sort_channel_inputs()
@@ -175,12 +175,12 @@ def update_settings(obj: "MultiChannelObject", dataset_model, channels):
 
 
 def update_channel_settings(obj: "MultiChannelObject", ch, viz):
-    node = obj.import_node(ch)
+    node = obj._import_node(ch)
     if node is None or node.get("_MiN_unloaded") or _scripted_import(node):
         return
     node.label = ch.name
     set_included(obj, node, getattr(viz, obj.local_name))
-    socket = obj.channel_bundle_input(ch)
+    socket = obj._channel_bundle_input(ch)
     if socket is None:
         return
     entry = obj.bundle[socket.name]
@@ -197,13 +197,13 @@ def update_channel_settings(obj: "MultiChannelObject", ch, viz):
 
 def update_channel_bundle_name(obj, ch, name):
     combine = obj.node_group.nodes["Channel Bundle"]
-    socket = obj.channel_bundle_input(ch)
+    socket = obj._channel_bundle_input(ch)
     if socket is None:
         return
     item = next(item for item in combine.bundle_items if item.name == socket.name)
     item.name = name.replace("-", "_")
     # Migrate legacy name-based bindings on the first successful rename.
-    node = obj.import_node(ch)
+    node = obj._import_node(ch)
     node["_MiN_source_id"] = ch.identifier
     node["_MiN_bundle_socket"] = socket.identifier
 
@@ -215,7 +215,7 @@ def slice_cube_target(obj, ch):
     mesher = obj.node_group.nodes.get(f"GRID_TO_MESH_{ch.identifier}")
     if mesher is not None:
         return mesher.inputs.get("Grid")
-    return obj.channel_bundle_input(ch)
+    return obj._channel_bundle_input(ch)
 
 
 def set_parent_and_slicer(obj, parent, slice_cube, ch, geometry_mode):
@@ -233,7 +233,7 @@ def set_parent_and_slicer(obj, parent, slice_cube, ch, geometry_mode):
 
 
 def configure_geometry_slicing(obj, ch, slice_cube, enabled):
-    node = obj.import_node(ch)
+    node = obj._import_node(ch)
     if node is None or ("_MiN_source_id" in node and "_MiN_bundle_socket" not in node):
         return
     geometry.configure_slicing(node, ch.identifier, slice_cube_target(obj, ch), slice_cube, enabled)

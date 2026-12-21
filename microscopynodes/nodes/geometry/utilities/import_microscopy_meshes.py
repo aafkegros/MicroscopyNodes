@@ -16,6 +16,9 @@ from nodebpy.types import (
 if TYPE_CHECKING:
     from .... import ImportedSource, SourceModel
     from ....data_model import Affine
+else:
+    from ....blender_state.sources import ImportedSource
+    from ....data_model import Affine, SourceModel
 
 from .holder_bundle_inputs import HolderBundleInputs
 

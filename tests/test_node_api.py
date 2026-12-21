@@ -70,7 +70,7 @@ def test_reuse_renamed_import(sources):
     ds = micn.open(sources[0])
     source = next(iter(ds.sources.values()))
     entry = ds.volume.bundle[source.name]
-    raw = entry.import_node
+    raw = entry.import_node.node
     raw.name = "My renamed input"
     raw.node_tree.name = "Custom import definition"
     raw.inputs["Include"].default_value = False
@@ -96,7 +96,7 @@ def test_reuse_renamed_import(sources):
 def test_reject_incompatible_import(sources):
     ds = micn.open(sources[0])
     source = next(iter(ds.sources.values()))
-    raw = ds.volume.bundle[source.name].import_node
+    raw = ds.volume.bundle[source.name].import_node.node
     raw.node_tree = mg.MaskGrid.create_group()
     with pytest.raises(ValueError, match="Include"):
         with ds.volume() as volume:
@@ -204,9 +204,9 @@ def test_growing_shader_group_preserves_slots(sources):
     slot = channel.shader_slot
     branch = add.inputs[slot].links[0].from_socket
     target = add.outputs[0].links[0].to_socket
-    volume.shader_count = len(add.inputs) + 2
-    volume.ensure_channel_capacity()
-    assert add.node_tree == ms.AddShaders.create_group(volume.shader_count)
+    volume._shader_count = len(add.inputs) + 2
+    volume._ensure_channel_capacity()
+    assert add.node_tree == ms.AddShaders.create_group(volume._shader_count)
     assert add.inputs[slot].links[0].from_socket == branch
     assert add.outputs[0].links[0].to_socket == target
     assert channel.shader_slot == slot and not channel.visible

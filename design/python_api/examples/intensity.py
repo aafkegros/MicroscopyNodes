@@ -36,13 +36,13 @@ def unit_display_range(channel):
     Apply after loading each source, and again after data reload. The importer
     divided these values by the source peak before building its grid.
     """
-    inputs = channel.import_node.inputs
-    peak = inputs["Original Maximum"].default_value
+    inputs = channel.import_node.i
+    peak = inputs.original_maximum.socket.default_value
     if not 0.0001 <= peak <= 1:
         raise ValueError("Expected a static unit image with a representable reciprocal peak")
-    inputs["VDB Minimum"].default_value = 0.
-    inputs["VDB Maximum"].default_value = 1. / peak
-    inputs["Normalized"].default_value = True
+    inputs.vdb_minimum.socket.default_value = 0.
+    inputs.vdb_maximum.socket.default_value = 1. / peak
+    inputs.normalized.socket.default_value = True
 
 
 if __name__ == "__main__":

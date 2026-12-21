@@ -9,7 +9,9 @@ from ..blender_objects.channels import MeshChannel, VolumeChannel
 from ..blender_objects.factories import MinObjectFactory
 from ..blender_objects.holder import Holder
 from ..blender_objects.multichannel import MultiChannelObject, local_name, modifier_name
-from ..data_model import CacheOption, ChannelModel, ChannelVizModel, SourceModel, FilePath
+from ..blender_objects.axes import Axes
+from ..blender_objects.slice_cube import SliceCubeObject
+from ..data_model import DatasetModel, CacheOption, ChannelModel, ChannelVizModel, SourceModel, FilePath
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
@@ -18,7 +20,7 @@ from .scene import Scene
 from .sources import ImportedSource, Sources
 
 
-class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]):
+class Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]):
     """Resolve current holder children by dataset-local modifier name."""
 
     def __init__(self, dataset: "Dataset"):
@@ -26,18 +28,17 @@ class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObje
 
     def _children(self) -> dict[str, bpy.types.Object]:
         children: dict[str, bpy.types.Object] = {}
-        if self.dataset.holder is not None:
-            for child in self.dataset.holder.object.children:
-                name = local_name(child)
-                if name is None:
-                    continue
-                if name in children:
-                    raise ValueError(f"Duplicate dataset-local name {name!r} on {children[name].name!r} "
-                                     f"and {child.name!r}. Rename one Microscopy Nodes modifier.")
-                children[name] = child
+        for child in self.dataset.holder.object.children:
+            name = local_name(child)
+            if name is None:
+                continue
+            if name in children:
+                raise ValueError(f"Duplicate dataset-local name {name!r} on {children[name].name!r} "
+                                 f"and {child.name!r}. Rename one Microscopy Nodes modifier.")
+            children[name] = child
         return children
 
-    def find(self, name: str) -> bpy.types.Object | None:
+    def _find(self, name: str) -> bpy.types.Object | None:
         return self._children().get(name)
 
     def __iter__(self) -> Iterator[str]:
@@ -52,12 +53,12 @@ class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObje
         return len(self._children())
 
     def __getitem__(self, name: str) -> MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]:
-        child = self.find(name)
+        child = self._find(name)
         if child is None:
             raise KeyError(name)
         if name in recipes.DEFAULT_NAMES:
             return getattr(self.dataset, name)
-        return MultiChannelObject(child, dataset=self.dataset)
+        return MultiChannelObject._wrap(self.dataset, child)
 
 
 class Dataset:
@@ -67,55 +68,55 @@ class Dataset:
     the resulting bindings, including changes made through other handles.
     """
 
+    scene: Scene
+    holder: Holder
+
     def __init__(self, name: str = "Microscopy Dataset", *, cache_option: CacheOption = "IN_RAM",
-                 cache_path: FilePath | None = None, dynamic_scale: bool = False,
-                 holder=None, dataset_model=None, scene=None, _defer=False):
-        self.scene = scene if isinstance(scene, Scene) else Scene(scene=scene)
-        self.holder: Holder | None = None
-        if holder is not None:
-            from ..handle_blender_structs.dependent_props import valid_reload_object
+                 cache_path: FilePath | None = None, dynamic_scale: bool = False) -> None:
+        """Create an empty holder in the current scene. Use load() for a configured model."""
+        from .import_pipeline import _preserve_selection
 
-            if not valid_reload_object(holder, self.scene.scene):
-                raise ValueError("Expected a microscopy holder in the current scene")
-            self.holder = MinObjectFactory(min_keys.HOLDER, obj=holder)
-        elif dataset_model is None and not _defer:
-            from .import_pipeline import _preserve_selection
-
-            if dynamic_scale and cache_option != "IN_RAM":
-                raise ValueError("Dynamic resolution requires IN_RAM storage")
-            with _preserve_selection(bpy.context):
-                self.holder = MinObjectFactory(min_keys.HOLDER)
-                obj = self.holder.object
-                obj.name = name
-                obj["_MiN_cache_option"] = cache_option
-                obj["_MiN_cache_path"] = str(cache_path or "")
-                obj["_MiN_scale"] = "DYNAMIC" if dynamic_scale else "0"
-                self.holder.ensure_gn()
-                for kind in (min_keys.AXES, min_keys.SLICECUBE):
-                    helper = MinObjectFactory(kind)
-                    helper.object.parent = obj
-                    helper.object.scale = (0, 0, 0)
-        if dataset_model is not None:
-            self.set_state(dataset_model)
+        if dynamic_scale and cache_option != "IN_RAM":
+            raise ValueError("Dynamic resolution requires IN_RAM storage")
+        self.scene = Scene.current()
+        with _preserve_selection(bpy.context):
+            self.holder = MinObjectFactory(min_keys.HOLDER)
+            obj = self.holder.object
+            obj.name = name
+            obj["_MiN_cache_option"] = cache_option
+            obj["_MiN_cache_path"] = str(cache_path or "")
+            obj["_MiN_scale"] = "DYNAMIC" if dynamic_scale else "0"
+            self.holder.ensure_gn()
+            for kind in (min_keys.AXES, min_keys.SLICECUBE):
+                helper = MinObjectFactory(kind)
+                helper.object.parent = obj
+                helper.object.scale = (0, 0, 0)
 
     @classmethod
-    def from_holder(cls, obj: bpy.types.Object, scene=None) -> "Dataset":
+    def from_holder(cls, obj: bpy.types.Object) -> "Dataset":
+        """Attach to a microscopy holder in the current scene without importing data."""
         if obj is None:
             raise ValueError("Expected a microscopy holder in the current scene")
-        return cls(holder=obj, scene=scene)
+        return cls._from_scene(bpy.context.scene, obj)
 
-    def _require_holder(self) -> Holder:
-        if self.holder is None:
-            raise RuntimeError("The dataset has no Blender holder")
-        return self.holder
+    @classmethod
+    def _from_scene(cls, scene, holder=None):
+        """Attach a holder or create one for an already prepared batch."""
+        from ..handle_blender_structs.dependent_props import valid_reload_object
+
+        if holder is not None and not valid_reload_object(holder, scene):
+            raise ValueError("Expected a microscopy holder in the current scene")
+        ds = cls.__new__(cls)
+        ds.scene = Scene(scene)
+        ds.holder = Holder(holder)
+        return ds
 
     def _child_object(self, kind):
         """Resolve the current child, including changes made by other callers."""
-        if self.holder is not None:
-            for child in self.holder.object.children:
-                modifier = get_min_gn(child)
-                if modifier and local_name(child) is None and kind.name.lower() in modifier.name.lower():
-                    return child
+        for child in self.holder.object.children:
+            modifier = get_min_gn(child)
+            if modifier and local_name(child) is None and kind.name.lower() in modifier.name.lower():
+                return child
         return None
 
     def _child(self, kind):
@@ -123,11 +124,13 @@ class Dataset:
         return MinObjectFactory(kind, obj=child) if child is not None else None
 
     @property
-    def axes(self):
+    def axes(self) -> Axes | None:
+        """The current axes helper, if present."""
         return self._child(min_keys.AXES)
 
     @property
-    def slicecube(self):
+    def slicecube(self) -> SliceCubeObject | None:
+        """The current clipping cube, if present."""
         return self._child(min_keys.SLICECUBE)
 
     @cached_property
@@ -136,9 +139,9 @@ class Dataset:
         return Sources(self)
 
     @cached_property
-    def objects(self) -> _Objects:
+    def objects(self) -> Objects:
         """Live volume and mesh objects keyed by the name in each managed modifier."""
-        return _Objects(self)
+        return Objects(self)
 
     def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject[MeshChannel]]:
         """Edit a named mesh, creating its empty bundle on first use."""
@@ -149,12 +152,11 @@ class Dataset:
         from .import_pipeline import _preserve_selection
 
         modifier_name(name)
-        self._require_holder()
         obj = getattr(self, name) if name in recipes.DEFAULT_NAMES else self.objects.get(name)
         if obj is None:
             with _preserve_selection(bpy.context):
-                obj = MultiChannelObject(dataset=self)
-                obj.init_obj(name=name, volume=volume)
+                obj = MultiChannelObject._wrap(self)
+                obj._init_obj(name=name, volume=volume)
         elif obj.is_volume != volume:
             expected = "volume" if volume else "mesh"
             raise TypeError(f"Object {name!r} is not a {expected}")
@@ -164,15 +166,18 @@ class Dataset:
     # Cache only the Python handles. Each resolves its current Blender child on access.
     @cached_property
     def volume(self) -> MultiChannelObject[VolumeChannel]:
-        return MultiChannelObject(dataset=self, name="volume", volume=True)
+        """Lazy handle for the named volume graph. Call it to edit the tree."""
+        return MultiChannelObject._wrap(self, name="volume", volume=True)
 
     @cached_property
     def surface(self) -> MultiChannelObject[MeshChannel]:
-        return MultiChannelObject(dataset=self, name="surface")
+        """Lazy handle for the named surface graph. Call it to edit the tree."""
+        return MultiChannelObject._wrap(self, name="surface")
 
     @cached_property
     def labelmask(self) -> MultiChannelObject[MeshChannel]:
-        return MultiChannelObject(dataset=self, name="labelmask")
+        """Lazy handle for the named labelmask graph. Call it to edit the tree."""
+        return MultiChannelObject._wrap(self, name="labelmask")
 
     def _extend_placement(self, model):
         bounds = self.holder.extended_bounds(model)
@@ -184,14 +189,14 @@ class Dataset:
             if stream:
                 stream.dataset_origin = -bounds[0]
             for obj in self.objects.values():
-                obj.shift_imports(shift)
+                obj._shift_imports(shift)
 
     def _initialize_placement(self, model, update_settings):
-        self.scene.resolve_auto_import_scale(model)
+        self.scene._resolve_auto_import_scale(model)
         self.holder.set_data(model)
         if update_settings:
             self.holder.set_settings(model)
-            self.scene.update_dataset_scale(self, model)
+            self.scene._update_dataset_scale(self, model)
         for kind in (min_keys.AXES, min_keys.SLICECUBE):
             helper = self._child(kind)
             if helper is not None and not update_settings:
@@ -203,7 +208,7 @@ class Dataset:
             helper.object.parent = self.holder.object
             helper.object.matrix_parent_inverse.identity()
             if kind == min_keys.AXES:
-                helper.set_holder(self.holder.object)
+                helper._set_holder(self.holder.object)
 
     def _extend_timeline(self, model):
         start, end = dataset_frame_bounds(model)
@@ -212,11 +217,11 @@ class Dataset:
             scene.frame_start = min(scene.frame_start, start)
         scene.frame_end = max(scene.frame_end, end)
 
-    def set_state(self, dataset_model, update_data=True, update_settings=True):
-        """Compatibility entry point for callers that already own this dataset."""
+    def update(self, model: DatasetModel, *, update_data: bool = True, update_settings: bool = True) -> None:
+        """Refresh data and/or reapply managed settings. Data alone preserves styled channels."""
         from .import_pipeline import build_request, run_import
 
-        request = build_request(dataset_model, holder=self.holder.object if self.holder else None,
+        request = build_request(model, holder=self.holder.object,
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self)
 
@@ -236,7 +241,7 @@ class Dataset:
         run_import(request, dataset=self)
         return [ImportedSource(self, item.identifier) for item in request.model.channels]
 
-    def update_dataset(self, dataset_model, visualization, *, slice_cube_mode, update_data,
+    def _apply_batch(self, dataset_model, visualization, *, slice_cube_mode, update_data,
                        update_settings, stream, append=False, targets=()):
         """Create or update this dataset's Blender objects and their node links.
 
@@ -261,8 +266,6 @@ class Dataset:
                 self.holder.set_scene(self.scene.scene_model)
             return
 
-        if self.holder is None:
-            self.holder = MinObjectFactory(min_keys.HOLDER)
         extending = append and self.holder.DATASET_INPUT_SCALE in self.holder.object
         if extending:
             self._extend_placement(dataset_model)
@@ -306,7 +309,7 @@ class Dataset:
             if not selected and (append or initialize):
                 continue
             if initialize:
-                obj.init_obj()
+                obj._init_obj()
             recipes.add_channels(obj, dataset_model, selected, slice_cube_mode, self.holder, origin,
                                  cube.object if cube else None, append=append,
                                  update_settings=update_settings, initialize=initialize)
@@ -341,9 +344,6 @@ class Dataset:
         return shift
 
     def _ensure_links(self, channels, objects, geometry_mode):
-        if self.holder is None:
-            return
-
         axes, slicecube = self.axes, self.slicecube
         for obj in (axes, slicecube, *objects):
             if obj is None or not obj.exists:
@@ -351,7 +351,7 @@ class Dataset:
             obj.object.parent = self.holder.object
             obj.object.matrix_parent_inverse.identity()
             if obj is not slicecube:
-                obj.set_holder(self.holder.object)
+                obj._set_holder(self.holder.object)
 
         if slicecube is not None:
             for obj in objects:

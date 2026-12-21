@@ -1,14 +1,12 @@
 """Read source bindings from the holder's geometry trees."""
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import bpy
 
 from ..data_model import SourceModel, unique_channel_name
 
-if TYPE_CHECKING:
-    from .dataset import Dataset
+from .. import blender_state as _state
 
 
 def source_id(node):
@@ -19,17 +17,17 @@ def source_id(node):
 class ImportedSource:
     """One dataset source, potentially used by several representations."""
 
-    dataset: "Dataset"
+    dataset: "_state.dataset.Dataset"
     identifier: str
 
     def __eq__(self, other):
         if not isinstance(other, ImportedSource):
             return NotImplemented
         return (self.identifier == other.identifier and
-                self.dataset._require_holder().uuid == other.dataset._require_holder().uuid)
+                self.dataset.holder.uuid == other.dataset.holder.uuid)
 
     def __hash__(self):
-        return hash((self.dataset._require_holder().uuid, self.identifier))
+        return hash((self.dataset.holder.uuid, self.identifier))
 
     @property
     def import_nodes(self) -> tuple[bpy.types.Node, ...]:
@@ -65,7 +63,7 @@ class ImportedSource:
 class Sources(Mapping[str, ImportedSource]):
     """Live bindings grouped by source ID and keyed by import node label."""
 
-    def __init__(self, dataset: "Dataset"):
+    def __init__(self, dataset: "_state.dataset.Dataset"):
         self.dataset = dataset
 
     def nodes(self) -> Iterator[bpy.types.Node]:

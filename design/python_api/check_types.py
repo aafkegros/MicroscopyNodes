@@ -54,7 +54,13 @@ if TYPE_CHECKING:
     assert_type(viz.volume_shader, micn.VolumeShader)
     assert_type(viz.mesh_shader, micn.MeshShader)
     target = ds.volume.bundle["DNA"].import_node
+    assert_type(target, mg.ImportMicroscopyVolume | None)
+    assert_type(ds.surface.bundle["DNA"].import_node, mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes | None)
+    ds.update(model, update_data=False)
     if target is not None:
+        assert_type(target.o.grid, FloatSocketGrid)
+        assert_type(target.update_source(model.sources["DNA"]), micn.ImportedSource)
+        target.update_affine(model.sources["DNA"].affine)
         assert_type(micn.update_source(target, model.sources["DNA"]), micn.ImportedSource)
         micn.update_affine(target, model.sources["DNA"].affine)
     source = ds.sources["DNA"]

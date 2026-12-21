@@ -4,7 +4,8 @@ import bpy
 
 from microscopynodes.file_to_array import *
 import microscopynodes
-from microscopynodes.blender_state import Dataset, Scene
+from microscopynodes.blender_state import Dataset
+from microscopynodes.blender_state.import_pipeline import build_request, run_import
 from microscopynodes.ui.preferences import addon_preferences
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
@@ -88,13 +89,13 @@ def prep_load(arrtype=None):
 
 def do_load():
     dataset_model = parse_blender_ui()
-    Scene.from_blender_ui()
-    dataset = Dataset(holder=bpy.context.scene.MiN_reload)
-    dataset.set_state(
-        dataset_model,
-        update_data=bpy.context.scene.MiN_update_data,
-        update_settings=bpy.context.scene.MiN_update_settings,
-    )
+    scene = bpy.context.scene
+    dataset = run_import(build_request(
+        dataset_model, holder=scene.MiN_reload,
+        update_data=scene.MiN_update_data, update_settings=scene.MiN_update_settings,
+        overwrite_background_color=scene.MiN_overwrite_background_color,
+        overwrite_render_settings=scene.MiN_overwrite_render_settings,
+    ))
     bpy.context.scene.MiN_reload = dataset.holder.object
     return dataset_model
 
@@ -102,7 +103,7 @@ def do_load():
 def check_channels(dataset_model, test_render=True):
     img1 = None
     holder = bpy.context.scene.MiN_reload
-    dataset = Dataset(holder=holder)
+    dataset = Dataset.from_holder(holder)
     if test_render:
         img1 = quick_render('1')
         dataset.axes.object.hide_render = True
@@ -118,8 +119,8 @@ def check_channels(dataset_model, test_render=True):
                 if ch_obj is None:
                     raise ValueError(f"{min_type} not in dataset, while setting is True")
                 source = ch_obj.bundle[ch.name].source
-                assert ch_obj.ch_present(source)
-                socket = ch_obj.import_node(source).inputs["Include"]
+                assert source is not None
+                socket = ch_obj.bundle[ch.name].import_node.node.inputs["Include"]
                 socket.default_value = False
                 toggled.append((ch_obj, socket))
 

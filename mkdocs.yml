@@ -22,6 +22,7 @@ nav:
     - Python API and GUI guide: python_api.md
     - Complete Blender scripts: python_examples.md
   - Reference:
+    - Python API: python_reference.md
     - Python node groups: node_reference.md
     - Objects and modifiers: tutorials/3_objects.md
     - Shading:

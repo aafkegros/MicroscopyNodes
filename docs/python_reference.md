@@ -1,0 +1,10 @@
+# Python API reference
+
+Use `import bl_ext.blender_org.microscopynodes as micn` in Blender or `import microscopynodes as micn` in a checkout. For worked examples see the [scripting guide](python_api.md) and [complete scripts](python_examples.md).
+
+- Start with `micn.open(path)`, `micn.add_image(array)` or `micn.add_labels(array)`. For more control, construct a model and call `micn.load(model)`.
+- Use `micn.Dataset()` for an empty dataset and `micn.Dataset.from_holder(obj)` for a live one. Apply a configuration with `ds.update(model)`.
+- Open a graph with `with ds.volume() as volume`, `with ds.volume("Signal") as volume` or `with ds.mesh("Annotations") as mesh`. The bundle maps names to channels. `ChannelT` is `VolumeChannel` or `MeshChannel` according to the object.
+- Resolve a channel’s current import with `channel.import_node`. Use `.node` for raw Blender access. See the [node reference](node_reference.md) for typed inputs and outputs.
+
+{{ python_reference() }}

@@ -1,4 +1,5 @@
 import ast
+import copy
 from pathlib import Path
 
 
@@ -61,7 +62,96 @@ def _node_reference(package, alias):
     return "\n\n".join(sections)
 
 
+def _python_reference(package):
+    """Read the scripting API without requiring bpy or instantiating any models."""
+    aliases = ("FilePath", "Image", "PixelSize", "Affine", "Palette", "Contrast",
+               "CacheOption", "Resolution", "AlphaMode", "ImportNode")
+    definitions = {}
+    modules = ("api/__init__", "api/api", "data_model", "blender_state/dataset",
+               "blender_state/scene", "blender_state/node_updates", "blender_state/sources",
+               "blender_objects/base", "blender_objects/multichannel", "blender_objects/channels",
+               "blender_objects/channel_inputs", "blender_objects/styles")
+    for module in modules:
+        for item in ast.parse((package / f"{module}.py").read_text(encoding="utf-8")).body:
+            if isinstance(item, (ast.ClassDef, ast.FunctionDef)):
+                definitions.setdefault(item.name, []).append(item)
+            elif isinstance(item, (ast.Assign, ast.AnnAssign)):
+                target = item.targets[0] if isinstance(item, ast.Assign) else item.target
+                if isinstance(target, ast.Name) and target.id in (*aliases, "__all__"):
+                    definitions[target.id] = [item]
+
+    def members(cls):
+        for base in cls.bases:
+            name = ast.unparse(base).split("[")[0]
+            if name in definitions:
+                yield from members(definitions[name][0])
+        yield from cls.body
+
+    def functions(name, variants):
+        # Show both overloads in place of their wider dispatch signature.
+        lines = []
+        for method in variants[:-1] or variants:
+            decorators = {ast.unparse(d) for d in method.decorator_list}
+            result = ast.unparse(method.returns).strip("'") if method.returns else ""
+            if decorators & {"property", "cached_property", "MiNObject.object.getter"}:
+                lines.append(f"{name}: {result}")
+            else:
+                args = copy.copy(method.args)
+                if args.args and args.args[0].arg in ("self", "cls"):
+                    args.args = args.args[1:]
+                lines.append(f"{name}({ast.unparse(args)})" + (f" -> {result}" if result else ""))
+        doc = ast.get_docstring(variants[-1])
+        return "\n".join(lines + ([f"# {doc.splitlines()[0]}"] if doc else []))
+
+    sections = ["## Loading and updates"]
+    for name in ast.literal_eval(definitions["__all__"][0].value):
+        variants = definitions[name]
+        obj = variants[-1]
+        if isinstance(obj, ast.FunctionDef):
+            sections.append(f"```python\n{functions('micn.' + name, variants)}\n```")
+        elif isinstance(obj, ast.ClassDef):
+            sections.extend([f"## {name}", ast.get_docstring(obj) or ""])
+            fields, methods = {}, {}
+            for item in members(obj):
+                if isinstance(item, ast.AnnAssign):
+                    field = ast.unparse(item.target)
+                    if field.startswith("_") or field == "min_type":
+                        continue
+                    annotation = ast.unparse(item.annotation).replace("_dataset.", "").replace("_state.dataset.", "")
+                    if annotation.startswith("Annotated["):
+                        annotation = ast.unparse(item.annotation.slice.elts[0]).replace("_Channel", "ChannelModel")
+                    desc = next((kw.value.value for kw in ast.walk(item)
+                                 if isinstance(kw, ast.keyword) and kw.arg == "description"), "")
+                    annotation = annotation.strip("'")
+                    fields[field] = f"- `{field}: {annotation}` {desc}".rstrip()
+                elif isinstance(item, ast.FunctionDef):
+                    if item.name == "__init__" and name in ("Dataset", "Scene", "MultiChannelObject"):
+                        methods[name] = [item]
+                    elif item.name == "__call__" or not item.name.startswith("_"):
+                        if item.name == "model_post_init" or any(ast.unparse(d).endswith(".setter")
+                                                               for d in item.decorator_list):
+                            continue
+                        if item.name in methods and "overload" not in {
+                            ast.unparse(d) for d in methods[item.name][-1].decorator_list
+                        }:
+                            methods[item.name] = []
+                        methods.setdefault(item.name, []).append(item)
+            if fields:
+                sections.append("\n".join(fields.values()))
+            if methods:
+                signatures = "\n".join(functions(key, variants) for key, variants in methods.items())
+                sections.append(f"```python\n{signatures}\n```")
+
+    sections.append("## Type aliases")
+    sections.append("```python\n" + "\n".join(ast.unparse(definitions[k][0]) for k in aliases) + "\n```")
+    return "\n\n".join(sections)
+
+
 def define_env(env):
+    @env.macro
+    def python_reference():
+        return _python_reference(Path(env.project_dir) / "microscopynodes")
+
     @env.macro
     def node_reference(kind):
         package = Path(env.project_dir) / "microscopynodes" / "nodes" / kind

@@ -10,27 +10,7 @@ from ..io.artifacts import ChannelImportModel
 from ..data_model import SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume, builders as geometry
 from ..handle_blender_structs.node_handling import get_min_gn
-from .channels import VolumeChannel
-
-
-def _wrap_import(node: bpy.types.Node) -> ImportMicroscopyVolume:
-    """Adopt a live import instance without rebuilding its tree or resetting inputs."""
-    if not isinstance(node, bpy.types.GeometryNodeGroup) or node.node_tree is None:
-        raise TypeError(f"{node.name!r} is not a geometry group instance")
-    for sockets, required in (
-        (node.inputs, {"Holder": "OBJECT", "Include": "BOOLEAN", "Normalized": "BOOLEAN",
-                       "original_path": "STRING", "channel_ix": "INT"}),
-        (node.outputs, {"Volume": "GEOMETRY", "Grid": "VALUE"}),
-    ):
-        for name, kind in required.items():
-            socket = sockets.get(name)
-            if socket is None or socket.type != kind:
-                raise ValueError(f"{node.name!r} needs a {kind} socket named {name!r} for Import Microscopy Volume")
-    # nodebpy 530.0.3 has no public typed constructor for an existing instance.
-    wrapped = ImportMicroscopyVolume._from_node(node)
-    if not isinstance(wrapped.o.grid, FloatSocketGrid):
-        raise ValueError(f"{node.name!r} must output a float grid")
-    return wrapped
+from .channels import VolumeChannel, _wrap_volume
 
 
 def _depends_on(tree, target, visited):
@@ -105,7 +85,7 @@ class _EditSession:
         check_units(ds, source)
         local = SourceImport(data=source, name=name, slot=slot, products={"grid": ChannelImportModel()})
         if node is None:
-            node = self.obj.create_import(local)
+            node = self.obj._create_import(local)
             node.inputs["Holder"].default_value = holder
             node.inputs["original_path"].default_value = source.source
             node.inputs["channel_ix"].default_value = source.ix
@@ -122,26 +102,26 @@ class _EditSession:
                     if ch is None:
                         continue
                     if ch.data is source or (ch.name, ch.data.source, ch.data.ix) == (label, source.source, source.ix):
-                        return _wrap_import(node)
-                return _wrap_import(self._new_import(source, label))
+                        return _wrap_volume(node)
+                return _wrap_volume(self._new_import(source, label))
         elif isinstance(source, ImportedSource):
-            if name is not None or source.dataset._require_holder().object != self.dataset.holder.object:
+            if name is not None or source.dataset.holder.object != self.dataset.holder.object:
                 raise ValueError("Pass a SourceModel to rename or transfer a source")
             local = source
         else:
             raise TypeError("import_grid takes a SourceModel or ImportedSource")
-        node = self.obj.import_node(local)
+        node = self.obj._import_node(local)
         if node is not None and "Geometry" in node.outputs and "resolution" in node.inputs:
             raise ValueError("A label mask has no volume grid to reuse")
         if node is None and local.import_nodes:
             original = next((n for n in local.import_nodes if "Grid" in n.outputs), None)
             if original is None:
                 raise ValueError("A label mask has no volume grid to reuse")
-            node = self.obj.create_import(local)
+            node = self.obj._create_import(local)
             geometry.reuse_import(node, original)
         if node is None or node.get("_MiN_unloaded"):
             raise ValueError("This source is no longer bound. Pass a SourceModel to import it again.")
-        return _wrap_import(node)
+        return _wrap_volume(node)
 
 
 @contextmanager
@@ -153,9 +133,9 @@ def _edit_representation(obj):
         raise RuntimeError("This representation is already being edited")
     with _preserve_selection(bpy.context):
         if not obj.exists:
-            obj.init_obj()
+            obj._init_obj()
         if not obj.object.data.materials or not obj.object.data.materials[0]:
-            obj.add_material()
+            obj._add_material()
         session = _EditSession(obj)
         obj._session = session
         try:

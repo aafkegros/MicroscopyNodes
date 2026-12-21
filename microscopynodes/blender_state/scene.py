@@ -10,42 +10,18 @@ class Scene:
 
     @classmethod
     def current(cls) -> "Scene":
+        """Wrap the active Blender scene."""
         return cls(bpy.context.scene)
 
-    def __init__(self, scene=None, overwrite_background_color=False, overwrite_render_settings=False):
-        self.scene = scene or bpy.context.scene # TODO catch uninitialized scene
-
-        if overwrite_background_color:
-            set_background_color()
-        if overwrite_render_settings:
-            self.set_render_settings()
-
-    @classmethod
-    def from_blender_ui(cls, context=None):
-        context = context or bpy.context
-        scene = context.scene
-        return cls(
-            scene=scene,
-            overwrite_background_color=scene.MiN_overwrite_background_color,
-            overwrite_render_settings=scene.MiN_overwrite_render_settings,
-        )
-
-    def set_background_color(self, bgcol):
-        try:
-            self.scene.world.node_tree.nodes["Background"].inputs[0].default_value = bgcol
-        except:
-            pass
-
-    def set_render_settings(self):
-        set_render_settings()
-        return
+    def __init__(self, scene: bpy.types.Scene | None = None) -> None:
+        self.scene = scene or bpy.context.scene
 
     @property
     def import_scale(self) -> str:
         return self.scene.MiN_import_scale
 
     @import_scale.setter
-    def import_scale(self, value: str):
+    def import_scale(self, value: str) -> None:
         self.scene.MiN_import_scale = value
 
     @property
@@ -53,13 +29,13 @@ class Scene:
         return SceneModel.output_scale_value(self.import_scale)
 
     @property
-    def scene_model(self):
+    def scene_model(self) -> SceneModel:
         return SceneModel(
-            output_scale=self.import_scale,
+            output_scale=self.output_scale,
             import_transform=self.scene.MiN_import_loc,
         )
 
-    def resolve_auto_import_scale(self, dataset_model):
+    def _resolve_auto_import_scale(self, dataset_model):
         from ..handle_blender_structs.units import AUTO_IMPORT_SCALE, import_scale_for_extent
 
         if self.scene.MiN_import_scale != AUTO_IMPORT_SCALE:
@@ -68,11 +44,10 @@ class Scene:
         input_extent_meters = float(max(extent)) * float(dataset_model.channels[0].data.unit)
         self.scene.MiN_import_scale = import_scale_for_extent(input_extent_meters)
 
-    def update_dataset_scale(self, dataset, dataset_model):
-        self.resolve_auto_import_scale(dataset_model)
+    def _update_dataset_scale(self, dataset, dataset_model):
+        self._resolve_auto_import_scale(dataset_model)
         scene_model = self.scene_model
-        if dataset.holder is not None:
-            dataset.holder.set_scene(scene_model)
+        dataset.holder.set_scene(scene_model)
 
 
 def set_background_color(channels=None):

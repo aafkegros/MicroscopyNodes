@@ -52,7 +52,7 @@ def test_branch_build_and_bind_are_independent(sources):
     assert add.inputs[0].links[0].from_socket == original
     assert add.inputs[1].links[0].from_socket == shader.socket
     shaders.ensure_capacity(tree, count + 2)
-    assert attached.volume.shader_count == ds.volume.shader_count == count + 2
+    assert attached.volume._shader_count == ds.volume._shader_count == count + 2
     assert add.inputs[1].links[0].from_socket == shader.socket
 
 
@@ -99,9 +99,9 @@ def test_label_mask_slicing_keeps_object_colors(sources):
         with pytest.raises(ValueError, match="no volume grid"):
             obj.import_grid(ds.sources["Objects"])
     model.slice_cube_mode = "SHADER"
-    ds.set_state(model, update_data=False)
+    ds.update(model, update_data=False)
     assert not custom.shader.color_lut.inputs["Fac"].is_linked
-    assert anchor.inputs[0].links[0].from_node == channel.import_node
+    assert anchor.inputs[0].links[0].from_node == channel.import_node.node
     assert channel.shader.color_lut.inputs[0].links[0].from_node == remap
 
 

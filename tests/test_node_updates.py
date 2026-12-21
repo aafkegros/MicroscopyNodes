@@ -5,6 +5,7 @@ import pytest
 
 import microscopynodes as micn
 from microscopynodes.blender_state import streams
+from microscopynodes.nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume
 from .test_dataset_state import sources
 
 
@@ -27,39 +28,45 @@ def test_split_and_rejoin(sources, storage):
     vol = ds.volume.bundle["DNA"]
     sibling = ds.surface.bundle["DNA"]
     original = sibling.source
-    target = vol.import_node
+    count = len(ds.volume.node_tree.nodes)
+    assert isinstance(vol.import_node, ImportMicroscopyVolume)
+    assert isinstance(sibling.import_node, ImportMicroscopyVolume)
+    target = vol.import_node.node
+    assert vol.import_node.o.grid.socket == target.outputs['Grid']
+    assert vol.import_node.i.include.socket == target.inputs['Include']
+    assert len(ds.volume.node_tree.nodes) == count
     target.inputs["Normalized"].default_value = False
     vol.shader.opacity = .27
     link = vol.grid.socket
     affine = np.eye(4)
     affine[0, 3] = 4
-    micn.update_affine(sibling.import_node, affine)
-    np.testing.assert_allclose(matrix(target), matrix(sibling.import_node))
+    sibling.import_node.update_affine(affine)
+    np.testing.assert_allclose(matrix(target), matrix(sibling.import_node.node))
     assert matrix(target)[0, 3] == pytest.approx(4 - ds.holder.dataset_intermediate_bbox[0][0])
-    before = matrix(sibling.import_node)
+    before = matrix(sibling.import_node.node)
     other = micn.Source(sources[1], name="Signal")
     new = micn.update_source(target, other)
     assert new.identifier != original.identifier
     assert vol.source == new and new.path == str(sources[1])
     assert sibling.source == original and original.path == str(sources[0])
-    assert vol.import_node == target and vol.grid.socket == link
+    assert vol.import_node.node == target and vol.grid.socket == link
     assert vol.shader.opacity == pytest.approx(.27)
     assert not target.inputs["Normalized"].default_value
-    np.testing.assert_allclose(matrix(sibling.import_node), before)
+    np.testing.assert_allclose(matrix(sibling.import_node.node), before)
     if storage == "IN_RAM":
         stream = streams.stream_for_holder(holder)
         assert len(stream.channels) == 2
-        assert target.inputs["Vertex Offset"].default_value != sibling.import_node.inputs["Vertex Offset"].default_value
+        assert target.inputs["Vertex Offset"].default_value != sibling.import_node.node.inputs["Vertex Offset"].default_value
     micn.update_affine(target, np.diag([2., 2., 2., 1.]))
     assert matrix(target)[0, 0] == 2
-    np.testing.assert_allclose(matrix(sibling.import_node), before)
+    np.testing.assert_allclose(matrix(sibling.import_node.node), before)
     micn.update_source(target, original)
     assert len(ds.sources) == 1 and len(original.import_nodes) == 2
     np.testing.assert_allclose(matrix(target), before)
     assert not target.inputs["Normalized"].default_value
     if storage == "IN_RAM":
         assert len(stream.channels) == 1
-        assert target.inputs["Vertex Offset"].default_value == sibling.import_node.inputs["Vertex Offset"].default_value
+        assert target.inputs["Vertex Offset"].default_value == sibling.import_node.node.inputs["Vertex Offset"].default_value
 
 
 def test_scripted_node(sources):
@@ -89,7 +96,7 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     holder = ds.holder.object
     stream = streams.stream_for_holder(holder)
     channel, = stream.channels
-    target = ds.surface.bundle["DNA"].import_node
+    target = ds.surface.bundle["DNA"].import_node.node
     original = matrix(target)
     original[:3, 3] += ds.holder.dataset_intermediate_bbox[0]
     moved = original.copy()
@@ -120,8 +127,8 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
 
     ds = shared(sources, "IN_RAM")
     stream = streams.stream_for_holder(ds.holder.object)
-    target = ds.volume.bundle["DNA"].import_node
-    other = ds.surface.bundle["DNA"].import_node
+    target = ds.volume.bundle["DNA"].import_node.node
+    other = ds.surface.bundle["DNA"].import_node.node
     before = matrix(target)
     with pytest.raises(ValueError, match="invertible"):
         micn.update_affine(target, np.diag([0, 1, 1, 1]))
@@ -148,18 +155,20 @@ def test_update_label_mesh(sources):
     ds = micn.add_labels(data, channel_names=["Objects"])
     ch = ds.labelmask.bundle["Objects"]
     node = ch.import_node
+    assert isinstance(node, ImportMicroscopyMeshes)
+    assert node.o.geometry.socket == node.node.outputs['Geometry']
     old = ch.source.path
-    new = micn.update_source(node, micn.Source(data * 2, name="New"))
+    new = node.update_source(micn.Source(data * 2, name="New"))
     assert new.path != old and ch.source == new
-    assert ch.import_node == node and ch.name == "Objects"
-    micn.update_affine(node, np.diag([2, 3, 4, 1]))
-    np.testing.assert_array_equal(matrix(node).diagonal(), [2, 3, 4, 1])
+    assert ch.import_node.node == node.node and ch.name == "Objects"
+    node.update_affine(np.diag([2, 3, 4, 1]))
+    np.testing.assert_array_equal(matrix(node.node).diagonal(), [2, 3, 4, 1])
 
 
 def test_saved_binding_and_offline_calibration(sources, tmp_path):
     ds = shared(sources, "PATH")
     holder_name = ds.holder.object.name
-    target = ds.volume.bundle["DNA"].import_node
+    target = ds.volume.bundle["DNA"].import_node.node
     micn.update_source(target, micn.Source(sources[1], name="Replacement"))
     path = str(tmp_path / "edited.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
@@ -170,16 +179,16 @@ def test_saved_binding_and_offline_calibration(sources, tmp_path):
     sibling = restored.surface.bundle["DNA"]
     assert volume.source.path == str(sources[1])
     assert sibling.source.path == str(sources[0])
-    before = matrix(sibling.import_node)
-    micn.update_affine(volume.import_node, np.diag([5, 5, 5, 1]))
-    assert matrix(volume.import_node)[0, 0] == 5
-    np.testing.assert_array_equal(matrix(sibling.import_node), before)
+    before = matrix(sibling.import_node.node)
+    micn.update_affine(volume.import_node.node, np.diag([5, 5, 5, 1]))
+    assert matrix(volume.import_node.node)[0, 0] == 5
+    np.testing.assert_array_equal(matrix(sibling.import_node.node), before)
 
 
 def test_same_file_independent_calibration(sources):
     ds = shared(sources, "IN_RAM")
-    target = ds.volume.bundle["DNA"].import_node
-    sibling = ds.surface.bundle["DNA"].import_node
+    target = ds.volume.bundle["DNA"].import_node.node
+    sibling = ds.surface.bundle["DNA"].import_node.node
     bpy.context.view_layer.update()
     holder = ds.holder.object
     before = np.asarray(holder.matrix_world) @ matrix(sibling)

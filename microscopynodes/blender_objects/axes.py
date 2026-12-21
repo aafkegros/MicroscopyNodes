@@ -13,8 +13,8 @@ class Axes(MiNObject):
     min_type = min_keys.AXES
     TICK_STEP_PREFIX = "Tick Step"
 
-    def init_obj(self):
-        super().init_obj()
+    def _init_obj(self):
+        super()._init_obj()
         modifier = self.object.modifiers.new("Microscopy Nodes Axes", "NODES")
         modifier.node_group = bpy.data.node_groups.new("Microscopy Nodes Axes", "GeometryNodeTree")
         self.init_gn()
@@ -45,7 +45,7 @@ class Axes(MiNObject):
         counts = tick_counts[valid]
         return float(candidates[np.argmin(np.abs(counts - target_ticks))])
 
-    def set_holder(self, holder):
+    def _set_holder(self, holder):
         scale_node = self.node_group.nodes["Scale Grid"]
         scale_node.inputs["Holder"].default_value = holder
         self.object.data.update()
@@ -68,11 +68,11 @@ class Axes(MiNObject):
             self.object.location = dataset_extents / 2.0
             self.object.scale = np.maximum(dataset_extents, 1e-6)
 
-        set_modifier_input(self.min_gn, tick_step_input_name, tick_step)
-        set_modifier_input(self.min_gn, "Grid", True)
-        set_modifier_input(self.min_gn, "Line thickness", line_thickness)
+        set_modifier_input(self.gn_mod, tick_step_input_name, tick_step)
+        set_modifier_input(self.gn_mod, "Grid", True)
+        set_modifier_input(self.gn_mod, "Line thickness", line_thickness)
         for i in AXIS_ITEM_NAMES:
-            set_modifier_input(self.min_gn, i, True)
+            set_modifier_input(self.gn_mod, i, True)
         return
 
     def ensure_links_of_objects(self, dataset):
@@ -80,7 +80,7 @@ class Axes(MiNObject):
 
     def init_gn(self):
         material = self.init_material_axes()
-        self.ensure_material_slot(material)
+        self._ensure_material_slot(material)
         self.node_group.nodes.clear()
         with TreeBuilder.geometry(self.node_group, arrange=None, split_inputs=False) as tree:
             step = tree.inputs.float(f"{self.TICK_STEP_PREFIX} (unit)", 1.0, min_value=0.0)

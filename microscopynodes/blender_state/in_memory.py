@@ -246,7 +246,7 @@ class StreamingDataset:
             self.holder = None
             from .scene import Scene
             scene = Scene(self.scene)
-            scene.resolve_auto_import_scale(model)
+            scene._resolve_auto_import_scale(model)
             scale, offset = scene.scene_model.import_placement(
                 model.channels[0].data.unit, model.intermediate_bbox)
             self.placement = Matrix.Scale(scale, 4)
@@ -382,7 +382,7 @@ class StreamingDataset:
                 or holder.get("_MiN_cache_option") != "IN_RAM"):
             return False
         self.scene, self.holder, self.window = scene, holder, bpy.context.window
-        self._bind_nodes(Dataset(holder=holder, scene=scene))
+        self._bind_nodes(Dataset._from_scene(scene, holder))
         # The restored mesh and offsets may belong to a different view.
         for channel in self.channels:
             channel.pending = channel.last_view = channel.key = None
@@ -434,8 +434,8 @@ class StreamingDataset:
         ch.products["grid"].metadata = meta
         # The same grid can feed a surface, a volume or both.
         from .dataset import Dataset
-        volume = Dataset.from_holder(self.holder, self.scene).volume
-        if volume.exists and volume.object.data.materials and volume.import_node(ch) is not None:
+        volume = Dataset._from_scene(self.scene, self.holder).volume
+        if volume.exists and volume.object.data.materials and volume._import_node(ch) is not None:
             update_histogram(volume.material.node_tree, ch.identifier, meta["histogram"])
 
     def _batch(self):

@@ -127,7 +127,7 @@ def test_holder_owns_import_location_and_dataset_size():
     do_load()
 
     holder = bpy.context.scene.MiN_reload
-    holder_object = Dataset(holder=holder).holder
+    holder_object = Dataset.from_holder(holder).holder
     dataset_size = holder_object.dataset_size
     dataset_extents = holder_object.dataset_extents
     scene_import_transform = named_attribute(holder, "scene import transform")[0]

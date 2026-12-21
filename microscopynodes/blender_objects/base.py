@@ -14,14 +14,14 @@ class MiNObject(BlenderObject):
     def __init__(self, obj=None):
         super().__init__(obj)
         if obj is None:
-            self.init_obj()
+            self._init_obj()
 
-    def init_obj(self):
+    def _init_obj(self):
         bpy.ops.mesh.primitive_cube_add()
         self.object = bpy.context.view_layer.objects.active
         self.object.name = self.min_type.name.lower()
 
-    def ensure_material_slot(self, mat, slot_index=0):
+    def _ensure_material_slot(self, mat, slot_index=0):
         materials = self.object.data.materials
         if any(slot == mat for slot in materials if slot is not None):
             return mat
@@ -31,20 +31,13 @@ class MiNObject(BlenderObject):
         materials.append(mat)
         return mat
 
-    def set_data(self, dataset_model):
-        return
+    @property
+    def gn_mod(self) -> bpy.types.NodesModifier:
+        """The Geometry Nodes modifier managed by Microscopy Nodes."""
+        return next((mod for mod in self.object.modifiers if 'Microscopy Nodes' in mod.name), None)
 
     @property
-    def min_gn(self):
-        for mod in self.object.modifiers:
-            if 'Microscopy Nodes' in mod.name:
-                return mod
-
-    @property
-    def node_group(self):
-        if self.min_gn is not None:
-            return self.min_gn.node_group
-
-    @property
-    def gn_mod(self):
-        return self.min_gn
+    def node_group(self) -> bpy.types.GeometryNodeTree:
+        """Underlying Blender node group."""
+        modifier = self.gn_mod
+        return modifier.node_group if modifier else None

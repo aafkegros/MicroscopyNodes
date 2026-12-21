@@ -17,8 +17,12 @@ class MIN_OT_Add_Empty_Channel(Operator):
             self.report({"ERROR"}, "Select a Microscopy Nodes channel object")
             return {"CANCELLED"}
 
-        min_object = MultiChannelObject(obj)
-        material = min_object.add_material()
+        try:
+            min_object = MultiChannelObject(obj)
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        material = min_object._add_material()
         if not material.node_tree or material.node_tree.nodes.get("Add Shaders") is None:
             self.report({"ERROR"}, "This material has no managed Add Shaders node")
             return {"CANCELLED"}

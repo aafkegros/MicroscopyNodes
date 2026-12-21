@@ -46,7 +46,7 @@ def test_include_drives_ram_and_survives_reload(sources):
     ds = micn.load(model)
     channel = next(iter(ds.volume.bundle.values()))
     assert not channel.inputs
-    include = channel.expose_input("Use data", channel.import_node.inputs["Include"])
+    include = channel.expose_input("Use data", channel.import_node.node.inputs["Include"])
     assert include.value and channel.included
     include.value = False
     include.keyframe_insert(frame=0)
@@ -56,7 +56,7 @@ def test_include_drives_ram_and_survives_reload(sources):
         channel.remove_input("Use data")
     stream = streams.stream_for_holder(ds.holder.object)
     bpy.context.scene.frame_set(0)
-    ds.set_state(model, update_data=False)
+    ds.update(model, update_data=False)
     stream.sync_imports()
     assert not channel.included and not stream.channels[0].enabled
     bpy.context.scene.frame_set(1)
@@ -83,7 +83,7 @@ def test_default_thresholds_keep_identifiers(sources, tmp_path):
     a.keyframe_insert(frame=1)
     b.value = .77
     model.channels[0].viz.name = "Nuclei"
-    ds.set_state(model)
+    ds.update(model)
     assert _panels(obj) == ["Nuclei", "Signal"]
     assert a.value == pytest.approx(.44) and b.value == pytest.approx(.77)
     obj.node_tree.nodes["Channel Bundle"].bundle_items.move(1, 0)

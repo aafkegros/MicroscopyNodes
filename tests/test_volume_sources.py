@@ -268,7 +268,7 @@ def test_translated_ims_fits_axes_and_slice_cube(tmp_path, storage):
         scene.MiN_input_file = str(path)
         scene.MiN_channelList[0].volume = True
         do_load()
-        dataset = Dataset(holder=scene.MiN_reload)
+        dataset = Dataset.from_holder(scene.MiN_reload)
         np.testing.assert_allclose(dataset.holder.dataset_intermediate_bbox[0], origin)
         scale = np.asarray(dataset.holder.object.scale)
         np.testing.assert_allclose(dataset.holder.object.location, origin * scale)

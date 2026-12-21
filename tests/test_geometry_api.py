@@ -27,6 +27,7 @@ def test_empty_and_mask(sources, storage):
         b = volume.add_channel("Outside", grid=mask.o.outside_mask)
     assert a.shader_slot == 0 and b.shader_slot == 1
     assert a.source is None and b.source is None
+    assert a.import_node is None and b.import_node is None
     a.visible = False
     assert not a.visible and b.visible and signal.node.inputs["Include"].default_value
     assert dna.node.inputs["original_path"].default_value == str(sources[0])
@@ -201,7 +202,7 @@ def test_live_ram_imports(sources):
     tree.links.new(computed.outputs[0], node.inputs["Include"])
     stream.sync_imports()
     assert channel.enabled
-    ds.set_state(model, update_data=False)
+    ds.update(model, update_data=False)
     assert node.inputs["Include"].links[0].from_node == computed
 
 
@@ -209,7 +210,7 @@ def test_keyframed_include_and_slice_anchor(sources):
     model = micn.DatasetModel.from_file(sources[0])
     ds = micn.load(model)
     entry = next(iter(ds.volume.bundle.values()))
-    node = entry.import_node
+    node = entry.import_node.node
     include = node.inputs["Include"]
     include.default_value = False
     include.keyframe_insert("default_value", frame=0)
@@ -223,7 +224,7 @@ def test_keyframed_include_and_slice_anchor(sources):
     for mode in ("GEOMETRY", "SHADER"):
         bpy.context.scene.frame_set(0)
         model.slice_cube_mode = mode
-        ds.set_state(model, update_data=False)
+        ds.update(model, update_data=False)
         assert not include.default_value
         stream.sync_imports()
         assert not stream.channels[0].enabled
@@ -264,7 +265,7 @@ def test_scoped_source_reuse(sources, storage):
     with ds.volume() as volume:
         dna = volume.import_grid(first)
         a = volume.add_channel("DNA", grid=dna.o.grid)
-    assert a.import_node == dna.node and a.included
+    assert a.import_node.node == dna.node and a.included
     with ds.surface() as surface:
         more = surface.import_grid(ds.sources["DNA"])
         surface.add_channel("Shape", mesh=g.GridToMesh(grid=more.o.grid).o.mesh)
@@ -327,7 +328,7 @@ def test_live_surface_dependency_keeps_hidden_volume(sources):
     stream = streams.stream_for_holder(ds.holder.object)
     stream.sync_imports()
     assert stream.channels[0].enabled
-    channel.import_node.inputs["Include"].default_value = False
+    channel.import_node.node.inputs["Include"].default_value = False
     stream.sync_imports()
     assert not stream.channels[0].enabled
 
@@ -390,7 +391,7 @@ def test_custom_mesh_in_label_tree_survives_default_updates(sources):
     attached = micn.Dataset.from_holder(ds.holder.object)
     node = raw.node
     tree = attached.labelmask.node_tree
-    attached.set_state(model)
+    attached.update(model)
     live = attached.labelmask.bundle["Outline"]
     assert live.identifier == channel.identifier
     assert live.mesh.node == path.node and live.shader.frame == channel.shader.frame

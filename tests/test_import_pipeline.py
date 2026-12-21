@@ -57,7 +57,7 @@ def signature(dataset, model):
         socket = get_socket(group, ch, min_type="SWITCH")
         assert socket is None
         assert not node.inputs["Include"].is_linked and node.inputs["Include"].default_value
-        assert obj.channel_bundle_input(ch).is_linked
+        assert obj._channel_bundle_input(ch).is_linked
         evaluated = obj.object.evaluated_get(deps)
         mat = obj.object.data.materials[0]
         shader = mat.node_tree.nodes["Add Shaders"].inputs[ch.data.ix]
@@ -75,12 +75,12 @@ def signature(dataset, model):
 def test_gui_background_and_direct_parity(scene):
     request = ops.gui_request(bpy.context)
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    expected = signature(Dataset(holder=scene.MiN_reload), request.model)
+    expected = signature(Dataset.from_holder(scene.MiN_reload), request.model)
     assert expected[0] == (0, 1)
     scene.MiN_reload = None
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
     holder = scene.MiN_reload
-    assert signature(Dataset(holder=holder), request.model) == expected
+    assert signature(Dataset.from_holder(holder), request.model) == expected
     active = bpy.context.active_object
     selected = set(bpy.context.selected_objects)
     direct = pipeline.run_import(request)
@@ -122,7 +122,7 @@ def test_cache_hit_and_panel_changes(scene, monkeypatch):
     try:
         result = pipeline.apply_import(job)
         assert result.holder.object == request.holder
-        assert result.volume.channel_bundle_input(request.model.channels[0]).name != "Later"
+        assert result.volume._channel_bundle_input(request.model.channels[0]).name != "Later"
         assert scene.MiN_reload is None
     finally:
         job.close()
@@ -190,7 +190,7 @@ def test_settings_only_offline(scene, monkeypatch):
     monkeypatch.setattr("microscopynodes.file_to_array.gui_adapter.dataset_options", unexpected)
     monkeypatch.setattr(pipeline, "generate_local_files", unexpected)
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    material = Dataset(holder=scene.MiN_reload).volume.object.data.materials[0]
+    material = Dataset.from_holder(scene.MiN_reload).volume.object.data.materials[0]
     assert material.node_tree.nodes["[microscopy_shading_ch_id0]"].inputs["Emission / Scattering"].default_value == 1
 
 
@@ -298,7 +298,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
     assert tree.nodes["channel_affine_ch_id0"].inputs[12].default_value == pytest.approx(old_translation + 2)
     assert tree.nodes["IMPORT_ch_id0"] == first and not first.inputs["Normalized"].default_value
     assert tree.nodes["IMPORT_ch_id1"].inputs["original_path"].default_value == str(other)
-    assert dataset.volume.channel_bundle_input(added).is_linked
+    assert dataset.volume._channel_bundle_input(added).is_linked
     assert dataset.volume.object.data.materials[0] == material
     assert shader.inputs[0].links[0].from_node == original
     assert original.inputs["Emission / Scattering"].default_value == pytest.approx(0.37)
