@@ -12,34 +12,8 @@ from .channel_inputs import (
 from .styles import MeshBranch, VolumeBranch
 
 from .. import blender_objects as _objects
-from ..blender_state.sources import ImportedSource
+from ..blender_state.sources import _wrap_volume, wrap_import
 from ..nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
-
-
-def _validate_import(node, *, mesh=False):
-    """Check the live interface before adopting it, including renamed groups."""
-    if not isinstance(node, bpy.types.GeometryNodeGroup) or node.node_tree is None:
-        raise TypeError(f"{node.name!r} is not a geometry group instance")
-    inputs = {"Holder": "OBJECT", "Include": "BOOLEAN", "original_path": "STRING", "channel_ix": "INT"}
-    if mesh:
-        inputs["resolution"] = "INT"
-    else:
-        inputs["Normalized"] = "BOOLEAN"
-    outputs = {"Geometry": "GEOMETRY"} if mesh else {"Volume": "GEOMETRY", "Grid": "VALUE"}
-    for sockets, required in ((node.inputs, inputs), (node.outputs, outputs)):
-        for name, kind in required.items():
-            socket = sockets.get(name)
-            if socket is None or socket.type != kind:
-                raise ValueError(f"{node.name!r} needs a {kind} socket named {name!r}")
-
-
-def _wrap_volume(node: bpy.types.Node) -> ImportMicroscopyVolume:
-    _validate_import(node)
-    # Adopt without invoking the constructor, which would add a new instance.
-    wrapped = ImportMicroscopyVolume._from_node(node)
-    if not isinstance(wrapped.o.grid, FloatSocketGrid):
-        raise ValueError(f"{node.name!r} must output a float grid")
-    return wrapped
 
 
 def find_import_node(tree, source_id: str) -> bpy.types.Node | None:
@@ -134,7 +108,7 @@ class _Channel:
         while socket.is_linked:
             node = socket.links[0].from_node
             if node.type != "REROUTE":
-                return node if node in self._representation.import_nodes else None
+                return node if node in self._representation._import_nodes() else None
             if node in seen:
                 break
             seen.add(node)
@@ -142,20 +116,10 @@ class _Channel:
         return None
 
     @property
-    def source_id(self) -> str | None:
+    def source(self) -> ImportMicroscopyVolume | ImportMicroscopyMeshes | None:
+        """The local import when bound to data, or None for pending or derived outputs."""
         node = self._raw_import
-        if node is None:
-            return None
-        return node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
-
-    @property
-    def source(self) -> "ImportedSource | None":
-        """Live source binding, if this output has one."""
-        key = self.source_id
-        dataset = self._representation.dataset
-        if dataset is None or key is None:
-            return None
-        return dataset.sources.by_id(key)
+        return wrap_import(node) if node is not None and not node.get("_MiN_unloaded") else None
 
     @property
     def _branch(self):
@@ -244,12 +208,7 @@ class MeshChannel(_Channel):
     def import_node(self) -> ImportMicroscopyVolume | ImportMicroscopyMeshes | None:
         """Typed grid or label import, or None when no single import is associated."""
         node = self._raw_import
-        if node is None:
-            return None
-        if "Grid" in node.outputs:
-            return _wrap_volume(node)
-        _validate_import(node, mesh=True)
-        return ImportMicroscopyMeshes._from_node(node)
+        return wrap_import(node) if node is not None else None
 
     @property
     def shader(self) -> MeshBranch:

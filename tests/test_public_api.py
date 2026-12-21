@@ -15,6 +15,8 @@ def test_scripting_signatures():
     assert list(signature(micn.Scene).parameters) == ["scene"]
     assert list(signature(micn.MultiChannelObject).parameters) == ["obj"]
     assert list(signature(micn.Dataset.update).parameters) == ["self", "model", "update_data", "update_settings"]
+    assert not hasattr(micn, "ImportedSource")
+    assert not hasattr(micn.Dataset, "sources")
     assert not hasattr(micn.Dataset, "set_state")
     assert not hasattr(micn.MultiChannelObject, "import_node")
     add = micn.MultiChannelObject.add_channel
@@ -45,7 +47,7 @@ def test_runtime_type_hints():
         if isfunction(func):
             check_hints(func)
     for cls in (micn.Dataset, micn.Scene, micn.MultiChannelObject, micn.ChannelInput,
-                micn.VolumeChannel, micn.MeshChannel, micn.ImportedSource, micn.VolumeBranch,
+                micn.VolumeChannel, micn.MeshChannel, micn.VolumeBranch,
                 micn.MeshBranch, micn.DatasetModel, micn.SourceModel, micn.ChannelModel,
                 micn.ChannelVizModel, micn.SceneModel):
         for base in cls.__mro__:

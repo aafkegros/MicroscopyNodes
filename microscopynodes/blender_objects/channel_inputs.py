@@ -117,7 +117,8 @@ def _sockets(channel):
     node = channel._raw_import
     if node is None or node.get("_MiN_bundle_socket", channel._socket_id) != channel._socket_id:
         return
-    key = channel.source_id
+    from ..blender_state.sources import source_id
+    key = source_id(node)
     legacy = {f"[{key}_THRESHOLD_]": "Threshold", f"[{key}_SWITCH_]": "Include"}
     for item in channel._representation.node_tree.interface.items_tree:
         name = legacy.get(getattr(item, "default_attribute_name", ""))

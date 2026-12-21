@@ -5,12 +5,12 @@ import bpy
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid
 
-from ..blender_state.sources import ImportedSource
+from ..blender_state.sources import Import, _wrap_volume, source_id
 from ..io.artifacts import ChannelImportModel
 from ..data_model import SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume, builders as geometry
 from ..handle_blender_structs.node_handling import get_min_gn
-from .channels import VolumeChannel, _wrap_volume
+from .channels import VolumeChannel, find_import_node
 
 
 def _depends_on(tree, target, visited):
@@ -61,7 +61,7 @@ class _EditSession:
         # A user may have deleted or copied a node within the block. Only
         # submit the actual nodes queued here, never a lookalike with its ID.
         bind_pending_imports(self.dataset, {
-            node: self._pending[node] for node in self.obj.import_nodes if node in self._pending
+            node: self._pending[node] for node in self.obj._import_nodes() if node in self._pending
         })
 
     def _new_import(self, source, name):
@@ -69,12 +69,12 @@ class _EditSession:
 
         ds = self.dataset
         holder = ds.holder.object
-        names = set(ds.sources)
+        names = {n.label for n in self.obj._import_nodes() if not n.get("_MiN_unloaded")}
         names.update(ch.name for ch in self._pending.values())
         name = unique_channel_name(name, names)
         # Retry an interrupted edit with the supplied model. No reader or
         # input configuration survives on the handle after the block.
-        node = next((n for n in self.obj.import_nodes
+        node = next((n for n in self.obj._import_nodes()
                      if n.get("_MiN_unloaded") and "_MiN_bundle_socket" not in n
                      and n.label == name and n.inputs["original_path"].default_value == source.source
                      and n.inputs["channel_ix"].default_value == source.ix), None)
@@ -92,34 +92,41 @@ class _EditSession:
         self._pending[node] = local
         return node
 
-    def import_grid(self, source: SourceModel | ImportedSource, *, name: str | None = None) -> ImportMicroscopyVolume:
+    def import_grid(self, source: SourceModel | Import, *, name: str | None = None) -> ImportMicroscopyVolume:
         if isinstance(source, SourceModel):
             label = source.name if name is None else validate_channel_name(name)
-            local = self.dataset.sources.get(label)
-            if local is None or not local.matches(source):
-                for node in self.obj.import_nodes:
-                    ch = self._pending.get(node)
-                    if ch is None:
-                        continue
-                    if ch.data is source or (ch.name, ch.data.source, ch.data.ix) == (label, source.source, source.ix):
+            local = self.obj.sources.get(label)
+            if (local is None or local.node.get("_MiN_unloaded")
+                    or (local.path, local.channel_index) != (source.source, source.ix)):
+                for node, ch in self._pending.items():
+                    if node in self.obj._import_nodes() and (ch.data is source or
+                            (ch.name, ch.data.source, ch.data.ix) == (label, source.source, source.ix)):
                         return _wrap_volume(node)
                 return _wrap_volume(self._new_import(source, label))
-        elif isinstance(source, ImportedSource):
-            if name is not None or source.dataset.holder.object != self.dataset.holder.object:
+        elif isinstance(source, Import):
+            if name is not None:
                 raise ValueError("Pass a SourceModel to rename or transfer a source")
+            if source.node in self._pending:
+                return _wrap_volume(source.node)
             local = source
         else:
-            raise TypeError("import_grid takes a SourceModel or ImportedSource")
-        node = self.obj._import_node(local)
-        if node is not None and "Geometry" in node.outputs and "resolution" in node.inputs:
+            raise TypeError("import_grid takes a SourceModel or a typed import node")
+        if not isinstance(local, ImportMicroscopyVolume):
             raise ValueError("A label mask has no volume grid to reuse")
-        if node is None and local.import_nodes:
-            original = next((n for n in local.import_nodes if "Grid" in n.outputs), None)
-            if original is None:
-                raise ValueError("A label mask has no volume grid to reuse")
-            node = self.obj._create_import(local)
+        original = local.node
+        if original not in self.dataset._imports():
+            raise ValueError("Pass a SourceModel to rename or transfer a source")
+        if original.get("_MiN_unloaded"):
+            raise ValueError("Finish the import before reusing this node")
+        if original.id_data == self.node_tree:
+            return _wrap_volume(original)
+        key = source_id(original)
+        node = find_import_node(self.node_tree, key)
+        if node is None:
+            node = geometry.create_import(self.node_tree, self.obj._gn_frame(),
+                                          identifier=key, name=original.label, mesh=False)
             geometry.reuse_import(node, original)
-        if node is None or node.get("_MiN_unloaded"):
+        if node.get("_MiN_unloaded"):
             raise ValueError("This source is no longer bound. Pass a SourceModel to import it again.")
         return _wrap_volume(node)
 

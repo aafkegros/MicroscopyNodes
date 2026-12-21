@@ -46,9 +46,9 @@ def test_split_and_rejoin(sources, storage):
     before = matrix(sibling.import_node.node)
     other = micn.Source(sources[1], name="Signal")
     new = micn.update_source(target, other)
-    assert new.identifier != original.identifier
-    assert vol.source == new and new.path == str(sources[1])
-    assert sibling.source == original and original.path == str(sources[0])
+    assert new.node != original.node
+    assert vol.source.node == new.node and new.path == str(sources[1])
+    assert sibling.source.node == original.node and original.path == str(sources[0])
     assert vol.import_node.node == target and vol.grid.socket == link
     assert vol.shader.opacity == pytest.approx(.27)
     assert not target.inputs["Normalized"].default_value
@@ -61,7 +61,7 @@ def test_split_and_rejoin(sources, storage):
     assert matrix(target)[0, 0] == 2
     np.testing.assert_allclose(matrix(sibling.import_node.node), before)
     micn.update_source(target, original)
-    assert len(ds.sources) == 1 and len(original.import_nodes) == 2
+    assert len(ds.volume.sources) == 1 and len(ds.surface.sources) == 1
     np.testing.assert_allclose(matrix(target), before)
     assert not target.inputs["Normalized"].default_value
     if storage == "IN_RAM":
@@ -79,8 +79,8 @@ def test_scripted_node(sources):
     imported.node.inputs["Include"].default_value = False
     updated = imported.update_source(micn.Source(np.ones((4, 4, 4)), name="Changed"))
     assert not a.included
-    assert updated.identifier == old.identifier and len(ds.sources) == 1
-    assert a.source == b.source == updated
+    assert updated is imported and updated.node == old.node and len(vol.sources) == 1
+    assert a.source.node == b.source.node == updated.node
     assert len(streams.stream_for_holder(ds.holder.object).channels) == 1
     imported.update_affine(np.diag([3., 1., 1., 1.]))
     assert matrix(imported.node)[0, 0] == 3
@@ -141,7 +141,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
     monkeypatch.setattr(import_pipeline, "prepare_data", fail)
     with pytest.raises(RuntimeError, match="Read failed"):
         micn.update_source(target, micn.Source(sources[1]))
-    assert ds.volume.bundle["DNA"].source == ds.surface.bundle["DNA"].source
+    assert ds.volume.bundle["DNA"].source.path == ds.surface.bundle["DNA"].source.path
     assert streams.stream_for_holder(ds.holder.object) is stream
     other.inputs["Channel Affine Matrix"].links[0].from_node.inputs[0].keyframe_insert("default_value", frame=1)
     with pytest.raises(ValueError, match="animated"):
@@ -159,7 +159,7 @@ def test_update_label_mesh(sources):
     assert node.o.geometry.socket == node.node.outputs['Geometry']
     old = ch.source.path
     new = node.update_source(micn.Source(data * 2, name="New"))
-    assert new.path != old and ch.source == new
+    assert new.path != old and ch.source.node == new.node
     assert ch.import_node.node == node.node and ch.name == "Objects"
     node.update_affine(np.diag([2, 3, 4, 1]))
     np.testing.assert_array_equal(matrix(node.node).diagonal(), [2, 3, 4, 1])
@@ -200,11 +200,11 @@ def test_same_file_independent_calibration(sources):
     # fixed in world coordinates after the compensating matrix shift.
     bpy.context.view_layer.update()
     np.testing.assert_allclose(np.asarray(holder.matrix_world) @ matrix(sibling), before, atol=1e-6)
-    assert len(ds.sources) == 2
+    assert len(ds.volume.sources) == len(ds.surface.sources) == 1
     assert len(streams.stream_for_holder(ds.holder.object).channels) == 2
     other = micn.Dataset()
     with other.volume() as volume:
         volume.import_grid(micn.Source(sources[0], name="Other"))
     with pytest.raises(ValueError, match="between datasets"):
-        micn.update_source(target, other.sources["Other"])
-    assert len(ds.sources) == 2
+        micn.update_source(target, other.volume.sources["Other"])
+    assert len(ds.volume.sources) == len(ds.surface.sources) == 1

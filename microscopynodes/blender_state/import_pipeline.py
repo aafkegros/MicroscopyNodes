@@ -113,7 +113,7 @@ def _reserved_slots(dataset: Dataset) -> set[int]:
     """Reserve orphaned helpers and shader branches as well as unloaded nodes."""
     from .streams import stream_for_holder
 
-    keys = {source_id(node) for node in dataset.sources.nodes()}
+    keys = {source_id(node) for node in dataset._imports()}
     for obj in dataset.objects.values():
         keys.update(node.name.removeprefix("channel_affine_") for node in obj.node_tree.nodes
                     if node.name.startswith("channel_affine_ch_id"))
@@ -147,7 +147,7 @@ def check_units(dataset: Dataset, source: SourceModel):
 def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | ChannelModel]) -> ImportRequest:
     """Append default recipes without changing the source or its file index."""
     holder = dataset.holder.object
-    names = set(dataset.sources)
+    names = dataset._source_names()
     representations = (dataset.volume, dataset.surface, dataset.labelmask)
     geometry = any(node.name.startswith("SLICE_CUBE_ch_id")
                    for obj in representations if obj.exists for node in obj.node_tree.nodes)
@@ -285,7 +285,7 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False) -> Import
                 if previous is None and any(
                         not node.get("_MiN_unloaded") and "Source" in node.inputs
                         and node.inputs["Source"].default_value == "In RAM"
-                        for node in Dataset.from_holder(request.holder).sources.nodes()):
+                        for node in Dataset.from_holder(request.holder)._imports()):
                     raise ValueError("Reload the existing RAM sources before adding channels")
             pending = {node: ch.identifier for node, ch in zip(request.targets, model.channels)}
             job.stream = StreamingDataset(context, model, previous=previous, replacing=pending)
@@ -358,14 +358,15 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     if request.targets:
         if dataset is None:
             raise ValueError("Explicit targets require an existing dataset")
-        live = set(dataset.sources.nodes())
+        live = set(dataset._imports())
         for node, original in zip(request.targets, request.original_ids, strict=True):
             if node not in live or source_id(node) != original:
                 raise ValueError("The target import node changed during preparation")
     elif request.append and dataset is not None:
         # A modal export can outlive another append to this same holder.
         occupied = _reserved_slots(dataset)
-        if any(ch.slot in occupied or ch.name in dataset.sources for ch in job.model.channels):
+        names = dataset._source_names()
+        if any(ch.slot in occupied or ch.name in names for ch in job.model.channels):
             raise ValueError("The dataset changed during import. Retry adding these channels.")
     if request.update_settings:
         if request.overwrite_background_color:

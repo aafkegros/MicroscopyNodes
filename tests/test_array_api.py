@@ -134,7 +134,7 @@ def test_label_export_and_ram_rejection(sources):
     ds = micn.add_labels(data, channel_names=["Objects"], colormap="viridis")
     assert ds.holder.object["_MiN_cache_option"] == "TEMPORARY"
     assert ds.labelmask.exists and not ds.volume.exists and not ds.surface.exists
-    assert ds.sources["Objects"].import_nodes == (ds.labelmask.bundle["Objects"].import_node.node,)
+    assert ds.labelmask.sources["Objects"].node == ds.labelmask.bundle["Objects"].import_node.node
     assert streams.stream_for_holder(ds.holder.object) is None
 
 
@@ -183,7 +183,7 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
         extra = micn.nodes.geometry.ImportMicroscopyVolume(
             holder=ds.holder.object, source="In RAM", include=True,
         ).node
-        extra["_MiN_source_id"] = ds.sources["A"].identifier
+        extra["_MiN_source_id"] = ds.volume.sources["A"].node["_MiN_source_id"]
     assert a.nodes == [extra] and stream.last_budget == initial
     scene.frame_set(1)
     assert reads[-2:] == [(0, 1), (1, 1)]
@@ -233,9 +233,9 @@ def test_array_cache_switch_and_cancellation(sources, tmp_path):
     model = model.model_copy(update={"cache_option": "PATH", "cache_path": str(tmp_path)})
     ds.update(model, update_settings=False)
     assert streams.stream_for_holder(holder) is None
-    ch = next(iter(ds.sources.values()))
-    assert Path(ds.volume.bundle[ch.name].import_node.node.inputs["cache_dir"].default_value) == tmp_path
-    assert ds.volume.bundle[ch.name].import_node.node.inputs["Source"].default_value == "VDB"
+    ch = next(iter(ds.volume.sources.values()))
+    assert Path(ch.node.inputs["cache_dir"].default_value) == tmp_path
+    assert ch.node.inputs["Source"].default_value == "VDB"
 
 
 @pytest.mark.parametrize("script", ["calibrated", "multiple_sources", "masking", "quickstart", "projection", "shading"])
@@ -277,7 +277,7 @@ def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
     assert channel.key[0] == 1 and channel.step == (2, 2, 2)
 
     # Fixed resolution must still respect the same limit.
-    next(ds.volume.import_nodes).inputs["Scale Mode"].default_value = "Static Scale"
+    next(iter(ds.volume.sources.values())).node.inputs["Scale Mode"].default_value = "Static Scale"
     streams._refresh_scene(scene)
     assert channel.key == () and "RAM Limit" in channel.error
     projection = away
@@ -295,7 +295,7 @@ def test_dynamic_array_budget_and_undo_rebind(sources, monkeypatch):
     stream = streams.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     assert channel.key and channel.step == (2, 2, 2)
-    node = next(ds.volume.import_nodes)
+    node = next(iter(ds.volume.sources.values())).node
     node.inputs["Scale Mode"].default_value = "Static Scale"
     streams._refresh_scene(scene)
     assert not channel.key and "RAM Limit" in channel.error
@@ -332,13 +332,13 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
     if scripted:
         with attached.volume("Processed data") as volume:
             volume.import_grid(extra.source)
-        added = ds.sources["Processed"]
+        added = ds.objects["Processed data"].sources["Processed"]
         assert not volume.bundle
     else:
         added = attached.add_channel(extra)
     bpy.context.view_layer.update()
-    assert added.channel_index == 0 and added.identifier == "ch_id1"
-    node, = added.import_nodes
+    assert added.channel_index == 0 and added.node["_MiN_source_id"] == "ch_id1"
+    node = added.node
     affine = node.inputs["Channel Affine Matrix"].links[0].from_node
     expected = extra.source.holder_affine(-ds.holder.dataset_intermediate_bbox[0])
     np.testing.assert_allclose([s.default_value for s in affine.inputs], np.asarray(expected).T.flatten())
@@ -411,6 +411,6 @@ def test_interrupted_custom_edit_releases_array(sources):
     del data
     gc.collect()
     assert ref() is None
-    assert not ds.sources and not micn.Dataset.from_holder(ds.holder.object).sources
+    assert micn.Dataset.from_holder(ds.holder.object).volume.sources["Unfinished"].node.get("_MiN_unloaded")
     assert streams.stream_for_holder(ds.holder.object) is None
     assert "_MiN_dataset_intermediate_bbox" not in ds.holder.object

@@ -43,8 +43,8 @@ with ds.volume() as volume:
         ),
     )
 
-assert ds.sources["Signal"].channel_index == ds.sources["Nucleus"].channel_index == 0
-assert ds.sources["Signal"].identifier != ds.sources["Nucleus"].identifier
+assert ds.volume.sources["Signal"].channel_index == ds.volume.sources["Nucleus"].channel_index == 0
+assert ds.volume.sources["Signal"].node != ds.volume.sources["Nucleus"].node
 
 
 def overlay_file(path: str) -> None:

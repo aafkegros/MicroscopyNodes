@@ -17,7 +17,7 @@ from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..nodes.geometry import builders as geometry
 from .scene import Scene
-from .sources import ImportedSource, Sources
+from .sources import Import, source_id, wrap_import
 
 
 class Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]):
@@ -133,10 +133,15 @@ class Dataset:
         """The current clipping cube, if present."""
         return self._child(min_keys.SLICECUBE)
 
-    @cached_property
-    def sources(self) -> Sources:
-        """Source bindings keyed by import node label, independent of bundle entries."""
-        return Sources(self)
+    def _imports(self) -> Iterator[bpy.types.GeometryNodeGroup]:
+        for obj in self.objects.values():
+            yield from obj._import_nodes()
+
+    def _bound_imports(self, key: str) -> Iterator[bpy.types.GeometryNodeGroup]:
+        return (n for n in self._imports() if source_id(n) == key and not n.get("_MiN_unloaded"))
+
+    def _source_names(self) -> set[str]:
+        return {node.label for node in self._imports() if not node.get("_MiN_unloaded")}
 
     @cached_property
     def objects(self) -> Objects:
@@ -225,7 +230,7 @@ class Dataset:
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self)
 
-    def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportedSource:
+    def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> Import:
         """Prepare and bind a single source using the batch import path."""
         if viz is not None:
             if isinstance(channel, ChannelModel):
@@ -233,13 +238,18 @@ class Dataset:
             channel = ChannelModel(source=channel, viz=viz)
         return self.add_channels([channel])[0]
 
-    def add_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[ImportedSource]:
-        """Append channels in one import job and return the live bindings in order."""
+    def add_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[Import]:
+        """Append channels in one import job and return their representative import nodes in order."""
         from .import_pipeline import build_channels_request, run_import
 
         request = build_channels_request(self, channels)
         run_import(request, dataset=self)
-        return [ImportedSource(self, item.identifier) for item in request.model.channels]
+        # Return the first enabled recipe's actual node for each request in input order.
+        result = []
+        for item, viz in zip(request.model.channels, request.visualization, strict=True):
+            obj = self.volume if viz.volume else self.surface if viz.surface else self.labelmask
+            result.append(wrap_import(obj._import_node(item)))
+        return result
 
     def _apply_batch(self, dataset_model, visualization, *, slice_cube_mode, update_data,
                        update_settings, stream, append=False, targets=()):

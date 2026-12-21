@@ -10,7 +10,7 @@ from .models import (
     SceneModel as SceneModel, Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path, PixelSize, Resolution,
 )
 from .scene import (
-    ChannelInput as ChannelInput, ImportedSource as ImportedSource, Scene as Scene, Dataset as Dataset, MultiChannelObject as MultiChannelObject,
+    ChannelInput as ChannelInput, Scene as Scene, Dataset as Dataset, MultiChannelObject as MultiChannelObject,
     VolumeChannel as VolumeChannel,
     MeshChannel as MeshChannel,
 )
@@ -21,7 +21,7 @@ from .shader import (
 
 _ImportNode = Node | ImportMicroscopyVolume | ImportMicroscopyMeshes
 
-def update_source(node: _ImportNode, source: SourceModel | ImportedSource) -> ImportedSource: ...
+def update_source(node: _ImportNode, source: SourceModel | ImportMicroscopyVolume | ImportMicroscopyMeshes) -> ImportMicroscopyVolume | ImportMicroscopyMeshes: ...
 def update_affine(node: _ImportNode, affine: Affine) -> None: ...
 
 @overload

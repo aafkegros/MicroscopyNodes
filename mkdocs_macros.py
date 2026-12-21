@@ -65,7 +65,7 @@ def _node_reference(package, alias):
 def _python_reference(package):
     """Read the scripting API without requiring bpy or instantiating any models."""
     aliases = ("FilePath", "Image", "PixelSize", "Affine", "Palette", "Contrast",
-               "CacheOption", "Resolution", "AlphaMode", "ImportNode")
+               "CacheOption", "Resolution", "AlphaMode", "Import", "ImportNode")
     definitions = {}
     modules = ("api/__init__", "api/api", "data_model", "blender_state/dataset",
                "blender_state/scene", "blender_state/node_updates", "blender_state/sources",

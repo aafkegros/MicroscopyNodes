@@ -56,7 +56,7 @@ if ds.volume.exists and ds.volume.bundle:
     print(first.name, first.shader.slot, first.shader.frame)
 ```
 
-Blender owns placement, import nodes, channel names, links, material slots and keyframes. After reopening a project, attach again with `micn.Dataset.from_holder(holder)`. The live `ds.sources` mapping groups import nodes by source ID and uses the first import label as the name. Inspect `source.path`, `source.channel_index` and `source.import_nodes`. Keep your input model separately for the original arrays and defaults.
+Blender owns placement, import nodes, channel names, links, material slots and keyframes. After reopening a project, attach again with `micn.Dataset.from_holder(holder)`. Each object’s `sources` mapping reads all managed import instances from its Geometry Nodes tree, including inputs without a bundle channel. The keys follow Blender node labels, falling back to node names. Duplicate labels get distinct lookup keys without renaming the nodes. Use `ds.volume.sources["DNA"]` or `ds.objects["EM"].sources["DNA"]` to select the exact instance. Inspect its `.path`, `.channel_index`, typed sockets and raw `.node`. Keep your input model separately for the original arrays and defaults.
 
 ```python
 reference = micn.Source("reference.tif", name="Reference")
@@ -71,7 +71,7 @@ These calls work on empty, loaded and attached holders. Duplicate names become `
 
 Volume is enabled by default, so `surface=True` adds a surface alongside the volume. Both use the same prepared grid. For only a surface, use `micn.ChannelVizModel(volume=False, surface=True)`.
 
-The return value is a live `ImportedSource` or a list of these handles in input order. Read `bound.name` for the assigned source label. Batch appends prepare the new sources together, keep existing custom paths and extend the holder’s spatial and time bounds. Existing file-backed sources can stay offline. For RAM datasets, reload any missing stream before appending. Anonymous arrays need a live Python session or a persistent export for future reads.
+Each call returns a typed import node or a list of nodes in input order. For each channel the first enabled recipe wins in volume, surface, label mask order. Read `bound.node.label` for its Blender label. In the example, `bound` is the volume import. Its sibling is `ds.surface.sources["Reference"]`. Batch appends prepare the new sources together, keep existing custom paths and extend the holder’s spatial and time bounds. Existing file-backed sources can stay offline. For RAM datasets, reload any missing stream before appending. Anonymous arrays need a live Python session or a persistent export for future reads.
 
 ## Prepare an array
 
@@ -146,7 +146,7 @@ with ds.mesh("Annotations") as annotations:
 
 Renaming a Blender object leaves its key intact. Rename the modifier to `[Microscopy Nodes Detail]` to change the key to `Detail`. If you duplicate a child in Blender, give its modifier a unique key within the dataset. The mapping reports duplicate keys instead of choosing a sibling. Removing or reparenting a child updates the mapping immediately.
 
-Use `with ds.objects["EM"].edit() as em:` to reopen a tree by its local name. A named editor rejects an existing object of the wrong type. Use `import_grid(ds.sources["DNA"])` to reuse a source in another tree, or `read_grid(signal)` to read another volume’s processed output.
+Use `with ds.objects["EM"].edit() as em:` to reopen a tree by its local name. A named editor rejects an existing object of the wrong type. Use `import_grid(fluorescence.sources["DNA"])` to reuse a source in another tree, or `read_grid(signal)` to read another volume’s processed output.
 
 Named objects share placement and source data. Their graph, material and visibility are independent. Default GUI recipes still target the default objects. `Dataset.from_holder(holder)` discovers named objects from Blender after reopening a file.
 
@@ -160,7 +160,7 @@ with ds.volume() as volume:
     imported = volume.import_grid(model.sources["Signal"])
     channel = volume.add_channel("Signal", grid=imported.o.grid)
 
-print(ds.sources["Signal"].path)
+print(ds.volume.sources["Signal"].path)
 channel.shader.opacity = .7
 with channel.shader.edit() as branch:
     branch.contrast_input = branch.intensity ** 2
@@ -168,7 +168,7 @@ with channel.shader.edit() as branch:
 
 The default shader uses the native color for the new channel’s position in the bundle. You can reuse a grid for several outputs and each gets its own color, even if you have rewired the material. The optional `shader=` argument sets appearance independently of the grid or mesh. Each access to `model.channels[0].viz.volume_shader` returns a new volume configuration with the colormap, contrast limits, opacity and emission. Use `model.channels[0].viz.mesh_shader` for a surface or label mask. It carries the colormap and emission. You can set its `attribute` to color a mesh by a projected signal. See the [projection example](python_examples.md#project-onto-a-surface).
 
-The editor prepares new imports together on successful exit. Only bound import nodes appear in `ds.sources`. To reuse a binding later, pass `ds.sources["Signal"]` to `import_grid()` in the target tree.
+The editor prepares new imports together on successful exit. Pending imports appear in the tree immediately. Wait for successful exit before updating or sharing them with another tree. To reuse a binding later, pass `ds.volume.sources["Signal"]` to `import_grid()` in the target tree.
 
 In scripts, `add_channel()` requires `grid=` for volumes or `mesh=` for surfaces and label masks. In Blender, **Add Empty Channel** creates a shader and a named bundle input that you can connect later in Geometry Nodes or with `replace_channel()`.
 
@@ -176,7 +176,7 @@ Use `replace_channel` to change geometry while retaining the channel’s identit
 
 ## Change an import or its calibration
 
-After the editor closes, the typed import node has two update methods. The same calls work on the underlying Blender node through `micn.update_source(node, source)` and `micn.update_affine(node, affine)`. Read `channel.import_node` to get a typed nodebpy wrapper for the current import. Volume and default surface channels return `ImportMicroscopyVolume`. Label masks return `ImportMicroscopyMeshes`. A derived output without a single associated import returns `None`. Use `.i` and `.o` for typed sockets and `.node` for the underlying Blender node. Iterating `obj.import_nodes` or `source.import_nodes` still yields raw Blender nodes.
+After the editor closes, the typed import node has two update methods. The same calls work on the underlying Blender node through `micn.update_source(node, source)` and `micn.update_affine(node, affine)`. Read `channel.import_node` to get a typed nodebpy wrapper for the current import. Volume and default surface channels return `ImportMicroscopyVolume`. Label masks return `ImportMicroscopyMeshes`. A derived output without a single associated import returns `None`. Use `.i` and `.o` for typed sockets and `.node` for the underlying Blender node. Iterate `obj.sources.values()` for all typed import instances in one tree. To inspect every tree, iterate `ds.objects.values()` first.
 
 See the [Python API reference](python_reference.md) for signatures, overloads and model fields.
 
@@ -189,7 +189,7 @@ with ds.volume() as volume:
     volume.add_channel("Signal", grid=dna.o.grid)
 
 with ds.surface() as surface:
-    reference = surface.import_grid(ds.sources["DNA"])
+    reference = surface.import_grid(ds.volume.sources["DNA"])
 
 # Retrieve the existing import through the channel, including after reopening a file.
 dna = ds.volume.bundle["Signal"].import_node
@@ -205,17 +205,17 @@ replacement = dna.update_source(micn.Source(other_path, name="Registered"))
 dna.update_affine(np.diag([0.1, 0.1, 0.5, 1.0]))
 
 # Rejoin the original source and use its current calibration again.
-dna.update_source(ds.sources["DNA"])
+dna.update_source(reference)
 ```
 
-A fresh `SourceModel` requests an independent binding when replacing a shared use, even for the same file. An `ImportedSource` explicitly shares an existing grid or label mesh in the same holder. Source updates preserve channel names, shader edits, Include and downstream links. Every output connected to the selected node sees its new data. Use a matching spatial unit. The input must be available to prepare a new binding.
+A fresh `SourceModel` requests an independent binding when replacing a shared use, even for the same file. Passing another typed import explicitly shares its grid or label mesh in the same holder. Source updates preserve channel names, shader edits, Include and downstream links. Every output connected to the selected node sees its new data. Use a matching spatial unit. The input must be available to prepare a new binding.
 
 `update_affine()` takes an absolute, invertible 4×4 XYZ matrix from voxel coordinates into physical dataset coordinates. It updates **every bound use of that source**, including hidden nodes. It keeps the holder origin and extent fixed. It works offline on a saved file-backed graph. Linked or animated matrix values must be edited in Blender. RAM culling can request different blocks after a move.
 
 ### What gets shared
 
 - Each enabled model source requests one grid for volume and surface combined. A label mask uses a separate exported mesh product. Adding a source through `ds.add_channel()` reserves a new dataset slot even when a file and index repeat.
-- `import_grid(ds.sources[name])` reuses a binding. `read_grid(channel)` reads a processed grid from a Blender object. Neither creates another source. With a `SourceModel`, `import_grid()` can reuse a matching name, path and channel index. Give it a distinct name to import another copy. Separate calls to `Source(array)` create distinct anonymous sources.
+- `import_grid(ds.volume.sources[name])` reuses a binding. `read_grid(channel)` reads a processed grid from a Blender object. Neither creates another source. With a `SourceModel`, `import_grid()` can reuse a matching name, path and channel index within the same tree. Give it a distinct name to import another copy. Separate calls to `Source(array)` create distinct anonymous sources.
 - RAM streaming uses one buffer per bound grid source. A shared buffer is needed if any required instance includes it. Viewport visibility, render visibility and object dependencies determine which trees are required. The RAM limit is divided between active datasets and then visible sources. Reopenable inputs use a shared worker with per-stream, per-slot chunk caches. Anonymous arrays are sampled locally. The budget governs streaming and does not limit Blender's total memory or the original array.
 - File-backed storage reuses valid exported files and metadata for compatible requests. Blender reads the VDBs or label meshes. These imports do not reserve streaming buffers.
 
@@ -251,7 +251,7 @@ Each channel can group modifier controls in a panel named after the bundle entry
 from nodebpy import geometry as g
 
 with ds.surface() as surface:
-    raw = surface.import_grid(ds.sources["Signal"])
+    raw = surface.import_grid(ds.volume.sources["Signal"])
     mesher = g.GridToMesh(grid=raw.o.grid, threshold=.25)
     cells = surface.add_channel("Cells", mesh=mesher.o.mesh)
     cells.expose_input("Threshold", mesher.i.threshold, min_value=0., max_value=1.)

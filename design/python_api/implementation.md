@@ -136,7 +136,7 @@ Implemented in [file options](../../microscopynodes/file_to_array/options.py) an
 See the [channel wrappers](../../microscopynodes/blender_objects/channels.py) and [targeted tests](../../tests/test_dataset_state.py).
 
 - `micn.Dataset.from_holder(obj)` validates the holder and wraps its objects without opening files, rebuilding a model or starting streams. Attach again after reopening a scene.
-- `ds.sources` resolves managed import nodes by source ID and label on every handle. Only the active edit session holds inputs awaiting preparation. The dataset keeps no source models. A successful edit binds the surviving nodes in one batch, visible to every handle.
+- `obj.sources` resolves each import instance by its Blender label within a single tree. The dataset has no public source registry. `model.sources` remains a pre-import view of input data. The internal `Dataset._imports()` traversal includes pending and duplicated instances across all managed objects. Shared IDs coordinate existing RAM buffers and calibration only inside the implementation. Only the active edit session holds inputs awaiting preparation. The dataset keeps no source models. A successful edit binds the surviving nodes in one batch, visible to every handle.
 - `source.ix` indexes the original array. A dataset-local source ID distinguishes two files that both supply channel zero. Managed import nodes store that ID and a bundle socket identifier. Shader frames carry the source ID. Older graphs can use their existing node names and bundle mappings.
 - Resolve output names and upstream sockets through the bundle. Read visibility from the Include input or its modifier switch and shader slots from links into Add Shaders. For script-created channels, follow direct links and reroutes to a managed import. Leave source association unset through processing nodes. Pass shader configurations explicitly using `ChannelVizModel.volume_shader` or `ChannelVizModel.mesh_shader`.
 - Keep the existing holder properties for file reload, cache, scale, placement and streaming. The single-file GUI rejects mixed-file reloads. Data-only updates preserve styling. Update Settings reapplies panel values to managed controls.
@@ -185,7 +185,7 @@ The local development package includes inline types and the [GUI and Python guid
 
 ## Appending to an existing holder
 
-`Dataset.from_holder(holder).add_channels(...)` reads existing bindings, storage and placement from Blender. File-backed appends can proceed with offline older sources. RAM appends require the active stream to preserve its packed samples and timing. A prepared channel only lives in the job and, for RAM, in the reader while it is active. The returned `ImportedSource` reads its current label, path and channel index directly from Blender.
+`Dataset.from_holder(holder).add_channels(...)` reads existing bindings, storage and placement from Blender. File-backed appends can proceed with offline older sources. RAM appends require the active stream to preserve its packed samples and timing. A prepared channel only lives in the job and, for RAM, in the reader while it is active. The returned nodebpy wrapper reads its label, path and channel index from Blender. For each added channel it targets the first enabled default recipe in volume, surface, label mask order.
 
 ## Next steps after the initial implementation
 
@@ -203,11 +203,13 @@ All entry points use the same slot allocation rule. Appends and edits check the 
 
 ### B. Update a single import node
 
+This section describes the current implementation. The [RAM rewrite](ram_rewrite.md) moves calibration onto each import instance in step 2 and switches to node-local edits in step 6. The wider GUI editor remains separate.
+
 The [node update functions](../../microscopynodes/blender_state/node_updates.py) accept a live Blender node or the typed import returned by nodebpy. Both microscopy import groups expose the same operations as methods. These operations apply to a bound node, including an import with no bundle entry. A channel resolves `channel.import_node` to a typed nodebpy wrapper when the binding is unambiguous. Use `.node` for the existing Blender node. No wrapper or source snapshot is persisted. Scripts can pass a selected node directly for derived graphs.
 
 - `micn.update_source(node, model)` prepares the requested grid or label mesh through A. Replacing a shared use allocates a separate source ID and leaves sibling imports intact. Replacing the sole use keeps its slot. Only the chosen node switches binding. All downstream outputs see the change.
-- `micn.update_source(node, ds.sources[name])` joins an existing compatible binding on that holder, including its calibration. If this removes the final use of a RAM source, drop the old reader channel and repack retained samples.
-- **Calibration belongs to the source.** `micn.update_affine(node, affine)` takes an absolute XYZ transform in dataset units. Resolve all uses by source ID and validate each matrix before writing. Convert through the existing holder origin, keeping its bounds fixed. Refresh RAM visibility using the shared transform. To calibrate one use independently, first give it a separate source.
+- `micn.update_source(node, other_object.sources[name])` joins an existing compatible binding on that holder, including its calibration. If this removes the final use of a RAM source, drop the old reader channel and repack retained samples.
+- **Current shared calibration behavior.** `micn.update_affine(node, affine)` takes an absolute XYZ transform in dataset units. Resolve all uses by source ID and validate each matrix before writing. Convert through the existing holder origin, keeping its bounds fixed. Refresh RAM visibility using the shared transform. To calibrate one use independently, first give it a separate source.
 - The [targeted checks](../../tests/test_node_updates.py) cover shared calibration, splitting and rejoining, labels, animated values, failed preparation, culling, independently calibrated copies of one file and saved graphs with offline data.
 
 #### Future GUI import node (outside this refactor)
@@ -243,7 +245,7 @@ Keep lazy default selectors under the proposed contract. On access, verify that 
 
 ### D. Measure live lookups before optimizing
 
-Local baseline at `b574ed5` with Blender 5.2.0 LTS via bpy. Each source supplies both volume and surface in one holder. Measurements are median milliseconds per operation over five warmed batches, with 20 calls per batch for single lookups and key listing, one for full traversals. Graph creation, rendering and data preparation are excluded. Reading `path` only reads socket metadata.
+Historical measurements for the removed dataset-wide source mapping. Local baseline at `b574ed5` with Blender 5.2.0 LTS via bpy. Each source supplies both volume and surface in one holder. Measurements are median milliseconds per operation over five warmed batches, with 20 calls per batch for single lookups and key listing, one for full traversals. Graph creation, rendering and data preparation are excluded. Reading `path` only reads socket metadata.
 
 | Operation | 3 sources | 30 sources | 100 sources |
 | --- | ---: | ---: | ---: |
@@ -255,7 +257,7 @@ Local baseline at `b574ed5` with Blender 5.2.0 LTS via bpy. Each source supplies
 | `list(ds.sources.values())` | 0.359 | 6.017 | 46.742 |
 | `[s.path for s in ds.sources.values()]` | 0.493 | 10.160 | 79.972 |
 
-To reproduce, start each size in an empty scene with RAM viewport culling disabled. Change the timed expression and batch size to match the table.
+To measure the current per-object lookup, start each size in an empty scene with RAM viewport culling disabled. Change the timed expression and batch size to match the table.
 
 ```python
 import statistics
@@ -270,26 +272,22 @@ for ch in model.channels:
     ch.viz.volume = ch.viz.surface = True
 ds = micn.load(model)
 name = names[-1]
-assert len(ds.sources[name].import_nodes) == 2
-measure = lambda: [s.path for s in ds.sources.values()]
+assert ds.volume.sources[name].node != ds.surface.sources[name].node
+measure = lambda: [s.path for s in ds.volume.sources.values()]
 batch = 1
 measure()
 print(1000 * statistics.median(timeit.repeat(measure, number=batch, repeat=5)) / batch)
 ```
 
-The [source mapping](../../microscopynodes/blender_state/sources.py) rebuilds entries for each lookup during `values()`. Each path then searches the import nodes again. If a batch operation needs all bindings, group nodes by ID once during that operation and reuse that traversal for labels and metadata. Keep subsequent calls live. Compare against this baseline and check renames, deleted nodes and Include changes between calls before considering further work.
+Measure the current [per-object lookup](../../microscopynodes/blender_state/sources.py) separately. Each wrapper reads the selected node’s sockets directly. Check renames, deleted nodes and Include changes between calls.
 
 ### E. Keep custom graph recovery limited
 
 Lower priority as workflows move toward focused changes. Document the managed nodes and sockets needed for each operation. Preserve user links, material edits and layout. If a custom graph no longer exposes the required structure, skip unsupported GUI work and give scripts a specific error. Avoid general graph repair or reconstructing a model for a full reload.
 
-### Possible future RAM request queue (design only)
+### RAM rewrite
 
-Today the [stream](../../microscopynodes/blender_state/in_memory.py) plans one view per source slot. The [reader pool](../../microscopynodes/io/reader_process.py) schedules streams, and the [worker](../../microscopynodes/io/reader_worker.py) batches misses within a stream. Each registration has its own source graphs and per-slot caches.
-
-A future loader could gather requests from all active holders before dispatch. Group compatible reads by backing array identity and version, internal path, axis interpretation, native level, frame and physical chunk coordinates. Include channel selection and stride when caching processed blocks. Avoid treating equal filenames or equal Blender source IDs alone as equivalent data. For anonymous inputs require a known shared array identity.
-
-Deduplicate in-flight chunks and cache hits, then deliver results only to consumers whose view and binding are still current. Cancelling one consumer should leave work needed by another intact. Keep calibration, normalization, visible regions and packed offsets local to each binding. Charge shared chunks once while budgeting each dense result separately. Measure physical reads and peak memory for overlapping crops, distinct channels in one chunk and rapid changes of frame before changing the reader.
+The [RAM implementation plan](ram_rewrite.md) replaces the earlier queue sketch. Each import instance issues its own request. The loader coordinates compatible reads and packed data. Each volume and mesh import owns its affine. The plan introduces per-instance storage before request collection and enables independent edits once the reader can safely deliver different views.
 
 ### Future workflows outside the initial refactor
 

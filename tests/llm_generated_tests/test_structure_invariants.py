@@ -105,15 +105,15 @@ def test_volume_load_builds_expected_geometry_and_shader_structure():
 
     visible_channels = [ch for ch in dataset_model.channels if ch.viz.volume]
     for ch in visible_channels:
-        source = dataset.volume.bundle[ch.name].source
-        assert gn_nodes.get(f"IMPORT_{source.identifier}") is not None
-        slicer = gn_nodes.get(f"SLICE_CUBE_{source.identifier}")
+        key = dataset.volume.bundle[ch.name].source.node["_MiN_source_id"]
+        assert gn_nodes.get(f"IMPORT_{key}") is not None
+        slicer = gn_nodes.get(f"SLICE_CUBE_{key}")
         if dataset_model.slice_cube_mode == "GEOMETRY":
             assert slicer is not None
         else:
             assert slicer is None
-        assert shader_nodes.get(f"[frame_{source.identifier}]") is not None
-        assert shader_nodes.get(f"[microscopy_shading_{source.identifier}]") is not None
+        assert shader_nodes.get(f"[frame_{key}]") is not None
+        assert shader_nodes.get(f"[microscopy_shading_{key}]") is not None
 
 
 def test_surface_reload_does_not_reconnect_removed_shader_link():

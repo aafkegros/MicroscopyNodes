@@ -98,7 +98,7 @@ def _required_slots(model):
 def refresh_imports(obj: "MultiChannelObject", model, holder, origin, *, enabled: set[str] | None = None):
     """Rebind scripted imports to prepared data without applying default recipes."""
     sources = {ch.identifier: ch for ch in model.channels}
-    for node in obj.import_nodes:
+    for node in obj._import_nodes():
         key = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
         # A renamed default tree may still use its original grid or label mesh.
         if enabled is None or _scripted_import(node):

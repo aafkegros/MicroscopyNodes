@@ -25,7 +25,7 @@ def parse_blender_ui():
         # safely rebind a graph assembled from independent files.
         paths = {
             node.inputs["original_path"].default_value
-            for node in dataset.sources.nodes()
+            for node in dataset._imports()
             if "original_path" in node.inputs and not node.get("_MiN_unloaded")
         }
         if len(paths) > 1:

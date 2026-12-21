@@ -100,8 +100,9 @@ def test_gui_background_and_direct_parity(scene):
     assert signature(ds, request.model) == expected
     assert scene.MiN_reload is None and not scene.MiN_channelList
     assert not hasattr(ds, "model")
-    first, second = ds.sources
-    assert ds.volume.bundle[first].source == ds.sources[first]
+    first, = ds.volume.sources
+    second, = ds.labelmask.sources
+    assert ds.volume.bundle[first].source.node == ds.volume.sources[first].node
     assert ds.volume.bundle[first].visible
     assert ds.volume.material == ds.volume.object.data.materials[0]
     assert ds.volume.bundle_socket.node.id_data == ds.volume.node_tree
@@ -292,13 +293,13 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
     added = min.Dataset.from_holder(holder).add_channel(source)
     assert reads and set(reads) == {str(other)}
     assert added.channel_index == source.source.ix == 0
-    assert added.identifier == "ch_id1"
+    assert added.node["_MiN_source_id"] == "ch_id1"
     assert dataset.holder.object == holder
     assert holder.location.x == pytest.approx(old_location - 2 * holder.scale.x)
     assert tree.nodes["channel_affine_ch_id0"].inputs[12].default_value == pytest.approx(old_translation + 2)
     assert tree.nodes["IMPORT_ch_id0"] == first and not first.inputs["Normalized"].default_value
     assert tree.nodes["IMPORT_ch_id1"].inputs["original_path"].default_value == str(other)
-    assert dataset.volume._channel_bundle_input(added).is_linked
+    assert dataset.volume.bundle["Second"].import_node.node == added.node
     assert dataset.volume.object.data.materials[0] == material
     assert shader.inputs[0].links[0].from_node == original
     assert original.inputs["Emission / Scattering"].default_value == pytest.approx(0.37)
@@ -312,11 +313,11 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
         scene.frame_set(1)
         assert all(ch.key[0] == 1 for ch in stream.channels)
     else:
-        assert Path(added.import_nodes[0].inputs["cache_dir"].default_value).is_dir()
+        assert Path(added.node.inputs["cache_dir"].default_value).is_dir()
     duplicate = dataset.add_channel(source)
-    assert duplicate.name == "Second_001" and source.name == "Second"
-    assert dataset.sources[duplicate.name].identifier == duplicate.identifier
-    assert dataset.volume.bundle[duplicate.name].shader_slot != dataset.volume.bundle["Second"].shader_slot
+    assert duplicate.node.label == "Second_001" and source.name == "Second"
+    assert dataset.volume.sources[duplicate.node.label].node == duplicate.node
+    assert dataset.volume.bundle[duplicate.node.label].shader_slot != dataset.volume.bundle["Second"].shader_slot
 
 
 def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
@@ -342,7 +343,7 @@ def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
         pipeline.apply_import(job, dataset=dataset)
     finally:
         job.close()
-    assert len(dataset.sources) == 2
+    assert len(dataset.volume.sources) == len(dataset.labelmask.sources) == 1
     assert dataset.volume.node_group.nodes["IMPORT_ch_id0"] == first
     assert dataset.labelmask.node_group.nodes["IMPORT_ch_id1"].inputs["Holder"].default_value == dataset.holder.object
 
@@ -380,8 +381,8 @@ def test_data_products_shared_by_default_builders(scene, monkeypatch):
     ds = pipeline.run_import(request)
     assert exported == [grid.identifier]
     name = request.visualization[0].name
-    assert ds.volume.bundle[name].source == ds.surface.bundle[name].source
-    assert len(ds.sources[grid.name].import_nodes) == 2
+    assert ds.volume.bundle[name].source.path == ds.surface.bundle[name].source.path
+    assert ds.volume.sources[grid.name].node != ds.surface.sources[grid.name].node
 
 
 def test_surface_and_volume_request_same_grid(scene):

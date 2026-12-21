@@ -68,8 +68,8 @@ def test_native_group_reuse():
 
 def test_reuse_renamed_import(sources):
     ds = micn.open(sources[0])
-    source = next(iter(ds.sources.values()))
-    entry = ds.volume.bundle[source.name]
+    source = next(iter(ds.volume.sources.values()))
+    entry = ds.volume.bundle[source.node.label]
     raw = entry.import_node.node
     raw.name = "My renamed input"
     raw.node_tree.name = "Custom import definition"
@@ -95,8 +95,8 @@ def test_reuse_renamed_import(sources):
 
 def test_reject_incompatible_import(sources):
     ds = micn.open(sources[0])
-    source = next(iter(ds.sources.values()))
-    raw = ds.volume.bundle[source.name].import_node.node
+    source = next(iter(ds.volume.sources.values()))
+    raw = ds.volume.bundle[source.node.label].import_node.node
     raw.node_tree = mg.MaskGrid.create_group()
     with pytest.raises(ValueError, match="Include"):
         with ds.volume() as volume:

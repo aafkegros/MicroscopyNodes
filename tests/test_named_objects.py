@@ -17,7 +17,7 @@ def test_named_volume_and_mesh(sources, storage):
         a = first.import_grid(micn.Source(sources[0], name="DNA"))
         dna = first.add_channel("Signal", grid=a.o.grid)
     with ds.volume("EM") as second:
-        b = second.import_grid(ds.sources["DNA"])
+        b = second.import_grid(first.sources["DNA"])
         em = second.add_channel("Signal", grid=b.o.grid, shader=micn.VolumeShader(emission=False))
     with ds.mesh("Annotations") as mesh:
         grid = mesh.read_grid(em)
@@ -29,7 +29,7 @@ def test_named_volume_and_mesh(sources, storage):
     assert dna.identifier != em.identifier and dna.shader.emission and not em.shader.emission
     assert outline.mesh.node.id_data == mesh.node_tree
     assert grid.node.inputs["Name"].default_value == "Signal"
-    assert set(ds.sources["DNA"].import_nodes) == {a.node, b.node}
+    assert first.sources["DNA"].node == a.node and second.sources["DNA"].node == b.node
     if storage == "IN_RAM":
         stream = streams.stream_for_holder(ds.holder.object)
         stream.sync_imports()
@@ -81,7 +81,7 @@ def test_named_imports_reserve_slots_and_keep_default_recipes_separate(sources):
     channel.shader.opacity = .23
     attached = micn.Dataset.from_holder(ds.holder.object)
     source = attached.add_channel(micn.Source(sources[1], name="B"))
-    assert source.identifier != attached.sources["A"].identifier
+    assert source.node["_MiN_source_id"] != custom.sources["A"].node["_MiN_source_id"]
     assert set(ds.volume.bundle) == {"B"}
     assert set(custom.bundle) == {"Raw"}
     assert channel.shader.opacity == pytest.approx(.23)
@@ -93,7 +93,7 @@ def test_named_reopen_and_reload(sources, tmp_path):
     model = micn.DatasetModel.from_file(sources[0], cache_option="PATH", cache_path=tmp_path)
     ds = micn.load(model)
     with ds.volume("EM") as custom:
-        imported = custom.import_grid(next(iter(ds.sources.values())))
+        imported = custom.import_grid(next(iter(ds.volume.sources.values())))
         signal = custom.add_channel("Density", grid=imported.o.grid)
         signal.shader.opacity = .31
         imported.node.inputs["Include"].default_value = False
@@ -120,7 +120,7 @@ def test_named_reopen_and_reload(sources, tmp_path):
     assert current.shader.opacity == pytest.approx(.31) and not current.included
     assert tuple(reopened.object.scale) == (2, 2, 2)
     assert next(iter(restored.volume.bundle.values())).shader.opacity == pytest.approx(.7)
-    assert len(next(iter(restored.sources.values())).import_nodes) == 2
+    assert len(restored.volume.sources) == len(reopened.sources) == 1
 
 
 def test_named_placement_and_gui_channel(sources):
@@ -181,7 +181,7 @@ def test_default_handles_are_local_aliases(sources, key):
             assert obj.local_name == key
             assert obj.gn_mod.name == f"[Microscopy Nodes {key}]"
             assert not obj.bundle
-            assert not list(obj.import_nodes)
+            assert not list(obj.sources)
             if key != "volume":
                 channel = obj.add_channel("Custom", mesh=g.Cube().o.mesh)
                 assert not channel.inputs and not channel.shader.color_lut.inputs["Fac"].is_linked
@@ -233,6 +233,29 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
     assert ds.volume.object != original
     assert ds.volume.bundle[name].shader.opacity == pytest.approx(.8)
     assert archived.shader.opacity == pytest.approx(.29)
-    assert archived.included and archived.source == ds.volume.bundle[name].source
+    assert archived.included and archived.source.path == ds.volume.bundle[name].source.path
     assert archived.identifier == before
     assert archived.identifier != ds.volume.bundle[name].identifier
+
+
+def test_sources_are_individual_tree_instances(sources):
+    ds = micn.Dataset()
+    with ds.volume("First") as first:
+        a = first.import_grid(micn.Source(sources[0], name="DNA"))
+    with ds.volume("Second") as second:
+        b = second.import_grid(first.sources["DNA"])
+    assert first.sources["DNA"].node == a.node
+    assert second.sources["DNA"].node == b.node != a.node
+    assert not ds.volume.sources
+    assert a.path == b.path and not first.bundle and not second.bundle
+
+    # A lookup targets exactly this tree, even when both labels are identical.
+    live = micn.Dataset.from_holder(ds.holder.object).objects["Second"].sources
+    target = live["DNA"]
+    assert target.update_source(micn.Source(sources[1], name="DNA")) is target
+    assert live["DNA"].node == b.node and b.path == str(sources[1])
+    assert first.sources["DNA"].path == str(sources[0])
+    b.node.label = "Signal"
+    assert list(live) == ["Signal"]
+    second.node_tree.nodes.remove(b.node)
+    assert not live and first.sources["DNA"].node == a.node

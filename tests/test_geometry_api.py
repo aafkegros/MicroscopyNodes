@@ -18,7 +18,7 @@ def test_empty_and_mask(sources, storage):
         assert volume.node_tree == ds.volume.node_tree
         source = micn.Source(sources[0], name="DNA")
         dna = volume.import_grid(source)
-        assert not ds.sources and not micn.Dataset.from_holder(ds.holder.object).sources
+        assert ds.volume.sources["DNA"].node == dna.node and dna.node.get("_MiN_unloaded")
         assert volume.import_grid(source).node == dna.node
         signal = volume.import_grid(micn.SourceModel.from_file(sources[1], name="Signal"))
         mask = mg.MaskGrid(grid=signal.o.grid, with_="Grid", mask=dna.o.grid, holder=ds.holder.object)
@@ -31,7 +31,7 @@ def test_empty_and_mask(sources, storage):
     a.visible = False
     assert not a.visible and b.visible and signal.node.inputs["Include"].default_value
     assert dna.node.inputs["original_path"].default_value == str(sources[0])
-    assert len(ds.sources) == 2 and len(list(ds.volume.import_nodes)) == 2
+    assert len(ds.volume.sources) == 2
     assert ds.holder.object.name == "Overlay"
     assert ds.slicecube.object.scale.x > 0
     if storage == "IN_RAM":
@@ -87,12 +87,13 @@ def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch
     assert job.request.targets == (first, second)
     assert attachments == ([ds] if storage == "IN_RAM" else [])
     assert copy.get("_MiN_unloaded") and copy.label == "Untouched"
-    assert ds.sources["DNA"].import_nodes == (first,)
-    assert ds.sources["Signal"].import_nodes == (second,)
+    assert volume.sources["DNA"].node == first
+    assert volume.sources["Signal"].node == second
+    assert volume.sources["Untouched"].node == copy
     assert not second.inputs["Include"].default_value
     assert not volume.bundle and not ds.volume.exists
     with ds.mesh("Custom mesh") as mesh:
-        mesh.import_grid(ds.sources["Signal"])
+        mesh.import_grid(volume.sources["Signal"])
     assert len(jobs) == 1  # Reusing a binding does not prepare or apply another batch.
 
 
@@ -102,7 +103,7 @@ def test_changed_target_cancels_staged_editor_read(sources, monkeypatch):
     ds = micn.open(sources[0])
     holder = ds.holder.object
     previous = streams.stream_for_holder(holder)
-    original = list(ds.sources)
+    original = list(ds.volume.sources)
     apply = import_pipeline.apply_import
     jobs = []
 
@@ -119,7 +120,7 @@ def test_changed_target_cancels_staged_editor_read(sources, monkeypatch):
     job, = jobs
     assert job.closed and job.stream.registration not in streams.pool.limits
     assert streams.stream_for_holder(holder) is previous
-    assert list(ds.sources) == original
+    assert list(ds.volume.sources) == original
 
 
 def test_lazy_projection(sources):
@@ -180,7 +181,7 @@ def test_live_ram_imports(sources):
     ds = micn.load(model)
     obj = ds.volume
     tree = obj.node_tree
-    node = next(obj.import_nodes)
+    node = next(iter(obj.sources.values())).node
     stream = streams.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     node.inputs["Include"].default_value = False
@@ -267,12 +268,12 @@ def test_scoped_source_reuse(sources, storage):
         a = volume.add_channel("DNA", grid=dna.o.grid)
     assert a.import_node.node == dna.node and a.included
     with ds.surface() as surface:
-        more = surface.import_grid(ds.sources["DNA"])
+        more = surface.import_grid(ds.volume.sources["DNA"])
         surface.add_channel("Shape", mesh=g.GridToMesh(grid=more.o.grid).o.mesh)
     with ds.volume() as volume:
         extra = volume.import_grid(micn.SourceModel.from_file(sources[1], name="Signal"))
         volume.add_channel("Signal", grid=extra.o.grid)
-    assert ds.sources["Signal"].identifier != ds.sources["DNA"].identifier
+    assert ds.volume.sources["Signal"].node != ds.volume.sources["DNA"].node
     if storage == "IN_RAM":
         stream = streams.stream_for_holder(ds.holder.object)
         assert [len(c.nodes) for c in stream.channels] == [2, 1]
@@ -309,12 +310,12 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
 
     monkeypatch.setattr(import_pipeline, "prepare_data", prepare)
     with ds.volume() as volume:
-        assert "New" not in ds.sources
+        assert ds.volume.sources["New"].node == new.node
         assert volume.import_grid(source).node == new.node
         new.node.inputs["Include"].default_value = False
     assert not new.node.get("_MiN_unloaded")
     assert not new.node.inputs["Include"].default_value
-    assert len(list(ds.volume.import_nodes)) == 2
+    assert len(ds.volume.sources) == 2
     assert new.node.inputs["original_path"].default_value == str(sources[1])
 
 
@@ -381,7 +382,7 @@ def test_representation_identity(sources, kind):
 def test_custom_mesh_in_label_tree_survives_default_updates(sources):
     model = micn.DatasetModel.from_file(sources[0])
     ds = micn.load(model)
-    source = next(iter(ds.sources.values()))
+    source = next(iter(ds.volume.sources.values()))
     with ds.labelmask() as meshes:
         raw = meshes.import_grid(source)
         path = g.GridToMesh(grid=raw.o.grid, threshold=.47)
@@ -396,7 +397,7 @@ def test_custom_mesh_in_label_tree_survives_default_updates(sources):
     assert live.identifier == channel.identifier
     assert live.mesh.node == path.node and live.shader.frame == channel.shader.frame
     assert live.inputs["Cutoff"].value == pytest.approx(.47)
-    assert node in attached.sources[source.name].import_nodes
+    assert attached.labelmask.sources[source.node.label].node == node
     assert node.inputs["Include"].default_value and not node.get("_MiN_unloaded")
     assert attached.labelmask.node_tree == tree
     assert not any(n.name.startswith("GRID_TO_MESH_") for n in tree.nodes)

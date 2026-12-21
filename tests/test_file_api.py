@@ -88,7 +88,7 @@ def test_cache_locations(source, tmp_path, storage, monkeypatch):
         monkeypatch.setattr(bpy.path, "abspath", lambda path, **kw: str(root) if path == "//" else original(path, **kw))
     ds = min.open(source, cache_option=storage, cache_path=root if storage == "PATH" else None)
     assert ds.holder.object["_MiN_scale"] != "DYNAMIC"
-    inputs = next(ds.volume.import_nodes).inputs
+    inputs = next(iter(ds.volume.sources.values())).node.inputs
     assert Path(inputs["cache_dir"].default_value) == root
     assert inputs["dataset_hash"].default_value == hash_path(str(source))
     assert list((root / hash_path(str(source))).rglob("*.vdb"))
@@ -129,7 +129,7 @@ def test_script_edits_are_validated_on_load(source):
     from cmap import Colormap
     ramp = ds.volume.bundle["DNA"].shader.colormap
     np.testing.assert_allclose(ramp.lut(2), Colormap("viridis").lut(2), atol=1e-4)
-    assert ds.surface.bundle["DNA"].source == ds.volume.bundle["DNA"].source
+    assert ds.surface.bundle["DNA"].source.path == ds.volume.bundle["DNA"].source.path
     assert channel.viz.cmap == "viridis"
 
 
@@ -139,7 +139,7 @@ def test_cache_change_on_reused_model(source, tmp_path):
     model.cache_path = str(tmp_path / "new")
     second = min.load(model)
     for dataset, directory in [(ds, "old"), (second, "new")]:
-        inputs = next(dataset.volume.import_nodes).inputs
+        inputs = next(iter(dataset.volume.sources.values())).node.inputs
         assert Path(inputs["cache_dir"].default_value) == tmp_path / directory
         assert (tmp_path / directory / inputs["dataset_hash"].default_value).is_dir()
 

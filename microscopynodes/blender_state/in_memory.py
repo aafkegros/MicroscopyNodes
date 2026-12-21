@@ -206,7 +206,7 @@ class StreamingDataset:
             # job must not edit the active stream or its metadata on cancellation.
             from .dataset import Dataset
             from .sources import source_id
-            live = {source_id(n): n for n in Dataset.from_holder(previous.holder).sources.nodes()
+            live = {source_id(n): n for n in Dataset.from_holder(previous.holder)._imports()
                     if n not in replacing and not n.get("_MiN_unloaded") and "Source" in n.inputs
                     and n.inputs["Source"].default_value == "In RAM"}
             self.dataset_origin = previous.dataset_origin

@@ -13,17 +13,11 @@ from nodebpy.types import (
     InputString,
 )
 
-if TYPE_CHECKING:
-    from .... import ImportedSource, SourceModel
-    from ....data_model import Affine
-else:
-    from ....blender_state.sources import ImportedSource
-    from ....data_model import Affine, SourceModel
-
+from ._import_access import _ImportAccess
 from .holder_bundle_inputs import HolderBundleInputs
 
 
-class ImportMicroscopyMeshes(CustomGeometryGroup):
+class ImportMicroscopyMeshes(CustomGeometryGroup, _ImportAccess):
     """Load microscopy meshes using the holder and prepared file bindings."""
 
     _name = "Import Microscopy Meshes"
@@ -77,16 +71,6 @@ class ImportMicroscopyMeshes(CustomGeometryGroup):
                 "Channel Affine Matrix": channel_affine_matrix,
             },
         )
-
-    def update_source(self, source: "SourceModel | ImportedSource") -> "ImportedSource":
-        """Rebind this instance after the editor has committed its import."""
-        from ....blender_state.node_updates import update_source
-        return update_source(self.node, source)
-
-    def update_affine(self, affine: "Affine") -> None:
-        """Set the shared source's absolute XYZ transform in dataset units."""
-        from ....blender_state.node_updates import update_affine
-        update_affine(self.node, affine)
 
     def _build_group(self, tree):
         tree._arrange = "simple"

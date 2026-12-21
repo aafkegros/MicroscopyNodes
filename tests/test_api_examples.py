@@ -71,7 +71,7 @@ def test_file_mask_example(example):
     assert inside.visible and not outside.visible
     assert inside.shader.material == outside.shader.material
     assert inside.grid.socket.node == outside.grid.socket.node
-    assert all(n.inputs["Include"].default_value for n in attached.volume.import_nodes)
+    assert all(n.i.include.socket.default_value for n in attached.volume.sources.values())
 
 
 def test_tracks_example(example):

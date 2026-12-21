@@ -84,7 +84,7 @@ def test_label_mask_slicing_keeps_object_colors(sources):
     ds = micn.load(model)
     channel = ds.labelmask.bundle["Objects"]
     tree = ds.labelmask.node_tree
-    anchor = tree.nodes[f"SLICE_OUTPUT_{channel.source_id}"]
+    anchor = tree.nodes[f"SLICE_OUTPUT_{channel.source.node['_MiN_source_id']}"]
     mask = anchor.inputs[0].links[0].from_node
     assert mask.node_tree == micn.nodes.geometry.MaskMesh.create_group()
     remap = channel.shader.color_lut.inputs[0].links[0].from_node
@@ -97,7 +97,7 @@ def test_label_mask_slicing_keeps_object_colors(sources):
         custom = obj.add_channel("Custom", mesh=g.Cube().o.mesh)
         assert not custom.shader.color_lut.inputs["Fac"].is_linked
         with pytest.raises(ValueError, match="no volume grid"):
-            obj.import_grid(ds.sources["Objects"])
+            obj.import_grid(ds.labelmask.sources["Objects"])
     model.slice_cube_mode = "SHADER"
     ds.update(model, update_data=False)
     assert not custom.shader.color_lut.inputs["Fac"].is_linked
@@ -124,6 +124,6 @@ def test_only_gui_can_add_empty_channel(sources, kind):
     attached = micn.Dataset.from_holder(ds.holder.object)
     channel = getattr(attached, kind).bundle["Channel 0"]
     target = obj.node_tree.nodes["Channel Bundle"].inputs[channel.name]
-    assert not target.is_linked and channel.source_id is None
+    assert not target.is_linked and channel.source is None
     assert channel.shader.frame["_MiN_bundle_socket"] == target.identifier
     assert channel.shader.slot == 0

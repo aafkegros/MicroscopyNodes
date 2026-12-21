@@ -13,7 +13,7 @@ from databpy import BlenderObject
 from databpy.addon import get_uuid
 from databpy.errors import LinkedObjectError
 
-from ..blender_state.sources import ImportedSource
+from ..blender_state.sources import Import, Sources
 from ..data_model import (
     MeshShader, SourceModel, VolumeShader, default_colormap, unique_channel_name, validate_channel_name,
 )
@@ -273,14 +273,17 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
     def _shift_imports(self, shift):
         """Keep edited affine matrices aligned when the holder origin changes."""
         # Duplicated imports can share a single matrix.
-        matrices = {geometry.import_affine(node) for node in self.import_nodes}
+        matrices = {geometry.import_affine(node) for node in self._import_nodes()}
         for matrix in matrices - {None}:
             for axis, delta in enumerate(shift):
                 matrix.inputs[12 + axis].default_value += delta
 
     @property
-    def import_nodes(self) -> Iterator[bpy.types.GeometryNodeGroup]:
-        """Iterate the live Blender import nodes, including unbound instances."""
+    def sources(self) -> Mapping[str, Import]:
+        """Typed imports in this tree, including pending instances and imports without outputs."""
+        return Sources(self)
+
+    def _import_nodes(self) -> Iterator[bpy.types.GeometryNodeGroup]:
         return (node for node in self.node_group.nodes
                 if "_MiN_source_id" in node or node.name.startswith("IMPORT_ch_id"))
 
@@ -295,7 +298,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         return geometry.create_import(self.node_tree, self._gn_frame(), name=ch.name,
                                       identifier=ch.identifier, mesh=mesh)
 
-    def import_grid(self, source: SourceModel | ImportedSource, *, name: str | None = None) -> ImportMicroscopyVolume:
+    def import_grid(self, source: SourceModel | Import, *, name: str | None = None) -> ImportMicroscopyVolume:
         """Bind a grid or reuse an existing Import Microscopy Volume instance."""
         return self._editing.import_grid(source, name=name)
 
