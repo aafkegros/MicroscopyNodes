@@ -10,8 +10,8 @@ from .test_dataset_state import sources
 
 
 def matrix(node):
-    combine = node.inputs["Channel Affine Matrix"].links[0].from_node
-    return np.array([s.default_value for s in combine.inputs]).reshape(4, 4).T
+    values = [[node.inputs[f"Affine {r}{c}"].default_value for c in "XYZT"] for r in "XYZ"]
+    return np.array([*values, [0, 0, 0, 1]])
 
 
 def shared(sources, storage):
@@ -143,7 +143,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
         micn.update_source(target, micn.Source(sources[1]))
     assert ds.volume.bundle["DNA"].source.path == ds.surface.bundle["DNA"].source.path
     assert streams.stream_for_holder(ds.holder.object) is stream
-    other.inputs["Channel Affine Matrix"].links[0].from_node.inputs[0].keyframe_insert("default_value", frame=1)
+    other.inputs["Affine XX"].keyframe_insert("default_value", frame=1)
     with pytest.raises(ValueError, match="animated"):
         micn.update_affine(target, np.diag([2, 1, 1, 1]))
     np.testing.assert_array_equal(matrix(target), before)

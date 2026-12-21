@@ -197,8 +197,10 @@ if dna is None:
     raise ValueError("Signal has no single associated import")
 print(dna.node.name, dna.o.grid.socket.name)
 
-# Both imports use the same calibration. XYZ spacing is in dataset units.
-dna.update_affine(np.diag([0.2, 0.2, 0.8, 1.0]))
+# Read an independent copy in XYZ dataset units and shift X by two units.
+calibration = dna.affine
+calibration[0, 3] += 2.0
+dna.update_affine(calibration)
 
 # Only the volume import switches. Its existing output and shader stay wired.
 replacement = dna.update_source(micn.Source(other_path, name="Registered"))
@@ -210,7 +212,11 @@ dna.update_source(reference)
 
 A fresh `SourceModel` requests an independent binding when replacing a shared use, even for the same file. Passing another typed import explicitly shares its grid or label mesh in the same holder. Source updates preserve channel names, shader edits, Include and downstream links. Every output connected to the selected node sees its new data. Use a matching spatial unit. The input must be available to prepare a new binding.
 
+Each new volume or label mesh import stores its own transform in a collapsed **Affine** panel. The first three rows contain the linear XYZ transform and translation (the T column). Blender stores the translation relative to the holder origin to retain precision. Read `node.affine` for the absolute transform, including on an offline file-backed dataset. Changing this NumPy copy leaves the scene untouched until you apply it.
+
 `update_affine()` takes an absolute, invertible 4×4 XYZ matrix from voxel coordinates into physical dataset coordinates. It updates **every bound use of that source**, including hidden nodes. It keeps the holder origin and extent fixed. It works offline on a saved file-backed graph. Linked or animated matrix values must be edited in Blender. RAM culling can request different blocks after a move.
+
+Opening an older project leaves external Combine Matrix nodes in place. A data reload migrates static managed matrices onto the import nodes and applies the supplied model calibration. Settings-only updates keep the existing transform. Linked, driven or animated values are protected against automatic replacement. If an append needs to shift the holder origin, resolve any conflicting controls in Blender first.
 
 ### What gets shared
 

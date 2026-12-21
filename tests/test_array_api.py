@@ -315,10 +315,10 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
     holder.location.x += 3
     holder.rotation_euler.z = 0.4
     bpy.context.view_layer.update()
-    matrix = ds.volume.node_tree.nodes["channel_affine_ch_id0"]
+    node = ds.volume.sources["Raw"].node
 
     def first_voxel():
-        offset = [matrix.inputs[i].default_value for i in (12, 13, 14)]
+        offset = [node.inputs[f"Affine {axis}T"].default_value for axis in "XYZ"]
         return np.asarray(holder.matrix_world) @ np.array([*offset, 1])
 
     original = first_voxel()
@@ -338,10 +338,7 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
         added = attached.add_channel(extra)
     bpy.context.view_layer.update()
     assert added.channel_index == 0 and added.node["_MiN_source_id"] == "ch_id1"
-    node = added.node
-    affine = node.inputs["Channel Affine Matrix"].links[0].from_node
-    expected = extra.source.holder_affine(-ds.holder.dataset_intermediate_bbox[0])
-    np.testing.assert_allclose([s.default_value for s in affine.inputs], np.asarray(expected).T.flatten())
+    np.testing.assert_allclose(added.affine, extra.source.affine)
     np.testing.assert_allclose(first_voxel(), original, atol=1e-5)
     np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[0], [-1.5, -2.5, -4.5])
     np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[1], [5.5, 9, 10.5])

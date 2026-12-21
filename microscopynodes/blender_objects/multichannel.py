@@ -270,14 +270,6 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
             set_material.inputs.get("Material").default_value = mat
         return mat
 
-    def _shift_imports(self, shift):
-        """Keep edited affine matrices aligned when the holder origin changes."""
-        # Duplicated imports can share a single matrix.
-        matrices = {geometry.import_affine(node) for node in self._import_nodes()}
-        for matrix in matrices - {None}:
-            for axis, delta in enumerate(shift):
-                matrix.inputs[12 + axis].default_value += delta
-
     @property
     def sources(self) -> Mapping[str, Import]:
         """Typed imports in this tree, including pending instances and imports without outputs."""

@@ -77,14 +77,15 @@ def test_reuse_renamed_import(sources):
     raw.inputs["Include"].keyframe_insert("default_value", frame=0)
     tree = ds.volume.node_tree
     original = (len(tree.nodes), len(bpy.data.node_groups), len(tree.links))
-    link = raw.inputs["Channel Affine Matrix"].links[0].from_socket
+    calibration = source.affine
     for handle in (ds, micn.Dataset.from_holder(ds.holder.object)):
         with handle.volume() as volume:
             wrapped = volume.import_grid(source)
             assert type(wrapped) is mg.ImportMicroscopyVolume
             assert wrapped.node == raw
             assert wrapped.node_tree == raw.node_tree
-            assert wrapped.i.channel_affine_matrix.socket.links[0].from_socket == link
+            assert not wrapped.i.channel_affine_matrix.socket.is_linked
+            assert (wrapped.affine == calibration).all()
             assert not wrapped.i.include.socket.default_value
             assert isinstance(wrapped.o.grid, FloatSocketGrid)
             assert isinstance(wrapped.o.volume, GeometrySocket)

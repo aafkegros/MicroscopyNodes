@@ -1,6 +1,6 @@
 # RAM streaming from individual import nodes
 
-**Implementation plan.** Phase 1 is complete with test-only measurements. Steps 2–7 describe proposed runtime changes. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
+**Implementation plan.** Steps 1 and 2 are complete. Steps 3–7 describe proposed runtime changes. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
 
 ## Decision
 
@@ -65,7 +65,7 @@ Retire the redundant runtime `channel.source` accessor once its bound-only check
 - [StreamingDataset](../../microscopynodes/blender_state/in_memory.py) groups instances into a `ChannelStream`. It synchronizes Scale Mode, uses the first bound affine for culling and writes one packed view to all enabled siblings.
 - [Scene refresh](../../microscopynodes/blender_state/streams.py) divides the limit by visible holder, then visible channel. [ReaderPool](../../microscopynodes/io/reader_process.py) schedules one client at a time. [The worker](../../microscopynodes/io/reader_worker.py) namespaces caches by registration and slot.
 - [Multiscale reads](../../microscopynodes/io/multiscale.py) already plan visible blocks and interleave Dask misses. [Holder packing](../../microscopynodes/blender_objects/holder.py) packs three floats per vertex and preserves unchanged ranges during partial updates. Keep these primitives.
-- [Geometry builders](../../microscopynodes/nodes/geometry/builders.py) currently create an external Combine Matrix node linked to each import. [Origin shifts](../../microscopynodes/blender_objects/multichannel.py) edit that matrix, and `update_affine` propagates edits by shared source ID. Both paths must change.
+- [Geometry builders](../../microscopynodes/nodes/geometry/builders.py) now store calibration per instance. [Origin shifts](../../microscopynodes/blender_state/dataset.py) compensate each transform. `update_affine` still propagates edits by shared source ID until step 6.
 
 ## One refresh, end to end
 
@@ -100,6 +100,8 @@ Instrument test readers at the backing chunk fetch, dense assembly and holder pa
 **Complete.** The [baseline results and reproduction steps](ram_baseline.md) record the current reader’s behavior. Two identical views in one batch fetched two chunks. Two holders fetched those same two chunks twice each. The fixture also distinguishes one packed range feeding two nodes from separate dense results and validates a superseded request.
 
 ### 2. Put the affine on each import instance
+
+**Complete.** Blender 5.2 exposes no writable or keyframeable matrix socket default. The [affine helpers](../../microscopynodes/nodes/geometry/affine.py) build a collapsed panel with 12 float inputs on each import. The optional matrix link remains available. The [Blender tests](../../tests/test_import_affine.py) cover precision, saved graphs, animation, undo, legacy migration and origin compensation. The public `update_affine()` still updates every bound use of the same source through step 5.
 
 Change [Import Microscopy Volume](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) and [Import Microscopy Meshes](../../microscopynodes/nodes/geometry/utilities/import_microscopy_meshes.py) together. Use a shared group definition with per-instance values. Stop creating an external Combine Matrix node for new managed imports.
 
@@ -162,4 +164,4 @@ Keep default GUI recipes simple. A volume and a surface each create their own im
 - Test two nodes reading the same file with different affines. With culling disabled, verify one compatible read and two placements. With culling enabled, verify independent visible regions, one fetch per overlapping chunk and correct replanning when a transform changes during an in-flight read.
 - Update [pipeline parity](../../tests/test_import_pipeline.py), [public contracts](../../tests/test_public_api.py) and [type examples](check_types.py) during the API cutover. Check that the removed node-as-input forms fail clearly and `read_grid` still supports explicit processed dependencies.
 
-Next, prototype Blender storage in step 2. Verify round-trip precision and animation before settling the group interface. Compare against the [phase 1 measurements](ram_baseline.md) before changing allocation or worker policy.
+Next, collect requests from individual import instances in step 3. Compare against the [phase 1 measurements](ram_baseline.md) before changing allocation or worker policy.

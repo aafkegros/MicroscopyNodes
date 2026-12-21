@@ -17,6 +17,7 @@ from nodebpy.types import (
     InputString,
 )
 
+from .. import affine
 from ._import_access import _ImportAccess
 from .packed_volume import PackedVolume
 from .holder_bundle_inputs import HolderBundleInputs
@@ -26,6 +27,9 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
     """Read a grid from VDB files or packed RAM data and apply its channel transform."""
 
     _name = "Import Microscopy Volume"
+
+    def _group_name(self) -> str:
+        return affine.group_name(self._name)
 
     class _Inputs(SocketAccessor):
         source: MenuSocket
@@ -51,6 +55,18 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
         size_z: IntegerSocket
         grid_origin: VectorSocket
         voxel_size: VectorSocket
+        affine_xx: FloatSocket
+        affine_xy: FloatSocket
+        affine_xz: FloatSocket
+        affine_xt: FloatSocket
+        affine_yx: FloatSocket
+        affine_yy: FloatSocket
+        affine_yz: FloatSocket
+        affine_yt: FloatSocket
+        affine_zx: FloatSocket
+        affine_zy: FloatSocket
+        affine_zz: FloatSocket
+        affine_zt: FloatSocket
 
     class _Outputs(SocketAccessor):
         volume: GeometrySocket
@@ -162,6 +178,8 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
 
         volume_output = tree.outputs.geometry("Volume")
         grid_output = tree.outputs.float("Grid", structure_type="GRID")
+
+        channel_affine_matrix = affine.build(tree, channel_affine_matrix)
 
         frame = HolderBundleInputs(holder=holder).o.frame
         path = g.FormatString(

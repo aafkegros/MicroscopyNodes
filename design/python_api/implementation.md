@@ -203,7 +203,7 @@ All entry points use the same slot allocation rule. Appends and edits check the 
 
 ### B. Update a single import node
 
-This section describes the current implementation. The [RAM rewrite](ram_rewrite.md) moves calibration onto each import instance in step 2 and switches to node-local edits in step 6. The wider GUI editor remains separate.
+This section describes the current implementation. The [RAM rewrite](ram_rewrite.md) now stores calibration on each import instance. Read `node.affine` for a detached absolute XYZ matrix. Step 6 will switch to node-local edits. The wider GUI editor remains separate.
 
 The [node update functions](../../microscopynodes/blender_state/node_updates.py) accept a live Blender node or the typed import returned by nodebpy. Both microscopy import groups expose the same operations as methods. These operations apply to a bound node, including an import with no bundle entry. A channel resolves `channel.import_node` to a typed nodebpy wrapper when the binding is unambiguous. Use `.node` for the existing Blender node. No wrapper or source snapshot is persisted. Scripts can pass a selected node directly for derived graphs.
 

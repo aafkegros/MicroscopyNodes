@@ -714,7 +714,8 @@ def test_legacy_holder_reload_preserves_timing_and_links(reload_scene):
     assert holder[REQUESTED_FRAME] == _streams[0].channels[0].key[0] == 1
     for node in nodes:
         assert node.node_tree == current
-        assert node.inputs["Channel Affine Matrix"].is_linked
+        assert not node.inputs["Channel Affine Matrix"].is_linked
+        assert node.inputs["Affine XX"].default_value > 0
         assert node.inputs["Include"].is_linked
         assert node.outputs["Grid"].is_linked
 

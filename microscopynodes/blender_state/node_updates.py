@@ -2,12 +2,11 @@
 from typing import TypeAlias
 
 import bpy
-import numpy as np
 
 from ..blender_objects.channel_inputs import is_animated
 from ..data_model import Affine, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..io.artifacts import ChannelImportModel
-from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, builders as geometry
+from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, affine as calibration, builders as geometry
 from . import streams
 from .dataset import Dataset
 from .import_pipeline import _reserved_slots, allocate_slot, bind_pending_imports, check_units
@@ -34,23 +33,12 @@ def _target(target: ImportNode):
     return dataset, node
 
 
-def _editable_matrix(node):
-    matrix = geometry.import_affine(node)
-    if matrix is None or any(s.is_linked or is_animated(s, "default_value") for s in matrix.inputs):
-        raise ValueError("The import needs a managed affine without linked or animated values")
-    return matrix
-
-
 def update_affine(node: ImportNode, affine: Affine) -> None:
     """Set the absolute XYZ calibration on all imports sharing this node's source."""
     ds, node = _target(node)
     holder = ds.holder
-    values = np.asarray(SourceModel._validate_affine(affine), dtype=np.float64)
-    values[:3, 3] -= holder.dataset_intermediate_bbox[0]
-    # Validate every use before writing any matrix, including hidden siblings.
-    targets = [(n, _editable_matrix(n)) for n in ds._bound_imports(source_id(node))]
-    for target, matrix in targets:
-        geometry.write_affine(target, matrix, values)
+    values = calibration.translated(SourceModel._validate_affine(affine), -holder.dataset_intermediate_bbox[0])
+    calibration.write_all((target, values) for target in ds._bound_imports(source_id(node)))
     if streams.stream_for_holder(holder.object) is not None:
         streams._refresh_scene(ds.scene.scene)
 
@@ -64,7 +52,7 @@ def _reuse(ds, node, source):
         raise ValueError("Choose an import with the same product type (grid or label mesh)")
     if source_id(original) == source_id(node):
         return
-    _editable_matrix(original)
+    calibration.check_writable(original)
     stream = streams.stream_for_holder(holder)
     if holder["_MiN_cache_option"] == "IN_RAM" and stream is None:
         raise ValueError("Reload the existing RAM sources before changing bindings")
@@ -85,7 +73,7 @@ def update_source(node: ImportNode, source: SourceModel | Import) -> Import:
     from this holder. All outputs wired to this instance see the change.
     """
     ds, node = _target(node)
-    _editable_matrix(node)
+    calibration.check_writable(node)
     for socket in node.inputs:
         if socket.name not in {"Include", "Normalized", "Channel Affine Matrix"} and (
                 socket.is_linked or is_animated(socket, "default_value")):

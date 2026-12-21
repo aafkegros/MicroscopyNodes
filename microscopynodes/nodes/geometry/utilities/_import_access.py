@@ -2,6 +2,7 @@
 from typing import Self, TYPE_CHECKING
 
 import bpy
+import numpy as np
 
 from ... import geometry
 from ....data_model import Affine
@@ -13,6 +14,12 @@ else:
 
 class _ImportAccess:
     node: bpy.types.GeometryNodeGroup
+
+    @property
+    def affine(self) -> np.ndarray:
+        """Read a copy of the absolute XYZ transform in physical dataset units."""
+        from ..affine import absolute
+        return absolute(self.node)
 
     @property
     def path(self) -> str:

@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
-    BooleanSocket, CustomGeometryGroup, GeometrySocket, IntegerSocket, MatrixSocket,
+    BooleanSocket, CustomGeometryGroup, FloatSocket, GeometrySocket, IntegerSocket, MatrixSocket,
     ObjectSocket, SocketAccessor, StringSocket,
 )
 from nodebpy.types import (
@@ -13,6 +13,7 @@ from nodebpy.types import (
     InputString,
 )
 
+from .. import affine
 from ._import_access import _ImportAccess
 from .holder_bundle_inputs import HolderBundleInputs
 
@@ -21,6 +22,9 @@ class ImportMicroscopyMeshes(CustomGeometryGroup, _ImportAccess):
     """Load microscopy meshes using the holder and prepared file bindings."""
 
     _name = "Import Microscopy Meshes"
+
+    def _group_name(self) -> str:
+        return affine.group_name(self._name)
 
     class _Inputs(SocketAccessor):
         holder: ObjectSocket
@@ -33,6 +37,18 @@ class ImportMicroscopyMeshes(CustomGeometryGroup, _ImportAccess):
         channel_ix: IntegerSocket
         original_path: StringSocket
         channel_affine_matrix: MatrixSocket
+        affine_xx: FloatSocket
+        affine_xy: FloatSocket
+        affine_xz: FloatSocket
+        affine_xt: FloatSocket
+        affine_yx: FloatSocket
+        affine_yy: FloatSocket
+        affine_yz: FloatSocket
+        affine_yt: FloatSocket
+        affine_zx: FloatSocket
+        affine_zy: FloatSocket
+        affine_zz: FloatSocket
+        affine_zt: FloatSocket
 
     class _Outputs(SocketAccessor):
         geometry: GeometrySocket
@@ -89,6 +105,8 @@ class ImportMicroscopyMeshes(CustomGeometryGroup, _ImportAccess):
         tree.inputs.string("original_path")
         channel_affine_matrix = tree.inputs.matrix("Channel Affine Matrix")
         geometry_output = tree.outputs.geometry("Geometry")
+
+        channel_affine_matrix = affine.build(tree, channel_affine_matrix)
 
         frame = HolderBundleInputs(holder=holder).o.frame
         path = g.FormatString(

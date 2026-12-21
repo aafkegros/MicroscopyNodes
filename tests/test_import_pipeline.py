@@ -65,7 +65,7 @@ def signature(dataset, model):
         result.append((
             tuple(np.asarray(evaluated.bound_box).flat), tuple(np.asarray(evaluated.matrix_world).flat),
             tuple(item.name for item in group.nodes["Channel Bundle"].bundle_items),
-            tuple(s.default_value for s in group.nodes["channel_affine_" + ch.identifier].inputs),
+            tuple(s.default_value for s in node.inputs if s.name.startswith("Affine ")),
             tuple(node.inputs[key].default_value for key in ("channel_ix", "scale", "original_path")),
             shader.links[0].from_node.name,
         ))
@@ -275,7 +275,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
     source = ops.parse_blender_ui().channels[0]
     source.source.affine[0][3] -= 2
     old_location = holder.location.x
-    old_translation = tree.nodes["channel_affine_ch_id0"].inputs[12].default_value
+    old_translation = tree.nodes["IMPORT_ch_id0"].inputs["Affine XT"].default_value
     reads = []
     read = streams.pool.read_sync
     prepare = generate.prepare_channel_files
@@ -296,7 +296,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
     assert added.node["_MiN_source_id"] == "ch_id1"
     assert dataset.holder.object == holder
     assert holder.location.x == pytest.approx(old_location - 2 * holder.scale.x)
-    assert tree.nodes["channel_affine_ch_id0"].inputs[12].default_value == pytest.approx(old_translation + 2)
+    assert tree.nodes["IMPORT_ch_id0"].inputs["Affine XT"].default_value == pytest.approx(old_translation + 2)
     assert tree.nodes["IMPORT_ch_id0"] == first and not first.inputs["Normalized"].default_value
     assert tree.nodes["IMPORT_ch_id1"].inputs["original_path"].default_value == str(other)
     assert dataset.volume.bundle["Second"].import_node.node == added.node

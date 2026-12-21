@@ -65,6 +65,7 @@ def test_runtime_type_hints():
                 elif isfunction(value):
                     check_hints(value)
     for cls in (ImportMicroscopyVolume, ImportMicroscopyMeshes):
+        check_hints(cls.affine.fget)
         check_hints(cls.update_source)
         check_hints(cls.update_affine)
     assert get_type_hints(micn.VolumeChannel.import_node.fget)["return"] == ImportMicroscopyVolume | None

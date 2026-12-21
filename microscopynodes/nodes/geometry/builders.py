@@ -4,6 +4,7 @@ from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
 from ...data_model import SourceImport
+from . import affine
 from . import ImportMicroscopyMeshes, ImportMicroscopyVolume, JoinMicroscopyGridsAndMeshes, MaskGrid, MaskMesh
 
 
@@ -38,33 +39,24 @@ def create_import(tree: bpy.types.GeometryNodeTree, frame: bpy.types.NodeFrame, 
     y = min([origin.y + 300] + [n.location.y for n in tree.nodes if n.name not in fixed]) - 300
     group = ImportMicroscopyMeshes if mesh else ImportMicroscopyVolume
     with TreeBuilder.geometry(tree, clear=False, arrange=None, split_inputs=False):
-        matrix = g.CombineMatrix()
-        node = group(include=True, channel_affine_matrix=matrix.o.matrix).node
+        node = group(include=True).node
     node.name = f"IMPORT_{identifier}"
     node["_MiN_unloaded"] = True
     node["_MiN_source_id"] = identifier
     node.label = name
     node.location = (x, y + 100)
     _show_import_controls(node)
-    affine = matrix.node
-    affine.name = f"channel_affine_{identifier}"
-    affine.label = f"{name} affine"
-    affine.location = (x - 180, y - 90)
-    for socket in affine.inputs:
-        socket.hide = True
-    node.parent = affine.parent = frame
+    node.parent = frame
     return node
 
 
 def _show_import_controls(node):
     for socket in node.inputs:
-        socket.hide = socket.name not in ("Include", "Normalized")
+        socket.hide = socket.name not in ("Include", "Normalized", *affine.COEFFICIENTS)
 
 
 def ensure_grid_group(node: bpy.types.GeometryNodeGroup):
     """Reconnect pre-streaming imports by name when upgrading their group definition."""
-    if "Vertex Offset" in node.inputs:
-        return
     from nodebpy.live import GroupLinks
 
     links = GroupLinks(node.node_tree)
@@ -87,8 +79,12 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     if artifact is None or not artifact.constructors:
         return False
     inputs = artifact.constructors[0]
-    if grid:
+    if grid and "Vertex Offset" not in node.inputs:
+        affine.check_writable(node)
         ensure_grid_group(node)
+    group = ImportMicroscopyVolume if grid else ImportMicroscopyMeshes
+    affine.bind(node, group, source.data.holder_affine(origin))
+    if grid:
         # Reset both menus when reusing an existing RAM node for a VDB.
         inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **inputs}
         node.inputs["Scale Mode"].hide = artifact.file_backed
@@ -97,25 +93,22 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     node.label = source.name
     if not node.inputs["Holder"].is_linked:
         node.inputs["Holder"].default_value = holder
-    matrix = import_affine(node)
-    if matrix is not None:
-        write_affine(node, matrix, source.data.holder_affine(origin))
     node.pop("_MiN_unloaded", None)
     return True
 
 
 def reuse_import(node, original, *, preserve_display=False):
     """Reuse a live product in the same holder without touching local display controls."""
+    affine.check_writable(node)
+    values = affine.read(original)
     for socket in original.inputs:
-        if socket.name in {"Include", "Channel Affine Matrix"} or (preserve_display and socket.name == "Normalized"):
+        if socket.name in ("Include", affine.MATRIX, *affine.COEFFICIENTS) or (preserve_display and socket.name == "Normalized"):
             continue
         if hasattr(socket, "default_value") and not socket.is_linked:
             target = node.inputs[socket.name]
             target.default_value = socket.default_value
             target.hide = socket.hide
-    affine = import_affine(original)
-    if affine is not None:
-        write_affine(node, import_affine(node), read_affine(affine))
+    affine.write_all([(node, values)])
     node.pop("_MiN_unloaded", None)
 
 
@@ -137,42 +130,6 @@ def _write_import_inputs(node, inputs):
                 socket.default_value = int(value)
             except (TypeError, ValueError, OverflowError):
                 socket.default_value = str(value)
-
-
-def import_affine(node):
-    """Find the managed matrix actually wired to this instance."""
-    matrix = node.inputs.get("Channel Affine Matrix")
-    if matrix is None or not matrix.is_linked:
-        return None
-    affine = matrix.links[0].from_node
-    if affine.name.startswith("channel_affine_") and len(affine.inputs) == 16:
-        return affine
-    return None
-
-
-def read_affine(affine_node):
-    values = [s.default_value for s in affine_node.inputs]
-    return [values[i::4] for i in range(4)]
-
-
-def write_affine(node, affine_node, affine):
-    """Write a holder-relative matrix, splitting a shared input only on edit."""
-    if len(affine_node.outputs[0].links) > 1:
-        tree = node.id_data
-        private = tree.nodes.new(affine_node.bl_idname)
-        private.name = affine_node.name
-        private.label = affine_node.label
-        private.parent = affine_node.parent
-        private.location = affine_node.location
-        private.location.y -= 150
-        for socket in private.inputs:
-            socket.hide = True
-        tree.links.new(private.outputs[0], node.inputs["Channel Affine Matrix"])
-        affine_node = private
-    for row in range(4):
-        for column in range(4):
-            # Combine Matrix exposes sockets by column, with four row values per column.
-            affine_node.inputs[column * 4 + row].default_value = float(affine[row][column])
 
 
 def _source(node):

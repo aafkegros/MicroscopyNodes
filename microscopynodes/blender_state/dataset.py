@@ -15,7 +15,7 @@ from ..data_model import DatasetModel, CacheOption, ChannelModel, ChannelVizMode
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
-from ..nodes.geometry import builders as geometry
+from ..nodes.geometry import affine, builders as geometry
 from .scene import Scene
 from .sources import Import, source_id, wrap_import
 
@@ -186,15 +186,20 @@ class Dataset:
 
     def _extend_placement(self, model):
         bounds = self.holder.extended_bounds(model)
-        shift = self._expand_bounds(model, bounds)
+        shift = self.holder.dataset_intermediate_bbox[0] - bounds[0]
+        if any(shift):
+            # Validate every transform before moving the holder or any of its children.
+            affine.write_all(
+                (node, affine.translated(affine.read(node), shift))
+                for node in self._imports() if not node.get("_MiN_unloaded")
+            )
+        self._expand_bounds(model, bounds, shift)
         self.holder.set_data(model, bounds=bounds)
         if any(shift):
             from .streams import stream_for_holder
             stream = stream_for_holder(self.holder.object)
             if stream:
                 stream.dataset_origin = -bounds[0]
-            for obj in self.objects.values():
-                obj._shift_imports(shift)
 
     def _initialize_placement(self, model, update_settings):
         self.scene._resolve_auto_import_scale(model)
@@ -276,6 +281,17 @@ class Dataset:
                 self.holder.set_scene(self.scene.scene_model)
             return
 
+        # Do not move a holder or publish RAM samples before detecting protected inputs.
+        if targets:
+            for node in targets:
+                affine.check_writable(node)
+        elif not append:
+            products = {item.identifier: item.products for item in dataset_model.channels}
+            for node in self._imports():
+                kind = "grid" if "Grid" in node.outputs else "label_mesh"
+                product = products.get(source_id(node), {}).get(kind)
+                if product is not None and product.constructors:
+                    affine.check_writable(node)
         extending = append and self.holder.DATASET_INPUT_SCALE in self.holder.object
         if extending:
             self._extend_placement(dataset_model)
@@ -329,13 +345,12 @@ class Dataset:
                 if name not in recipes.DEFAULT_NAMES:
                     recipes.refresh_imports(obj, dataset_model, self.holder, origin)
 
-    def _expand_bounds(self, model, bounds):
+    def _expand_bounds(self, model, bounds, shift):
         """Keep existing voxels fixed when a new source extends the holder bounds."""
         import numpy as np
         from mathutils import Vector
 
-        old_min, _, previous = self.holder.dataset_intermediate_bbox
-        shift = old_min - bounds[0]
+        _, _, previous = self.holder.dataset_intermediate_bbox
         if np.any(shift):
             obj = self.holder.object
             obj.location -= obj.matrix_basis.to_3x3() @ Vector(shift)
@@ -351,7 +366,6 @@ class Dataset:
                 obj.scale = bounds[2] * factor + padding
             elif np.any(shift):
                 obj.location += Vector(shift)
-        return shift
 
     def _ensure_links(self, channels, objects, geometry_mode):
         axes, slicecube = self.axes, self.slicecube

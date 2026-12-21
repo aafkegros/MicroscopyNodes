@@ -128,12 +128,12 @@ def test_named_placement_and_gui_channel(sources):
     with ds.volume("A") as first:
         a = first.import_grid(micn.Source(sources[0], name="DNA"))
         first.add_channel("DNA", grid=a.o.grid)
-    matrix = first.node_tree.nodes["channel_affine_ch_id0"]
-    before = matrix.inputs[12].default_value
+    translation = a.i.affine_xt.socket
+    before = translation.default_value
     source = micn.Source(sources[1], name="B")
     source.affine[0][3] -= 50
     ds.add_channel(source)
-    assert matrix.inputs[12].default_value == pytest.approx(before + 50)
+    assert translation.default_value == pytest.approx(before + 50)
     bpy.context.view_layer.objects.active = first.object
     assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}
     assert "Channel 1" in first.bundle and "Channel 1" not in ds.volume.bundle

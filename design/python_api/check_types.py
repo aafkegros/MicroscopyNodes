@@ -2,6 +2,7 @@
 from typing import TYPE_CHECKING, assert_type
 
 if TYPE_CHECKING:
+    import numpy as np
     import microscopynodes as micn
     from microscopynodes.nodes import geometry as mg
     from microscopynodes.nodes import shader as ms
@@ -66,6 +67,8 @@ if TYPE_CHECKING:
     source = ds.volume.sources["DNA"]
     assert_type(source, mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes)
     assert_type(source.path, str)
+    assert_type(source.affine, np.ndarray)
+    assert_type(source.i.affine_xt, FloatSocket)
     assert_type(ds.add_channels([micn.Source("example.zarr")]), list[mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes])
     output = ds.volume.bundle["DNA"]
     assert_type(output, micn.VolumeChannel)

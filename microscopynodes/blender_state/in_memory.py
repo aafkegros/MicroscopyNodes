@@ -8,7 +8,8 @@ from mathutils import Matrix
 
 from ..blender_objects.channels import inclusion_control
 from ..blender_objects.holder import Holder
-from ..nodes.geometry.builders import apply_volume_metadata, import_affine, read_affine
+from ..nodes.geometry import affine as calibration
+from ..nodes.geometry.builders import apply_volume_metadata
 from ..nodes.shader.histogram import update_histogram
 from ..file_to_array.options import read_source_options
 from ..handle_blender_structs.keyframe_handling import (
@@ -216,10 +217,12 @@ class StreamingDataset:
                     ch = old.channel.model_copy(update={"products": products})
                     # Staging has no attached nodes yet. Plan retained samples
                     # against their current calibration, even after an affine edit.
-                    matrix = import_affine(live[ch.identifier])
-                    if matrix is not None:
-                        affine = np.asarray(read_affine(matrix))
-                        affine[:3, 3] -= self.dataset_origin
+                    try:
+                        affine = calibration.absolute(live[ch.identifier])
+                    except ValueError:
+                        # Keep a staged model for a custom link the CPU cannot evaluate.
+                        pass
+                    else:
                         ch.data = ch.data.model_copy(update={"affine": affine.tolist()})
                     self.channels.append(old.for_replacement(ch))
         options_by_source = {}
@@ -615,11 +618,14 @@ class StreamingDataset:
             if holder_clips and channel.enabled:
                 # All uses of a source share calibration. During staging the
                 # new source has no bound matrix yet.
-                matrix = import_affine(channel.nodes[0]) if channel.nodes else None
-                if matrix is None:
+                if not channel.nodes:
                     affine = Matrix(channel.channel.data.holder_affine(self.dataset_origin))
                 else:
-                    affine = Matrix(read_affine(matrix))
+                    try:
+                        affine = Matrix(calibration.read(channel.nodes[0]))
+                    except ValueError:
+                        # Custom GN links can only be evaluated by Blender. Keep the full view.
+                        continue
                 channel.view = Frustum([clip @ affine for clip in holder_clips])
                 levels = channel.levels if channel.mode == "Multiscale" else [channel.static_level]
                 channel.visible = any(channel.view.classify(*level.bounds) >= 0 for level in levels)
