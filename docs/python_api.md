@@ -174,6 +174,43 @@ In scripts, `add_channel()` requires `grid=` for volumes or `mesh=` for surfaces
 
 Use `replace_channel` to change geometry while retaining the channel’s identity and shader. Use `target.shader.apply(channel.shader.copy())` to copy managed settings between compatible branches. Each representation shares one material. Direct bpy edits are live, and a copied style is independent of later edits.
 
+## Change an import or its calibration
+
+After the editor closes, the typed import node has two update methods. The same calls work on the underlying Blender node through `micn.update_source(node, source)` and `micn.update_affine(node, affine)`. A managed channel exposes its Blender node as `channel.import_node`. This can be `None` for derived outputs.
+
+```python
+import numpy as np
+
+ds = micn.Dataset("Registration")
+with ds.volume() as volume:
+    dna = volume.import_grid(micn.Source(path, name="DNA"))
+    volume.add_channel("Signal", grid=dna.o.grid)
+
+with ds.surface() as surface:
+    reference = surface.import_grid(ds.sources["DNA"])
+
+# Both imports use the same calibration. XYZ spacing is in dataset units.
+dna.update_affine(np.diag([0.2, 0.2, 0.8, 1.0]))
+
+# Only the volume import switches. Its existing output and shader stay wired.
+replacement = dna.update_source(micn.Source(other_path, name="Registered"))
+dna.update_affine(np.diag([0.1, 0.1, 0.5, 1.0]))
+
+# Rejoin the original source and use its current calibration again.
+dna.update_source(ds.sources["DNA"])
+```
+
+A fresh `SourceModel` requests an independent binding when replacing a shared use, even for the same file. An `ImportedSource` explicitly shares an existing grid or label mesh in the same holder. Source updates preserve channel names, shader edits, Include and downstream links. Every output connected to the selected node sees its new data. Use a matching spatial unit. The input must be available to prepare a new binding.
+
+`update_affine()` takes an absolute, invertible 4×4 XYZ matrix from voxel coordinates into physical dataset coordinates. It updates **every bound use of that source**, including hidden nodes. It keeps the holder origin and extent fixed. It works offline on a saved file-backed graph. Linked or animated matrix values must be edited in Blender. RAM culling can request different blocks after a move.
+
+### What gets shared
+
+- Each enabled model source requests one grid for volume and surface combined. A label mask uses a separate exported mesh product. Adding a source through `ds.add_channel()` reserves a new dataset slot even when a file and index repeat.
+- `import_grid(ds.sources[name])` reuses a binding. `read_grid(channel)` reads a processed grid from a Blender object. Neither creates another source. With a `SourceModel`, `import_grid()` can reuse a matching name, path and channel index. Give it a distinct name to import another copy. Separate calls to `Source(array)` create distinct anonymous sources.
+- RAM streaming uses one buffer per bound grid source. A shared buffer is needed if any required instance includes it. Viewport visibility, render visibility and object dependencies determine which trees are required. The RAM limit is divided between active datasets and then visible sources. Reopenable inputs use a shared worker with per-stream, per-slot chunk caches. Anonymous arrays are sampled locally. The budget governs streaming and does not limit Blender's total memory or the original array.
+- File-backed storage reuses valid exported files and metadata for compatible requests. Blender reads the VDBs or label meshes. These imports do not reserve streaming buffers.
+
 ## Build a shader from sockets
 
 Use `micn.nodes.shader` in a channel edit or any active `TreeBuilder.shader` context. The functions build nodes in that tree. You choose where to connect the resulting shader.

@@ -106,6 +106,14 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     micn.update_affine(target, original)
     assert channel.visible and channel.key
 
+    # A new staging stream must respect calibration edited on retained sources.
+    micn.update_affine(target, moved)
+    with monkeypatch.context() as patch:
+        patch.setattr(streams.pool, "read_sync", lambda *_: pytest.fail("Reread a culled file"))
+        ds.add_channel(micn.Source(np.ones((4, 4, 4)), name="Second"))
+    retained = streams.stream_for_holder(holder).channels[0]
+    assert not retained.visible and not retained.key
+
 
 def test_reject_invalid_updates_before_writing(sources, monkeypatch):
     from microscopynodes.blender_state import import_pipeline
@@ -119,6 +127,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
         micn.update_affine(target, np.diag([0, 1, 1, 1]))
     with pytest.raises(ValueError, match="units"):
         micn.update_source(target, micn.Source(np.ones((4, 4, 4)), unit="nm"))
+
     def fail(*args, **kwargs):
         raise RuntimeError("Read failed")
 
@@ -145,3 +154,48 @@ def test_update_label_mesh(sources):
     assert ch.import_node == node and ch.name == "Objects"
     micn.update_affine(node, np.diag([2, 3, 4, 1]))
     np.testing.assert_array_equal(matrix(node).diagonal(), [2, 3, 4, 1])
+
+
+def test_saved_binding_and_offline_calibration(sources, tmp_path):
+    ds = shared(sources, "PATH")
+    holder_name = ds.holder.object.name
+    target = ds.volume.bundle["DNA"].import_node
+    micn.update_source(target, micn.Source(sources[1], name="Replacement"))
+    path = str(tmp_path / "edited.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
+    sources[1].rename(tmp_path / "offline.tif")
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    restored = micn.Dataset.from_holder(bpy.data.objects[holder_name])
+    volume = restored.volume.bundle["DNA"]
+    sibling = restored.surface.bundle["DNA"]
+    assert volume.source.path == str(sources[1])
+    assert sibling.source.path == str(sources[0])
+    before = matrix(sibling.import_node)
+    micn.update_affine(volume.import_node, np.diag([5, 5, 5, 1]))
+    assert matrix(volume.import_node)[0, 0] == 5
+    np.testing.assert_array_equal(matrix(sibling.import_node), before)
+
+
+def test_same_file_independent_calibration(sources):
+    ds = shared(sources, "IN_RAM")
+    target = ds.volume.bundle["DNA"].import_node
+    sibling = ds.surface.bundle["DNA"].import_node
+    bpy.context.view_layer.update()
+    holder = ds.holder.object
+    before = np.asarray(holder.matrix_world) @ matrix(sibling)
+    source = micn.Source(sources[0], name="Independent")
+    source.affine[0][0] = 3
+    micn.update_source(target, source)
+    assert matrix(target)[0, 0] == pytest.approx(3)
+    # A wider source can move the holder origin. Its sibling must stay
+    # fixed in world coordinates after the compensating matrix shift.
+    bpy.context.view_layer.update()
+    np.testing.assert_allclose(np.asarray(holder.matrix_world) @ matrix(sibling), before, atol=1e-6)
+    assert len(ds.sources) == 2
+    assert len(streams.stream_for_holder(ds.holder.object).channels) == 2
+    other = micn.Dataset()
+    with other.volume() as volume:
+        volume.import_grid(micn.Source(sources[0], name="Other"))
+    with pytest.raises(ValueError, match="between datasets"):
+        micn.update_source(target, other.sources["Other"])
+    assert len(ds.sources) == 2

@@ -206,7 +206,7 @@ class StreamingDataset:
             # job must not edit the active stream or its metadata on cancellation.
             from .dataset import Dataset
             from .sources import source_id
-            live = {source_id(n) for n in Dataset.from_holder(previous.holder).sources.nodes()
+            live = {source_id(n): n for n in Dataset.from_holder(previous.holder).sources.nodes()
                     if n not in replacing and not n.get("_MiN_unloaded") and "Source" in n.inputs
                     and n.inputs["Source"].default_value == "In RAM"}
             self.dataset_origin = previous.dataset_origin
@@ -214,6 +214,13 @@ class StreamingDataset:
                 if old.channel.identifier in live:
                     products = {"grid": old.channel.products["grid"].model_copy(deep=True)}
                     ch = old.channel.model_copy(update={"products": products})
+                    # Staging has no attached nodes yet. Plan retained samples
+                    # against their current calibration, even after an affine edit.
+                    matrix = import_affine(live[ch.identifier])
+                    if matrix is not None:
+                        affine = np.asarray(read_affine(matrix))
+                        affine[:3, 3] -= self.dataset_origin
+                        ch.data = ch.data.model_copy(update={"affine": affine.tolist()})
                     self.channels.append(old.for_replacement(ch))
         options_by_source = {}
         for ch in model.channels:

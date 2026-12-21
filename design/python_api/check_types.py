@@ -53,6 +53,10 @@ if TYPE_CHECKING:
         volume.import_grid(model.channels[0])  # type: ignore[arg-type]
     assert_type(viz.volume_shader, micn.VolumeShader)
     assert_type(viz.mesh_shader, micn.MeshShader)
+    target = ds.volume.bundle["DNA"].import_node
+    if target is not None:
+        assert_type(micn.update_source(target, model.sources["DNA"]), micn.ImportedSource)
+        micn.update_affine(target, model.sources["DNA"].affine)
     source = ds.sources["DNA"]
     assert_type(source, micn.ImportedSource)
     assert_type(source.path, str)
@@ -91,3 +95,6 @@ if TYPE_CHECKING:
     output.shader.copy().edit()  # type: ignore[attr-defined]
     micn.add_image(micn.Source("example.zarr").data, channel_axis="first")  # type: ignore[arg-type]
     micn.load(ds)  # type: ignore[arg-type]
+
+    assert_type(imported.update_source(source), micn.ImportedSource)
+    imported.update_affine(model.sources["DNA"].affine)

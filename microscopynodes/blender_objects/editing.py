@@ -131,7 +131,7 @@ class _EditSession:
         else:
             raise TypeError("import_grid takes a SourceModel or ImportedSource")
         node = self.obj.import_node(local)
-        if node is not None and "Grid" not in node.outputs:
+        if node is not None and "Geometry" in node.outputs and "resolution" in node.inputs:
             raise ValueError("A label mask has no volume grid to reuse")
         if node is None and local.import_nodes:
             original = next((n for n in local.import_nodes if "Grid" in n.outputs), None)

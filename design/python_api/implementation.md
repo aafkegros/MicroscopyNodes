@@ -189,7 +189,7 @@ The local development package includes inline types and the [GUI and Python guid
 
 ## Next steps after the initial implementation
 
-Step A is implemented. The remaining sections describe proposals and measurements.
+Steps A and B are implemented for Python. The GUI node and subsequent sections describe proposals and measurements.
 
 ### A. Share the binding operation
 
@@ -203,14 +203,12 @@ All entry points use the same slot allocation rule. Appends and edits check the 
 
 ### B. Update a single import node
 
-Today `obj.bundle["DNA"].source` returns an `ImportedSource` or `None`. One source can have several import nodes. One derived output can depend on several sources. These are different relationships.
+The [node update functions](../../microscopynodes/blender_state/node_updates.py) accept a live Blender node or the typed import returned by nodebpy. Both microscopy import groups expose the same operations as methods. These operations apply to a bound node, including an import with no bundle entry. A channel can supply `channel.import_node` when the binding is unambiguous. Scripts can pass a selected node directly for derived graphs.
 
-Make **one managed import node** the primary target of `update_source` and `update_affine`. Accept the node directly so scripts can operate on an import even when it feeds several outputs or has no bundle entry. A channel with an unambiguous import can provide the same target via `channel.import_node`. The exact public spelling is open. An explicit update across all uses could later delegate to the same operation with the nodes from `ImportedSource.import_nodes`.
-
-- Resolve the target in its current Blender tree and holder. Use the shared preparation and binding path in A for changed data. Apply a local affine through the placement logic without rereading unchanged data where possible. Preserve downstream links, animated controls, shader edits and other channels' world positions.
-- When volume and surface share DNA, changing the volume import's file or channel must leave the surface reading its original data. Reuse an equivalent binding when possible. Otherwise give the changed node a distinct source ID and storage slot if the old binding is still shared. A purely local transform can keep sharing the samples. All outputs wired to the edited node naturally see its change.
-- A channel-based GUI action may quietly skip ambiguous outputs. A directly selected import node already identifies its target, even in a multi-source graph. Surface read, validation and storage failures.
-- Keep node construction, capacity, affine writes and job application out of the public scripting interface. Separate the user-facing dataset update from the internal prepared-job hook. Review autocomplete, runtime signatures, stubs and examples together.
+- `micn.update_source(node, model)` prepares the requested grid or label mesh through A. Replacing a shared use allocates a separate source ID and leaves sibling imports intact. Replacing the sole use keeps its slot. Only the chosen node switches binding. All downstream outputs see the change.
+- `micn.update_source(node, ds.sources[name])` joins an existing compatible binding on that holder, including its calibration. If this removes the final use of a RAM source, drop the old reader channel and repack retained samples.
+- **Calibration belongs to the source.** `micn.update_affine(node, affine)` takes an absolute XYZ transform in dataset units. Resolve all uses by source ID and validate each matrix before writing. Convert through the existing holder origin, keeping its bounds fixed. Refresh RAM visibility using the shared transform. To calibrate one use independently, first give it a separate source.
+- The [targeted checks](../../tests/test_node_updates.py) cover shared calibration, splitting and rejoining, labels, animated values, failed preparation, culling, independently calibrated copies of one file and saved graphs with offline data.
 
 #### Future GUI import node (outside this refactor)
 
@@ -284,6 +282,14 @@ The [source mapping](../../microscopynodes/blender_state/sources.py) rebuilds en
 ### E. Keep custom graph recovery limited
 
 Lower priority as workflows move toward focused changes. Document the managed nodes and sockets needed for each operation. Preserve user links, material edits and layout. If a custom graph no longer exposes the required structure, skip unsupported GUI work and give scripts a specific error. Avoid general graph repair or reconstructing a model for a full reload.
+
+### Possible future RAM request queue (design only)
+
+Today the [stream](../../microscopynodes/blender_state/in_memory.py) plans one view per source slot. The [reader pool](../../microscopynodes/io/reader_process.py) schedules streams, and the [worker](../../microscopynodes/io/reader_worker.py) batches misses within a stream. Each registration has its own source graphs and per-slot caches.
+
+A future loader could gather requests from all active holders before dispatch. Group compatible reads by backing array identity and version, internal path, axis interpretation, native level, frame and physical chunk coordinates. Include channel selection and stride when caching processed blocks. Avoid treating equal filenames or equal Blender source IDs alone as equivalent data. For anonymous inputs require a known shared array identity.
+
+Deduplicate in-flight chunks and cache hits, then deliver results only to consumers whose view and binding are still current. Cancelling one consumer should leave work needed by another intact. Keep calibration, normalization, visible regions and packed offsets local to each binding. Charge shared chunks once while budgeting each dense result separately. Measure physical reads and peak memory for overlapping crops, distinct channels in one chunk and rapid changes of frame before changing the reader.
 
 ### Future workflows outside the initial refactor
 

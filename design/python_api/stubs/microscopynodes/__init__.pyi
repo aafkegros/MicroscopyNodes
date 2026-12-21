@@ -1,7 +1,9 @@
 """Design-only public interface. Use the stubs directory as a type-checker root."""
 from collections.abc import Sequence
 from typing import overload
+from bpy.types import Node
 from . import nodes as nodes
+from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 from .models import (
     ChannelModel as ChannelModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,
@@ -16,6 +18,11 @@ from .shader import (
     VolumeShader as VolumeShader, VolumeBranch as VolumeBranch,
     MeshShader as MeshShader, MeshBranch as MeshBranch,
 )
+
+_ImportNode = Node | ImportMicroscopyVolume | ImportMicroscopyMeshes
+
+def update_source(node: _ImportNode, source: SourceModel | ImportedSource) -> ImportedSource: ...
+def update_affine(node: _ImportNode, affine: Affine) -> None: ...
 
 @overload
 def Source(data: Path, *, channel: int = 0, name: str | None = None,
