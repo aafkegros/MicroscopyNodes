@@ -281,6 +281,7 @@ class Dataset:
             for node, source in zip(targets, dataset_model.channels, strict=True):
                 if not geometry.bind_import(node, source, self.holder.object, origin):
                     raise ValueError(f"No prepared data for import {source.name!r}")
+                node["_MiN_source_id"] = source.identifier
         else:
             self._apply_recipes(dataset_model, visualization, slice_cube_mode, origin,
                                 append=append, update_settings=update_settings)

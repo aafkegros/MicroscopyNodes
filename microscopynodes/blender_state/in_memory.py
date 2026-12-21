@@ -8,7 +8,7 @@ from mathutils import Matrix
 
 from ..blender_objects.channels import inclusion_control
 from ..blender_objects.holder import Holder
-from ..nodes.geometry.builders import apply_volume_metadata
+from ..nodes.geometry.builders import apply_volume_metadata, import_affine, read_affine
 from ..nodes.shader.histogram import update_histogram
 from ..file_to_array.options import read_source_options
 from ..handle_blender_structs.keyframe_handling import (
@@ -188,7 +188,7 @@ class ChannelStream:
 
 
 class StreamingDataset:
-    def __init__(self, context, model, *, previous=None):
+    def __init__(self, context, model, *, previous=None, replacing=()):
         self.scene, self.window = context.scene, context.window
         self.holder_uid = None
         self.slice_cube = None
@@ -207,7 +207,7 @@ class StreamingDataset:
             from .dataset import Dataset
             from .sources import source_id
             live = {source_id(n) for n in Dataset.from_holder(previous.holder).sources.nodes()
-                    if not n.get("_MiN_unloaded") and "Source" in n.inputs
+                    if n not in replacing and not n.get("_MiN_unloaded") and "Source" in n.inputs
                     and n.inputs["Source"].default_value == "In RAM"}
             self.dataset_origin = previous.dataset_origin
             for old in previous.channels:
@@ -245,6 +245,15 @@ class StreamingDataset:
             self.placement = Matrix.Scale(scale, 4)
             self.placement.translation = offset
         return self.refresh(interactive=interactive)
+
+    def drop_source(self, identifier):
+        """Repack remaining samples when an import joins another live binding."""
+        streams.pool.release(self)
+        self.channels = [c for c in self.channels if c.channel.identifier != identifier]
+        Holder.pack_volume_data(self.holder, self.channels)
+        self.sync_imports()
+        for channel in self.channels:
+            channel.apply_inputs()
 
     def cancel_load(self):
         streams.pool.release(self)
@@ -318,7 +327,9 @@ class StreamingDataset:
                 if node not in pending_imports and (
                         node.get("_MiN_unloaded") or node.inputs["Source"].default_value != "In RAM"):
                     continue
-                key = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
+                # Staging uses the prospective ID without changing the live node.
+                key = (pending_imports[node] if node in pending_imports else
+                       node.get("_MiN_source_id", node.name.removeprefix("IMPORT_")))
                 channel = sources.get(key)
                 if (channel is None and "_MiN_source_id" not in node
                         and "original_path" in node.inputs and "channel_ix" in node.inputs):
@@ -595,7 +606,13 @@ class StreamingDataset:
             channel.view = None
             channel.visible = channel.enabled
             if holder_clips and channel.enabled:
-                affine = Matrix(channel.channel.data.holder_affine(self.dataset_origin))
+                # All uses of a source share calibration. During staging the
+                # new source has no bound matrix yet.
+                matrix = import_affine(channel.nodes[0]) if channel.nodes else None
+                if matrix is None:
+                    affine = Matrix(channel.channel.data.holder_affine(self.dataset_origin))
+                else:
+                    affine = Matrix(read_affine(matrix))
                 channel.view = Frustum([clip @ affine for clip in holder_clips])
                 levels = channel.levels if channel.mode == "Multiscale" else [channel.static_level]
                 channel.visible = any(channel.view.classify(*level.bounds) >= 0 for level in levels)

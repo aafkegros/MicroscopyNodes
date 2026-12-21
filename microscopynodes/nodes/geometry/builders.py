@@ -97,9 +97,26 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     node.label = source.name
     if not node.inputs["Holder"].is_linked:
         node.inputs["Holder"].default_value = holder
-    _write_import_affine(node, source, origin)
+    matrix = import_affine(node)
+    if matrix is not None:
+        write_affine(node, matrix, source.data.holder_affine(origin))
     node.pop("_MiN_unloaded", None)
     return True
+
+
+def reuse_import(node, original, *, preserve_display=False):
+    """Reuse a live product in the same holder without touching local display controls."""
+    for socket in original.inputs:
+        if socket.name in {"Include", "Channel Affine Matrix"} or (preserve_display and socket.name == "Normalized"):
+            continue
+        if hasattr(socket, "default_value") and not socket.is_linked:
+            target = node.inputs[socket.name]
+            target.default_value = socket.default_value
+            target.hide = socket.hide
+    affine = import_affine(original)
+    if affine is not None:
+        write_affine(node, import_affine(node), read_affine(affine))
+    node.pop("_MiN_unloaded", None)
 
 
 def _write_import_inputs(node, inputs):
@@ -133,15 +150,29 @@ def import_affine(node):
     return None
 
 
-def _write_import_affine(node, source, origin):
-    affine_node = import_affine(node)
-    if affine_node is None:
-        return
-    affine = source.data.holder_affine(origin)
+def read_affine(affine_node):
+    values = [s.default_value for s in affine_node.inputs]
+    return [values[i::4] for i in range(4)]
+
+
+def write_affine(node, affine_node, affine):
+    """Write a holder-relative matrix, splitting a shared input only on edit."""
+    if len(affine_node.outputs[0].links) > 1:
+        tree = node.id_data
+        private = tree.nodes.new(affine_node.bl_idname)
+        private.name = affine_node.name
+        private.label = affine_node.label
+        private.parent = affine_node.parent
+        private.location = affine_node.location
+        private.location.y -= 150
+        for socket in private.inputs:
+            socket.hide = True
+        tree.links.new(private.outputs[0], node.inputs["Channel Affine Matrix"])
+        affine_node = private
     for row in range(4):
         for column in range(4):
             # Combine Matrix exposes sockets by column, with four row values per column.
-            affine_node.inputs[column * 4 + row].default_value = float(affine[row, column])
+            affine_node.inputs[column * 4 + row].default_value = float(affine[row][column])
 
 
 def _source(node):

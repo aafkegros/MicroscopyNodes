@@ -15,12 +15,21 @@ def source_id(node):
     return node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class ImportedSource:
     """One dataset source, potentially used by several representations."""
 
     dataset: "Dataset"
     identifier: str
+
+    def __eq__(self, other):
+        if not isinstance(other, ImportedSource):
+            return NotImplemented
+        return (self.identifier == other.identifier and
+                self.dataset._require_holder().uuid == other.dataset._require_holder().uuid)
+
+    def __hash__(self):
+        return hash((self.dataset._require_holder().uuid, self.identifier))
 
     @property
     def import_nodes(self) -> tuple[bpy.types.Node, ...]:
@@ -69,14 +78,14 @@ class Sources(Mapping[str, ImportedSource]):
         return None
 
     def _names(self) -> dict[str, str]:
-        names = {}
+        names: dict[str, str] = {}
         for node in self.nodes():
             if not node.get("_MiN_unloaded"):
                 key = source_id(node)
                 names.setdefault(key, node.label or key)
         # Manual duplicate labels need distinct lookup keys too. Reading the
         # mapping must never rename Blender nodes.
-        used = set()
+        used: set[str] = set()
         for key, name in names.items():
             names[key] = unique_channel_name(name, used)
             used.add(names[key])

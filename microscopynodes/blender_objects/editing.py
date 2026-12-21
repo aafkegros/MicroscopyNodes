@@ -138,18 +138,7 @@ class _EditSession:
             if original is None:
                 raise ValueError("A label mask has no volume grid to reuse")
             node = self.obj.create_import(local)
-            # Volume and surface use the same grid. Reuse its live VDB path
-            # or RAM offset without opening the source or allocating a buffer.
-            for socket in original.inputs:
-                if socket.name != "Include" and hasattr(socket, "default_value") and not socket.is_linked:
-                    target = node.inputs[socket.name]
-                    target.default_value = socket.default_value
-                    target.hide = socket.hide
-            affine = geometry.import_affine(original)
-            if affine:
-                for target, value in zip(geometry.import_affine(node).inputs, affine.inputs):
-                    target.default_value = value.default_value
-            node.pop("_MiN_unloaded", None)
+            geometry.reuse_import(node, original)
         if node is None or node.get("_MiN_unloaded"):
             raise ValueError("This source is no longer bound. Pass a SourceModel to import it again.")
         return _wrap_import(node)

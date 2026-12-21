@@ -287,7 +287,8 @@ class SourceModel(BaseModel):
         return self._source_array.dtype
 
     @field_validator('affine')
-    def validate_affine(cls, v):
+    @classmethod
+    def validate_affine(cls, v: Affine) -> list[list[float]]:
         a = np.asarray(v, dtype=float)
         if a.shape != (4, 4):
             raise ValueError('Affine must be 4×4.')

@@ -23,6 +23,7 @@ from ..io.generate import generate_local_files
 from ..io.local_file_process import LocalFileProcess
 from .dataset import Dataset
 from .scene import set_background_color, set_render_settings
+from .sources import source_id
 
 if TYPE_CHECKING:
     from .in_memory import StreamingDataset
@@ -43,6 +44,8 @@ class ImportRequest:
     # Scripted imports already have sockets wired into a live graph. Keep
     # these targets on the main thread, in the same order as the batch.
     targets: tuple[bpy.types.Node, ...] = ()
+    # Replacing one use of a shared source can change its ID on commit.
+    original_ids: tuple[str, ...] = ()
 
     def validate_target(self, context):
         if context.scene != self.scene:
@@ -97,7 +100,8 @@ def build_request(
         scene=context.scene, holder=holder,
         update_data=update_data, update_settings=update_settings,
         overwrite_background_color=overwrite_background_color,
-        overwrite_render_settings=overwrite_render_settings, append=append or holder is None, targets=targets,
+        overwrite_render_settings=overwrite_render_settings, append=append or holder is None,
+        targets=targets, original_ids=tuple(source_id(node) for node in targets),
     )
     request.validate_target(context)
     if update_data:
@@ -107,7 +111,6 @@ def build_request(
 
 def _reserved_slots(dataset: Dataset) -> set[int]:
     """Reserve orphaned helpers and shader branches as well as unloaded nodes."""
-    from .sources import source_id
     from .streams import stream_for_holder
 
     keys = {source_id(node) for node in dataset.sources.nodes()}
@@ -184,7 +187,7 @@ def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | Ch
 
 
 def bind_pending_imports(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport]):
-    """Submit surviving editor nodes as one data-only append, without recipes."""
+    """Prepare and bind explicit nodes in one data-only job, without recipes."""
     holder = dataset._require_holder().object
     if not pending:
         from .streams import stream_for_holder, _refresh_scene
@@ -284,9 +287,10 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False) -> Import
                         and node.inputs["Source"].default_value == "In RAM"
                         for node in Dataset.from_holder(request.holder).sources.nodes()):
                     raise ValueError("Reload the existing RAM sources before adding channels")
-            job.stream = StreamingDataset(context, model, previous=previous)
+            pending = {node: ch.identifier for node, ch in zip(request.targets, model.channels)}
+            job.stream = StreamingDataset(context, model, previous=previous, replacing=pending)
             job.ready = job.stream.begin_load(
-                request.holder, model, interactive=modal, pending_imports=set(request.targets), append=request.append,
+                request.holder, model, interactive=modal, pending_imports=pending, append=request.append,
             )
         elif model.local_files_exist and not any(ch.force_remaking_files for ch in model.channels):
             job.ready = True
@@ -353,10 +357,9 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     if not request.visualization and not request.targets:
         raise ValueError("Applying a data batch requires explicit import nodes")
     if request.targets:
-        # The editor reserved these slots by creating the nodes before the read.
         live = set(dataset.sources.nodes())
-        for node, ch in zip(request.targets, job.model.channels, strict=True):
-            if node not in live or node.get("_MiN_source_id") != ch.identifier:
+        for node, original in zip(request.targets, request.original_ids, strict=True):
+            if node not in live or source_id(node) != original:
                 raise ValueError("The target import node changed during preparation")
     elif request.append and request.holder is not None:
         # A modal export can outlive another append to this same holder.
