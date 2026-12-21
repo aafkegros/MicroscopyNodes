@@ -50,7 +50,8 @@ Use the [ten workflow examples](workflows.md) as design checks. Keep domain algo
 | `build_channels_request` | Read storage and reserved IDs from the holder and validate the incoming batch. | `Dataset.add_channels` |
 | `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
-| `Dataset.update_dataset`, `recipes.add_channels` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | Default recipes and edit contexts |
+| `Dataset.update_dataset`, `recipes.add_channels` | Reuse or create objects, import nodes and data bindings for a requested source and representation. | GUI and default loaders, including appends |
+| `_EditSession._commit_imports` | Prepare and bind new imports still present when the editor closes. | Scripted graph edits |
 | `add_channel`, `replace_channel` | Edit the actual bundle links and shader branches. Resolve slots from connections. | Default recipes and edit contexts |
 
 The GUI owns panel state, progress, redraw, error display, cancellation, selection and the reload pointer. Python raises exceptions and returns live handles without changing the panel's input file or active selection. Both paths use the same scene placement, cache, source and graph rules. No script should have to populate scene form fields or call a UI operator.
@@ -184,6 +185,111 @@ The local development package includes inline types and the [GUI and Python guid
 ## Appending to an existing holder
 
 `Dataset.from_holder(holder).add_channels(...)` reads existing bindings, storage and placement from Blender. File-backed appends can proceed with offline older sources. RAM appends require the active stream to preserve its packed samples and timing. A prepared channel only lives in the job and, for RAM, in the reader while it is active. The returned `ImportedSource` reads its current label, path and channel index directly from Blender.
+
+## Next steps after the initial implementation
+
+These are design proposals. The hook table above describes the current code.
+
+### A. Share the binding operation
+
+Keep the distinction between loading a dataset, appending sources and editing a graph. Consolidate the overlapping work in [the import pipeline](../../microscopynodes/blender_state/import_pipeline.py), [Dataset](../../microscopynodes/blender_state/dataset.py) and [the editor](../../microscopynodes/blender_objects/editing.py).
+
+1. Let callers choose products and target nodes. A script needs an import node immediately so it can wire its outputs. Queue new imports and submit only those still present on successful exit. Default recipes can create their nodes after preparation. Reusing an existing binding should avoid another read.
+2. Share allocation of source IDs, unit checks and the holder's storage settings before preparation. Keep `prepare_data` responsible for readable artifacts and RAM samples. Preserve the modal GUI's ability to cancel before applying changes.
+3. Extract one internal operation to bind a prepared batch on the Blender main thread. Resolve placement and timeline once, update import sockets and affines, then store and attach the RAM stream once. Keep job cleanup on failure. Pass the existing batch and target nodes directly. No persistent queue or source registry is needed.
+4. Leave visualization, shader defaults and controls to recipes or the script. Settings-only changes must bypass preparation. An edit that only changes Include or deletes nodes must still refresh streaming.
+
+Check equivalent source placement, affine, storage and timing across GUI load, Python load, append via `from_holder()` and scripted import. Include a shared volume/surface source, a batch extending the bounds, an offline file-backed sibling and a cancelled job.
+
+### B. Update a single import node
+
+Today `obj.bundle["DNA"].source` returns an `ImportedSource` or `None`. One source can have several import nodes. One derived output can depend on several sources. These are different relationships.
+
+Make **one managed import node** the primary target of `update_source` and `update_affine`. Accept the node directly so scripts can operate on an import even when it feeds several outputs or has no bundle entry. A channel with an unambiguous import can provide the same target via `channel.import_node`. The exact public spelling is open. An explicit update across all uses could later delegate to the same operation with the nodes from `ImportedSource.import_nodes`.
+
+- Resolve the target in its current Blender tree and holder. Use the shared preparation and binding path in A for changed data. Apply a local affine through the placement logic without rereading unchanged data where possible. Preserve downstream links, animated controls, shader edits and other channels' world positions.
+- When volume and surface share DNA, changing the volume import's file or channel must leave the surface reading its original data. Reuse an equivalent binding when possible. Otherwise give the changed node a distinct source ID and storage slot if the old binding is still shared. A purely local transform can keep sharing the samples. All outputs wired to the edited node naturally see its change.
+- A channel-based GUI action may quietly skip ambiguous outputs. A directly selected import node already identifies its target, even in a multi-source graph. Surface read, validation and storage failures.
+- Keep node construction, capacity, affine writes and job application out of the public scripting interface. Separate the user-facing dataset update from the internal prepared-job hook. Review autocomplete, runtime signatures, stubs and examples together.
+
+#### Future GUI import node (outside this refactor)
+
+Expose most user-facing `SourceModel` settings on an import node, including source location, channel, resolution and spatial calibration where applicable. Read the editable values from Blender and validate them as a source request when applied. Keep the existing binding active while the user edits. Avoid a persistent Python copy of the model.
+
+Both right-click actions should call the same node-targeted `update_source` path as scripts.
+
+- **Apply Changed Settings** validates the edited fields and rebinds the selected node. Use the affine-only path when appropriate.
+- **Restart RAM Reader** requests a fresh read of the applied binding even if the source settings are unchanged. Keep pending edits separate. If the reader serves the whole holder, preserve the other bindings, Include controls and current frame when restarting it. Report when the original data cannot be reopened.
+
+Test a shared volume/surface source, a selected node inside a derived graph, a reader restart without settings changes and a failed apply that leaves the previous binding usable. Verify the same behavior from Python and the node menu without a full dataset reload.
+
+### C. Invalidate stale channel handles
+
+The default `ds.volume` handle selects a path. A channel obtained through it should refer to a particular bundle socket on a particular object. The following reproduces a silent change of target with a single-channel file.
+
+```python
+model = micn.DatasetModel.from_file(path)
+ds = micn.load(model)
+name = next(iter(ds.volume.bundle))
+saved = ds.volume.bundle[name]
+saved.shader.opacity = 0.29
+ds.volume.gn_mod.name = "[Microscopy Nodes Archive]"
+model.channels[0].viz.opacity = 0.8
+ds.set_state(model)  # creates a new volume
+saved.shader.opacity = 0.45
+```
+
+Observed in Blender 5.2.0 LTS. Reading `saved.name` while the path is missing raises `RuntimeError`. After recreation both bundles have an `Item_0` socket. The last line changes the new volume to 0.45 and leaves Archive at 0.29.
+
+Keep lazy default selectors under the proposed contract. On access, verify that the original modifier key still resolves to the same Blender object and bundle socket. Raise `ReferenceError` on a missing or replaced target, including through shader and input handles. Store only the identity needed for this check, with no rename tracking. Reacquire via `ds.objects["Archive"].bundle[name]` or `ds.volume.bundle[name]`. Renaming the Blender object in the Outliner and replacing geometry on the same socket should remain safe. Test the missing path and the reused path separately and verify that neither graph is modified by a stale write.
+
+### D. Measure live lookups before optimizing
+
+Local baseline at `b574ed5` with Blender 5.2.0 LTS via bpy. Each source supplies both volume and surface in one holder. Measurements are median milliseconds per operation over five warmed batches, with 20 calls per batch for single lookups and key listing, one for full traversals. Graph creation, rendering and data preparation are excluded. Reading `path` only reads socket metadata.
+
+| Operation | 3 sources | 30 sources | 100 sources |
+| --- | ---: | ---: | ---: |
+| `ds.objects["volume"]` | 0.007 | 0.008 | 0.007 |
+| `ds.volume.bundle[name]` | 0.041 | 0.057 | 0.103 |
+| `ds.sources[name]` | 0.072 | 0.185 | 0.470 |
+| `ds.sources[name].import_nodes` | 0.156 | 0.347 | 0.803 |
+| `list(ds.sources)` | 0.152 | 0.363 | 0.915 |
+| `list(ds.sources.values())` | 0.359 | 6.017 | 46.742 |
+| `[s.path for s in ds.sources.values()]` | 0.493 | 10.160 | 79.972 |
+
+To reproduce, start each size in an empty scene with RAM viewport culling disabled. Change the timed expression and batch size to match the table.
+
+```python
+import statistics
+import timeit
+import numpy as np
+
+n = 30
+names = [f"Signal{i}" for i in range(n)]
+data = np.arange(n * 512, dtype=np.uint16).reshape(n, 8, 8, 8)
+model = micn.DatasetModel.from_array(data, axes_order="czyx", channel_names=names)
+for ch in model.channels:
+    ch.viz.volume = ch.viz.surface = True
+ds = micn.load(model)
+name = names[-1]
+assert len(ds.sources[name].import_nodes) == 2
+measure = lambda: [s.path for s in ds.sources.values()]
+batch = 1
+measure()
+print(1000 * statistics.median(timeit.repeat(measure, number=batch, repeat=5)) / batch)
+```
+
+The [source mapping](../../microscopynodes/blender_state/sources.py) rebuilds entries for each lookup during `values()`. Each path then searches the import nodes again. If a batch operation needs all bindings, group nodes by ID once during that operation and reuse that traversal for labels and metadata. Keep subsequent calls live. Compare against this baseline and check renames, deleted nodes and Include changes between calls before considering further work.
+
+### E. Keep custom graph recovery limited
+
+Lower priority as workflows move toward focused changes. Document the managed nodes and sockets needed for each operation. Preserve user links, material edits and layout. If a custom graph no longer exposes the required structure, skip unsupported GUI work and give scripts a specific error. Avoid general graph repair or reconstructing a model for a full reload.
+
+### Future workflows outside the initial refactor
+
+- **Scientific data access is the highest priority here.** Explore `source.read(...)` or `source.to_model()` on an imported source. Distinguish original calibrated data, a selected resolution, a cropped RAM sample and a processed Blender grid. Specify time, region, units, lazy access and errors for missing files or lost anonymous arrays. Never silently substitute rendered or normalized samples for original measurements.
+- **Dataset discovery.** Explore `Dataset.from_active()` and a scene-backed `micn.datasets` view. Define selection of a holder versus a child, scene filtering and ambiguous names before adding shortcuts.
+- **Evaluated geometry and measurements.** Prototype mean projected intensity per object with a surface channel, evaluated mesh attributes and stable object IDs. Use bpy, databpy, nodebpy and NumPy where possible. Add a microscopy-specific helper only for semantics those libraries cannot supply.
 
 ## Scope and rollout
 
