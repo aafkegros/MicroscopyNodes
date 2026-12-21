@@ -101,7 +101,15 @@ assert model.sources["Signal"] is model.channels[0].source
 
 ## One wrapper for three default graphs
 
-`ds.volume`, `ds.surface` and `ds.labelmask` are all `micn.MultiChannelObject` handles. The names select separate Blender objects. Accessing a handle is lazy. Opening an edit creates the object if needed and keeps existing nodes intact.
+`ds.volume`, `ds.surface` and `ds.labelmask` are all `micn.MultiChannelObject` handles. Accessing a handle is lazy. Opening an edit creates the object if needed and keeps existing nodes intact. The following pairs open the same tree and yield the same handle.
+
+| Shortcut | Named editor |
+| --- | --- |
+| `ds.volume()` | `ds.volume("volume")` |
+| `ds.surface()` | `ds.mesh("surface")` |
+| `ds.labelmask()` | `ds.mesh("labelmask")` |
+
+For example, `ds.surface.exists` checks the local key `surface` without creating anything. The GUI and convenience loaders apply the default recipes. Opening an empty editor leaves its bundle empty.
 
 | Handle | Scripted channel input | GUI and loader defaults |
 | --- | --- | --- |
@@ -134,9 +142,11 @@ with ds.mesh("Annotations") as annotations:
     annotations.add_channel("Outline", mesh=g.GridToMesh(grid=grid, threshold=.4).o.mesh)
 ```
 
-`ds.objects` is a read-only mapping of the holder’s managed volume and mesh objects, including the default objects once created. Its keys follow the current Blender names, including numeric suffixes Blender adds for name collisions. Renaming, removing or reparenting a child changes the mapping immediately. The holder, axes and slice cube are excluded.
+`ds.objects` is a read-only mapping of managed volume and mesh objects under this holder. Its keys come from the Geometry Nodes modifier. For example, `[Microscopy Nodes EM]` gives the key `EM`. Read it through `em.local_name`. Two datasets can both have an `EM` even if Blender calls one object `EM.001`.
 
-Use `with ds.objects["EM"].edit() as em:` to reopen a tree by its current name. A named editor rejects an existing object of the wrong type. Use `import_grid(ds.sources["DNA"])` to reuse a source in another tree, or `read_grid(signal)` to read another volume’s processed output.
+Renaming a Blender object leaves its key intact. Rename the modifier to `[Microscopy Nodes Detail]` to change the key to `Detail`. If you duplicate a child in Blender, give its modifier a unique key within the dataset. The mapping reports duplicate keys instead of choosing a sibling. Removing or reparenting a child updates the mapping immediately.
+
+Use `with ds.objects["EM"].edit() as em:` to reopen a tree by its local name. A named editor rejects an existing object of the wrong type. Use `import_grid(ds.sources["DNA"])` to reuse a source in another tree, or `read_grid(signal)` to read another volume’s processed output.
 
 Named objects share placement and source data. Their graph, material and visibility are independent. Default GUI recipes still target the default objects. `Dataset.from_holder(holder)` discovers named objects from Blender after reopening a file.
 

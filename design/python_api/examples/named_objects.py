@@ -28,9 +28,9 @@ with ds.mesh("Annotations") as annotations:
     outline = annotations.add_channel("Nucleus", mesh=mesher.o.mesh)
     outline.expose_input("Threshold", mesher.i.threshold, min_value=0., max_value=1.)
 
-# The mapping follows Blender object names, including any numeric suffix.
+# Modifier keys stay local to this dataset even when Blender suffixes object names.
 objects = ds.objects
-signal_shader = objects[shell.object.name].bundle["Signal"].shader
+signal_shader = objects["Membrane"].bundle["Signal"].shader
 assert isinstance(signal_shader, micn.VolumeBranch)
 signal_shader.opacity = .25
 print(list(objects))

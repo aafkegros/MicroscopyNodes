@@ -295,7 +295,7 @@ with micn.Dataset().volume() as volume:
 print(ds.sources["GFP"].path)
 ```
 
-Each dataset has three lazy default handles and can have additional named objects. All use `micn.MultiChannelObject`. Use `with ds.volume("Fluorescence") as fluorescence:` or `with ds.mesh("Annotations") as annotations:` to create or edit a named object. The live `ds.objects` mapping includes default and named children using their actual Blender names. Calling an existing handle opens a temporary editing session and yields that same wrapper. The first edit creates the Blender object if needed. You can continue to access the object, material and channels after the block ends.
+Each dataset has three lazy default handles and can have additional named objects. All use `micn.MultiChannelObject`. Use `with ds.volume("Fluorescence") as fluorescence:` or `with ds.mesh("Annotations") as annotations:` to create or edit a named object. The live `ds.objects` mapping uses the name inside each child’s `[Microscopy Nodes …]` modifier. Object renames and automatic numeric suffixes leave these keys intact. `ds.surface()` and `ds.labelmask()` open the same handles as `ds.mesh("surface")` and `ds.mesh("labelmask")`. Calling an existing handle opens a temporary editing session and yields that same wrapper. The first edit creates the Blender object if needed. You can continue to access the object, material and channels after the block ends.
 
 ```python
 ds = micn.Dataset("Overlay", cache_option="TEMPORARY")  # Supports label meshes too.

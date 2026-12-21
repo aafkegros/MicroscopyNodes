@@ -12,7 +12,6 @@ from ..data_model import (
     validate_channel_name,
 )
 from ..nodes.geometry import ImportMicroscopyVolume
-from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel
 
@@ -200,9 +199,7 @@ def _edit_representation(obj):
         raise RuntimeError("This representation is already being edited")
     with _preserve_selection(bpy.context):
         if not obj.exists:
-            if obj.min_type == min_keys.CHANNELS:
-                raise ReferenceError("This named object no longer belongs to the dataset")
-            obj.dataset._create_representation(obj.min_type)
+            obj.init_obj()
         if not obj.object.data.materials or not obj.object.data.materials[0]:
             obj.add_material()
         session = _EditSession(obj)

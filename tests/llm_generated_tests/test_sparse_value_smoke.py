@@ -3,7 +3,6 @@ import pytest
 
 import microscopynodes
 from microscopynodes.blender_state import Dataset
-from microscopynodes.handle_blender_structs.min_keys import min_keys
 
 from ..utils import (
     prep_load,
@@ -28,7 +27,7 @@ def _dataset_from_reload():
 
 
 def _render_histogram_shift_for_channel(dataset, ch, min_type):
-    ch_obj = getattr(dataset, min_type.name.lower())
+    ch_obj = getattr(dataset, min_type)
     assert ch_obj is not None
     source = ch_obj.bundle[ch.name].source
     assert ch_obj.ch_present(source)
@@ -45,9 +44,9 @@ def _render_histogram_shift_for_channel(dataset, ch, min_type):
             dataset.slicecube.object.hide_render = True
 
         socket.default_value = False
-        off_img = quick_render(f"{min_type.name.lower()}_off")
+        off_img = quick_render(f"{min_type}_off")
         socket.default_value = True
-        on_img = quick_render(f"{min_type.name.lower()}_on")
+        on_img = quick_render(f"{min_type}_on")
     finally:
         socket.default_value = True
         if dataset.axes is not None:
@@ -79,12 +78,12 @@ def test_sparse_nonbinary_value_visualization_changes_render_distribution(load_a
 
     checked_any = False
     for ch in dataset_model.channels:
-        for min_type in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK):
-            if not getattr(ch.viz, min_type.name.lower(), False):
+        for min_type in ("volume", "surface", "labelmask"):
+            if not getattr(ch.viz, min_type, False):
                 continue
             checked_any = True
             distance = _render_histogram_shift_for_channel(dataset, ch, min_type)
-            assert distance > 0.02, f"{min_type.name.lower()} histogram shift too small: {distance}"
+            assert distance > 0.02, f"{min_type} histogram shift too small: {distance}"
 
     if load_as == []:
         assert checked_any is False

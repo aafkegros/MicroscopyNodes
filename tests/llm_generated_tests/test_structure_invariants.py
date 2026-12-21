@@ -5,7 +5,6 @@ import numpy as np
 
 import microscopynodes
 from microscopynodes.blender_state import Dataset, Scene
-from microscopynodes.handle_blender_structs.min_keys import min_keys
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
 from ..utils import prep_load, do_load

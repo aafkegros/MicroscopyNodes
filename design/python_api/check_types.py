@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         assert_type(fluorescence, micn.MultiChannelObject[micn.VolumeChannel])
     with ds.mesh("Annotations") as annotations:
         assert_type(annotations, micn.MultiChannelObject[micn.MeshChannel])
+        assert_type(annotations.local_name, str)
     assert_type(ds.objects["Annotations"], micn.MultiChannelObject[micn.VolumeChannel] | micn.MultiChannelObject[micn.MeshChannel])
     with ds.surface() as surface:
         assert_type(surface, micn.MultiChannelObject[micn.MeshChannel])

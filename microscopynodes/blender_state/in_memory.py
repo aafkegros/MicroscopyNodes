@@ -540,8 +540,12 @@ class StreamingDataset:
     def _world_to_cube(self, deps):
         # A reload can plan a read before the new stream is attached.
         if self.slice_cube is None and self.holder is not None:
-            self.slice_cube = next((child for child in self.holder.children
-                                    if (mod := get_min_gn(child)) and "slicecube" in mod.name.lower()), None)
+            self.slice_cube = next((
+                child for child in self.holder.children
+                if (mod := get_min_gn(child))
+                and mod.name.lower() == "[microscopy nodes slicecube]"
+                and mod.node_group is None
+            ), None)
         if self.slice_cube is None:
             return None
         try:

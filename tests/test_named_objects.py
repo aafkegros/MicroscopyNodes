@@ -51,6 +51,9 @@ def test_mapping_follows_blender(sources):
     original = live["Annotations"]
     key = entry.identifier
     mesh.object.name = "Renamed"
+    assert live["Annotations"].object == mesh.object and "Renamed" not in live
+    mesh.gn_mod.name = "[Microscopy Nodes Renamed]"
+    assert original.local_name == "Renamed"
     assert "Annotations" not in live
     assert live["Renamed"].bundle["Cube"].identifier == key
     assert original.object == mesh.object and original.object.name == "Renamed"
@@ -82,7 +85,7 @@ def test_named_imports_reserve_slots_and_keep_default_recipes_separate(sources):
     assert set(ds.volume.bundle) == {"B"}
     assert set(custom.bundle) == {"Raw"}
     assert channel.shader.opacity == pytest.approx(.23)
-    assert ds.objects[ds.volume.object.name].object == ds.volume.object
+    assert ds.objects["volume"].object == ds.volume.object
     assert len(ds.objects) == 2
 
 
@@ -103,9 +106,10 @@ def test_named_reopen_and_reload(sources, tmp_path):
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     restored = micn.Dataset.from_holder(bpy.data.objects[holder_name])
-    assert set(restored.objects) == {"Original", "Renamed"}
+    assert set(restored.objects) == {"volume", "EM"}
+    assert restored.objects["EM"].object.name == "Renamed"
     assert restored.volume.object.name == "Original"
-    with restored.volume("Renamed") as reopened:
+    with restored.volume("EM") as reopened:
         current = reopened.bundle["Density"]
         assert current.identifier == identifier
         frame = current.shader.frame
@@ -152,11 +156,83 @@ def test_mapping_resolves_exact_blender_child(sources):
     duplicate = original.copy()
     duplicate.name = "Second surface"
     bpy.context.collection.objects.link(duplicate)
-    assert set(ds.objects) == {original.name, duplicate.name}
-    for child in (original, duplicate):
-        assert ds.objects[child.name].object == child
+    with pytest.raises(ValueError, match="Duplicate dataset-local name"):
+        ds.objects["surface"]
+    duplicate.modifiers[0].name = "[Microscopy Nodes Second surface]"
+    assert set(ds.objects) == {"surface", "Second surface"}
+    assert ds.objects["surface"].object == original
+    assert ds.objects["Second surface"].object == duplicate
     other = micn.Dataset()
-    with other.mesh(duplicate.name) as independent:
+    with other.mesh("Second surface") as independent:
         assert independent.object.name != duplicate.name
-        assert other.objects[independent.object.name].object == independent.object
-        assert duplicate.name not in other.objects
+        assert other.objects["Second surface"].object == independent.object
+        assert ds.objects["Second surface"].object == duplicate
+
+
+@pytest.mark.parametrize("key", ["volume", "surface", "labelmask"])
+def test_default_handles_are_local_aliases(sources, key):
+    a, b = micn.Dataset(), micn.Dataset()
+    for ds in (a, b):
+        handle = getattr(ds, key)
+        assert not handle.exists and not handle.bundle and not ds.objects
+        editor = ds.volume if key == "volume" else ds.mesh
+        with editor(key) as obj:
+            assert obj is handle and ds.objects[key] is obj
+            assert obj.local_name == key
+            assert obj.gn_mod.name == f"[Microscopy Nodes {key}]"
+            assert not obj.bundle
+            assert not list(obj.import_nodes)
+            if key != "volume":
+                channel = obj.add_channel("Custom", mesh=g.Cube().o.mesh)
+                assert not channel.inputs and not channel.shader.color_lut.inputs["Fac"].is_linked
+        with handle() as same:
+            assert same is obj
+        assert list(ds.objects) == [key]
+
+    assert a.objects[key].object.name != b.objects[key].object.name
+    assert a.objects[key].object != b.objects[key].object
+    first = a.objects[key].object
+    first.name = "Display name"
+    assert a.objects[key].object == first
+    a.objects[key].gn_mod.name = "[Microscopy Nodes Custom tree]"
+    assert not getattr(a, key).exists
+    assert a.objects["Custom tree"].object == first
+    assert b.objects[key].exists
+    with getattr(a, key)() as new:
+        assert new.object != first and not new.bundle
+
+
+def test_legacy_named_object_and_helper_names(sources):
+    ds = micn.Dataset()
+    cube = ds.slicecube.object
+    axes = ds.axes.object
+    with ds.mesh("Legacy") as old:
+        old.gn_mod.name = "[Microscopy Nodes channels]"
+        old.gn_frame().name = "[Channels Frame]"
+    attached = micn.Dataset.from_holder(ds.holder.object)
+    assert attached.objects["Legacy"].object == old.object
+    for name in ("channels", "slicecube", "Axes detail", "surface detail"):
+        with attached.mesh(name) as mesh:
+            assert attached.objects[name].object == mesh.object
+    assert attached.slicecube.object == cube and attached.axes.object == axes
+    assert not attached.surface.exists
+
+
+def test_moving_a_default_recipe_to_a_custom_key(sources):
+    model = micn.DatasetModel.from_file(sources[0])
+    ds = micn.load(model)
+    original = ds.volume.object
+    name = next(iter(ds.volume.bundle))
+    before = ds.volume.bundle[name].identifier
+    ds.volume.bundle[name].shader.opacity = .29
+    ds.volume.gn_mod.name = "[Microscopy Nodes Archive]"
+    assert not ds.volume.exists and ds.objects["Archive"].object == original
+    archived = ds.objects["Archive"].bundle[name]
+    model.channels[0].viz.opacity = .8
+    ds.set_state(model)
+    assert ds.volume.object != original
+    assert ds.volume.bundle[name].shader.opacity == pytest.approx(.8)
+    assert archived.shader.opacity == pytest.approx(.29)
+    assert archived.included and archived.source == ds.volume.bundle[name].source
+    assert archived.identifier == before
+    assert archived.identifier != ds.volume.bundle[name].identifier

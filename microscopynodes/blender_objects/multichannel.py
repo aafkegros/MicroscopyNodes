@@ -6,7 +6,6 @@ from contextlib import AbstractContextManager
 from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Generic, Self, TypeVar, cast, overload
-from uuid import uuid4
 
 import bpy
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
@@ -21,13 +20,10 @@ from ..data_model import (
 from ..handle_blender_structs.node_handling import (
     channel_frame,
     get_min_gn,
-    insert_slicing,
-    remove_slicing,
 )
 from ..handle_blender_structs.min_keys import min_keys
 from ..nodes.geometry import ImportMicroscopyVolume, builders as geometry
 from ..nodes.shader import builders as shaders
-from . import recipes
 from .base import MiNObject
 from .channel_inputs import sort_panels
 from .channels import MeshChannel, VolumeChannel, find_import_node, set_included
@@ -40,28 +36,47 @@ if TYPE_CHECKING:
 _ChannelT = TypeVar("_ChannelT", MeshChannel, VolumeChannel)
 
 
-def channel_kind(obj: bpy.types.Object) -> min_keys | None:
-    """Identify the managed modifier independently of the Blender object name."""
+_PREFIX = "[Microscopy Nodes "
+
+
+def modifier_name(name: str) -> str:
+    """Encode the local key without letting Blender silently truncate it."""
+    if not isinstance(name, str) or not name.strip() or "\x00" in name:
+        raise ValueError("A multichannel object needs a name")
+    label = f"{_PREFIX}{name}]"
+    if len(label.encode("utf-8")) > 63:
+        raise ValueError("The dataset-local name is too long for a Blender modifier")
+    return label
+
+
+def local_name(obj: bpy.types.Object) -> str | None:
+    """Read the exact key from a managed child. Older named trees shared one modifier name."""
     modifier = get_min_gn(obj)
     if modifier is None or modifier.type != "NODES" or modifier.node_group is None:
         return None
-    for kind in (min_keys.VOLUME, min_keys.SURFACE, min_keys.LABELMASK, min_keys.CHANNELS):
-        if kind.name.lower() in modifier.name.lower():
-            return kind
-    return None
+    label = modifier.name
+    if not label.startswith(_PREFIX) or not label.endswith("]"):
+        return None
+    name = label[len(_PREFIX):-1]
+    if name in {"holder", "slicecube", "axes"} and "Channel Bundle" not in modifier.node_group.nodes:
+        return None
+    if name == "channels" and "[Channels Frame]" in modifier.node_group.nodes:
+        return obj.name
+    return name or None
 
 
 class MultiChannelObject(MiNObject, Generic[_ChannelT]):
     """Wrap a holder child, resolving its object, sockets and material from Blender."""
+    min_type = min_keys.MULTICHANNEL
     dataset: "Dataset"
     _session: _EditSession | None = None
 
     @property
     def _editing(self) -> _EditSession:
         if self._session is None:
-            if self.min_type == min_keys.CHANNELS:
+            if self._selector is None:
                 raise RuntimeError("Use 'with obj.edit()' to edit this named graph")
-            raise RuntimeError(f"Use 'with ds.{self.min_type.name.lower()}()' to edit this graph")
+            raise RuntimeError(f"Use 'with ds.{self._selector}()' to edit this graph")
         return self._session
 
     def edit(self) -> AbstractContextManager[Self]:
@@ -79,52 +94,56 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
         """Edit this tree, or use ds.volume(name) to open another volume."""
         if name is None:
             return self.edit()
-        if self.min_type != min_keys.VOLUME or self.dataset is None:
+        if self.dataset is None or not self.is_volume:
             raise TypeError("Use ds.volume(name) or ds.mesh(name) to edit a named object")
         return self.dataset._named_object(name, volume=True)
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         return self._editing.read_grid(channel)
 
-    def __init__(self, kind: min_keys, obj=None, *, dataset=None):
-        self.min_type = kind
+    def __init__(self, obj=None, *, dataset=None, name: str | None = None, volume: bool = False):
+        # A lazy selector follows a local slot. A bound handle follows databpy identity.
         self.dataset = dataset
-        if dataset is None:
-            super().__init__(obj)
-        elif kind == min_keys.CHANNELS:
-            # Named handles follow the linked databpy identity through renames.
-            BlenderObject.__init__(self, obj)
-        else:
-            # Dataset handles can exist before their Blender child is created.
-            BlenderObject.__init__(self, dataset._child_object(self.min_type))
+        self._selector = name
+        self._volume_on_create = volume
+        BlenderObject.__init__(self, obj)
 
     @property
     def exists(self) -> bool:
-        if self.min_type == min_keys.CHANNELS:
-            try:
-                self.object
-            except (LinkedObjectError, ReferenceError):
-                return False
-            return True
-        return self.dataset is None or self.dataset._child_object(self.min_type) is not None
+        if self._selector is not None:
+            return self.dataset.objects.find(self._selector) is not None
+        try:
+            self.object
+        except (LinkedObjectError, ReferenceError):
+            return False
+        return True
 
     @MiNObject.object.getter  # type: ignore[attr-defined]  # Retain databpy’s setter.
     def object(self) -> bpy.types.Object:
         if self.dataset is None:
             return super().object
-        if self.min_type == min_keys.CHANNELS:
+        if self._selector is None:
             child = super().object
             holder = self.dataset.holder
-            if holder is None or child.parent != holder.object or channel_kind(child) is None:
+            if holder is None or child.parent != holder.object or local_name(child) is None:
                 raise ReferenceError("This object is no longer a multichannel child of the dataset")
             return child
-        child = self.dataset._child_object(self.min_type)
+        child = self.dataset.objects.find(self._selector)
         if child is None:
-            raise RuntimeError(f"This dataset has no {self.min_type.name.lower()} representation")
+            raise RuntimeError(f"This dataset has no {self._selector} representation")
         if get_uuid(child) != self.uuid:
-            # Adopt the current child's databpy identity, including after replacement.
             BlenderObject.__init__(self, child)
         return child
+
+    @property
+    def local_name(self) -> str:
+        """The modifier key used by the dataset, independent of the object display name."""
+        if self._selector is not None:
+            return self._selector
+        name = local_name(self.object)
+        if name is None:
+            raise ReferenceError("Object has no managed channel modifier")
+        return name
 
     @property
     def material(self) -> bpy.types.Material:
@@ -172,11 +191,13 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
     @property
     def is_volume(self) -> bool:
         """Use the Blender object type for an existing tree, including after replacement."""
-        return self.object.type == "VOLUME" if self.exists else self.min_type == min_keys.VOLUME
+        return self.object.type == "VOLUME" if self.exists else self._volume_on_create
 
     def gn_frame(self):
-        label = self.min_type.name.title()
-        return channel_frame(self.node_tree, f"[{label} Frame]", label, recipes.frame_color(self.min_type))
+        bundle = self.node_tree.nodes.get("Channel Bundle")
+        if bundle and bundle.parent:
+            return bundle.parent
+        return channel_frame(self.node_tree, "[Multichannel Frame]", self.local_name, (0.48, 0.55, 0.56))
 
     def set_holder(self, holder):
         for node in self.node_group.nodes:
@@ -198,21 +219,29 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
                 shaders.ensure_capacity(mat.node_tree, count)
 
     def init_obj(self, *, name: str | None = None, volume: bool = False):
-        if self.min_type == min_keys.VOLUME or volume:
+        if self._selector is not None:
+            name, volume = self._selector, self._volume_on_create
+        if name is None:
+            raise ReferenceError("This named object no longer belongs to the dataset")
+        label = modifier_name(name)
+        if volume:
             bpy.ops.object.volume_add(align='WORLD', location=(0, 0, 0), scale=(1, 1, 1))
         else:
             bpy.ops.mesh.primitive_cube_add()
         obj = bpy.context.view_layer.objects.active
-        role = self.min_type.name.lower()
-        obj.name = name if name is not None else role
+        obj.name = name
         if self.dataset is not None and self.dataset.holder is not None:
             obj.parent = self.dataset.holder.object
-        self.object = obj
+        # The databpy setter would copy a previous occupant’s UUID onto this child.
+        BlenderObject.__init__(self, obj)
         node_group = bpy.data.node_groups.new(obj.name, 'GeometryNodeTree')
         bpy.ops.object.modifier_add(type='NODES')
         obj.modifiers[-1].node_group = node_group
-        obj.modifiers[-1].name = f"[Microscopy Nodes {role}]"
-        geometry.initialize(node_group, self.gn_frame())
+        obj.modifiers[-1].name = label
+        frame = channel_frame(node_group, "[Multichannel Frame]", name, (0.48, 0.55, 0.56))
+        geometry.initialize(node_group, frame)
+        if self.dataset is not None and self.dataset.holder is not None:
+            self.set_holder(self.dataset.holder.object)
         for dim in range(3):
             obj.lock_location[dim] = True
             obj.lock_rotation[dim] = True
@@ -228,10 +257,8 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
             mat.use_nodes = True
             tree = mat.node_tree
             tree.nodes.clear()
-            label = self.min_type.name.title()
-            frame = channel_frame(tree, f"[{label} Shader Frame]", label, recipes.frame_color(self.min_type))
+            frame = channel_frame(tree, "[Multichannel Shader Frame]", self.local_name, (0.48, 0.55, 0.56))
             shaders.initialize(tree, frame, count=count, volume=self.is_volume)
-            recipes.configure_material(mat, self.min_type)
         set_material = self.node_group.nodes.get("Set Material")
         if set_material is not None and set_material.inputs.get("Material").default_value is None:
             set_material.inputs.get("Material").default_value = mat
@@ -311,8 +338,7 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
 
     def material_name(self):
         owner = self.object.parent or self.object
-        label = self.object.name if self.min_type == min_keys.CHANNELS else self.min_type.name.lower()
-        return f"{owner.name} {label}"
+        return f"{owner.name} {self.local_name}"
 
     def create_import(self, ch, *, mesh=False):
         return geometry.create_import(self.node_tree, self.gn_frame(), name=ch.name,
@@ -324,14 +350,14 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
 
     @overload
     def add_channel(self: MultiChannelObject[VolumeChannel], name: str, *, grid: FloatSocketGrid,
-                    shader: VolumeShader | None = None, _defaults: recipes._BranchDefaults | None = None) -> VolumeChannel: ...
+                    shader: VolumeShader | None = None, _defaults: shaders.BranchDefaults | None = None) -> VolumeChannel: ...
 
     @overload
     def add_channel(self: MultiChannelObject[MeshChannel], name: str, *, mesh: GeometrySocket,
-                    shader: MeshShader | None = None, _defaults: recipes._BranchDefaults | None = None) -> MeshChannel: ...
+                    shader: MeshShader | None = None, _defaults: shaders.BranchDefaults | None = None) -> MeshChannel: ...
 
     def add_channel(self, name: str, *, grid: FloatSocketGrid | None = None, mesh: GeometrySocket | None = None,
-                    shader: VolumeShader | MeshShader | None = None, _defaults: recipes._BranchDefaults | None = None) -> VolumeChannel | MeshChannel:
+                    shader: VolumeShader | MeshShader | None = None, _defaults: shaders.BranchDefaults | None = None) -> VolumeChannel | MeshChannel:
         """Connect a grid or mesh to the bundle and add its shader to the shared material."""
         socket = self._channel_socket(grid, mesh, shader)
         return self._add_channel(name, socket, shader, _defaults)
@@ -383,7 +409,7 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
 
     def _add_channel(self, name: str, socket: bpy.types.NodeSocket | None,
                      shader: VolumeShader | MeshShader | None = None,
-                     defaults: recipes._BranchDefaults | None = None) -> _ChannelT:
+                     defaults: shaders.BranchDefaults | None = None) -> _ChannelT:
         """Create a bundle input and shader. Only the GUI passes an unlinked input."""
         if defaults is None and self.dataset is not None:
             self._editing  # Require an active edit for script-created channels.
@@ -393,73 +419,13 @@ class MultiChannelObject(MiNObject, Generic[_ChannelT]):
         name = unique_channel_name(validate_channel_name(name), bundle)
         tree = self.add_material().node_tree
         volume = self.is_volume
-        if defaults is None:
-            inputs = tree.nodes["Add Shaders"].inputs
-            slot = next((i for i, inp in enumerate(inputs) if not inp.is_linked), len(inputs))
-            identifier = "out_" + uuid4().hex[:12]
-        else:
-            identifier, slot = defaults.identifier, defaults.slot
-
         target = geometry.add_bundle_input(self.node_tree, name, socket, grid=volume)
-        frame = shaders.branch_frame(tree, identifier=identifier, name=target.name,
-                                     bundle_socket=target.identifier)
         if shader is None:
             shader = VolumeShader() if volume else MeshShader()
         if shader.colormap is None:
             shader = replace(shader, colormap=default_colormap(len(bundle)))
-        if isinstance(shader, VolumeShader):
-            branch = shaders.volume_branch(
-                frame, name=target.name, identifier=identifier, slot=slot, style=shader,
-                low=defaults.low if defaults else 0., high=defaults.high if defaults else 1.,
-                histogram=defaults.histogram if defaults else None,
-            )
-        else:
-            branch = shaders.mesh_branch(
-                frame, name=target.name, identifier=identifier, slot=slot, style=shader,
-                label_count=defaults.label_count if defaults else None,
-            )
-        shaders.connect_branch(branch, slot)
+        shaders.add_branch(tree, target, shader, defaults)
         return self.bundle[target.name]
-
-    def update_channel_bundle_name(self, ch, name):
-        combine = self.node_group.nodes["Channel Bundle"]
-        socket = self.channel_bundle_input(ch)
-        if socket is None:
-            return
-        item = next(item for item in combine.bundle_items if item.name == socket.name)
-        item.name = name.replace("-", "_")
-        # Migrate legacy name-based bindings on the first successful rename.
-        node = self.import_node(ch)
-        node["_MiN_source_id"] = ch.identifier
-        node["_MiN_bundle_socket"] = socket.identifier
-
-    def slice_cube_target(self, ch):
-        anchor = self.node_group.nodes.get(f"SLICE_OUTPUT_{ch.identifier}")
-        if anchor is not None:
-            return anchor.inputs[0]
-        mesher = self.node_group.nodes.get(f"GRID_TO_MESH_{ch.identifier}")
-        if mesher is not None:
-            return mesher.inputs.get("Grid")
-        return self.channel_bundle_input(ch)
-
-    def set_parent_and_slicer(self, parent, slice_cube, ch, geometry_mode):
-        self.object.parent = parent
-        self.object.matrix_parent_inverse.identity()
-        self.configure_geometry_slicing(ch, slice_cube, geometry_mode)
-
-        for mat in self.object.data.materials:
-            if mat is None or not mat.use_nodes:
-                continue
-            if geometry_mode:
-                remove_slicing(mat.node_tree)
-            else:
-                insert_slicing(mat.node_tree, slice_cube)
-
-    def configure_geometry_slicing(self, ch, slice_cube, enabled):
-        node = self.import_node(ch)
-        if node is None or ("_MiN_source_id" in node and "_MiN_bundle_socket" not in node):
-            return
-        geometry.configure_slicing(node, ch.identifier, self.slice_cube_target(ch), slice_cube, enabled)
 
     def channel_bundle_input(self, ch):
         channel_bundle = self.node_group.nodes.get("Channel Bundle")

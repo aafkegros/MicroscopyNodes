@@ -10,16 +10,14 @@ class MIN_OT_Add_Empty_Channel(Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        from ...blender_objects.factories import MinObjectFactory
-        from ...blender_objects.multichannel import channel_kind
+        from ...blender_objects.multichannel import MultiChannelObject, local_name
 
         obj = context.object
-        object_type = channel_kind(obj) if obj is not None else None
-        if object_type is None:
+        if obj is None or local_name(obj) is None:
             self.report({"ERROR"}, "Select a Microscopy Nodes channel object")
             return {"CANCELLED"}
 
-        min_object = MinObjectFactory(object_type, obj=obj)
+        min_object = MultiChannelObject(obj)
         material = min_object.add_material()
         if not material.node_tree or material.node_tree.nodes.get("Add Shaders") is None:
             self.report({"ERROR"}, "This material has no managed Add Shaders node")

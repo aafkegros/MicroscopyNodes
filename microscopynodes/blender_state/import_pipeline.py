@@ -140,13 +140,13 @@ def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | Ch
         check_units(dataset, channel.source)
         if not (channel.viz.volume or channel.viz.surface or channel.viz.labelmask):
             raise ValueError("Select a representation for the new channel")
-        primary = next(obj for obj in representations if getattr(channel.viz, obj.min_type.name.lower()))
-        kind = primary.min_type.name.lower()
+        primary = next(obj for obj in representations if getattr(channel.viz, obj.local_name))
+        kind = primary.local_name
         ix = (len(primary.bundle) if primary.exists else 0) + sum(getattr(ch.viz, kind) for ch in incoming)
         channel = channel.model_copy(update={"viz": channel.viz.for_channel(ix, channel.source.name)})
         used = output_names.copy()
         for obj in representations:
-            if obj.exists and getattr(channel.viz, obj.min_type.name.lower()):
+            if obj.exists and getattr(channel.viz, obj.local_name):
                 used.update(obj.bundle)
         # Keep equal source and output labels aligned when both need a suffix.
         if channel.name == channel.source.name:

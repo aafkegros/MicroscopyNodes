@@ -3,7 +3,6 @@ os.environ["MIN_TEST"] = "1"
 import bpy
 
 from microscopynodes.file_to_array import *
-from microscopynodes.handle_blender_structs.min_keys import min_keys
 import microscopynodes
 from microscopynodes.blender_state import Dataset, Scene
 from microscopynodes.ui.preferences import addon_preferences
@@ -113,9 +112,9 @@ def check_channels(dataset_model, test_render=True):
 
     toggled = []
     for ch in dataset_model.channels:
-        for min_type in [min_keys.SURFACE, min_keys.VOLUME, min_keys.LABELMASK]:
-            if getattr(ch.viz, min_type.name.lower(), False):
-                ch_obj = getattr(dataset, min_type.name.lower())
+        for min_type in ["surface", "volume", "labelmask"]:
+            if getattr(ch.viz, min_type, False):
+                ch_obj = getattr(dataset, min_type)
                 if ch_obj is None:
                     raise ValueError(f"{min_type} not in dataset, while setting is True")
                 source = ch_obj.bundle[ch.name].source

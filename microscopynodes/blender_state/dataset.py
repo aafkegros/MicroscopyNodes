@@ -8,7 +8,7 @@ from ..blender_objects import recipes
 from ..blender_objects.channels import MeshChannel, VolumeChannel
 from ..blender_objects.factories import MinObjectFactory
 from ..blender_objects.holder import Holder
-from ..blender_objects.multichannel import MultiChannelObject, channel_kind
+from ..blender_objects.multichannel import MultiChannelObject, local_name, modifier_name
 from ..data_model import CacheOption, ChannelModel, ChannelVizModel, SourceModel, FilePath
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
@@ -18,42 +18,45 @@ from .sources import ImportedSource, Sources
 
 
 class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]):
-    """Live collection of managed holder children, keyed by their Blender names."""
+    """Resolve current holder children by dataset-local modifier name."""
 
     def __init__(self, dataset: "Dataset"):
         self.dataset = dataset
 
-    def _children(self):
-        if self.dataset.holder is None:
-            return
-        for child in self.dataset.holder.object.children:
-            kind = channel_kind(child)
-            if kind is not None:
-                yield child, kind
+    def _children(self) -> dict[str, bpy.types.Object]:
+        children: dict[str, bpy.types.Object] = {}
+        if self.dataset.holder is not None:
+            for child in self.dataset.holder.object.children:
+                name = local_name(child)
+                if name is None:
+                    continue
+                if name in children:
+                    raise ValueError(f"Duplicate dataset-local name {name!r} on {children[name].name!r} "
+                                     f"and {child.name!r}. Rename one Microscopy Nodes modifier.")
+                children[name] = child
+        return children
+
+    def find(self, name: str) -> bpy.types.Object | None:
+        return self._children().get(name)
 
     def __iter__(self) -> Iterator[str]:
         # Keep the original volume, surface, label order for shared source lookup.
-        children = sorted(self._children(), key=lambda item: item[1].value)
-        return (obj.name for obj, _ in children)
+        children = self._children()
+        for name in recipes.DEFAULT_NAMES:
+            if name in children:
+                yield name
+        yield from (name for name in children if name not in recipes.DEFAULT_NAMES)
 
     def __len__(self) -> int:
-        return sum(1 for _ in self._children())
+        return len(self._children())
 
     def __getitem__(self, name: str) -> MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]:
-        holder = self.dataset.holder
-        child = bpy.data.objects.get(name)
-        if holder is None or child is None or child.parent != holder.object:
+        child = self.find(name)
+        if child is None:
             raise KeyError(name)
-        kind = channel_kind(child)
-        if kind is None:
-            raise KeyError(name)
-        if kind != min_keys.CHANNELS:
-            default = getattr(self.dataset, kind.name.lower())
-            if default.object == child:
-                return default
-        # A Blender duplicate can carry the same modifier name as a default.
-        # Resolve this exact child instead of redirecting to its sibling.
-        return MultiChannelObject(min_keys.CHANNELS, obj=child, dataset=self.dataset)
+        if name in recipes.DEFAULT_NAMES:
+            return getattr(self.dataset, name)
+        return MultiChannelObject(child, dataset=self.dataset)
 
 
 class Dataset:
@@ -105,7 +108,7 @@ class Dataset:
         if self.holder is not None:
             for child in self.holder.object.children:
                 modifier = get_min_gn(child)
-                if modifier and kind.name.lower() in modifier.name.lower():
+                if modifier and local_name(child) is None and kind.name.lower() in modifier.name.lower():
                     return child
         return None
 
@@ -127,8 +130,8 @@ class Dataset:
         return Sources(self)
 
     @cached_property
-    def objects(self) -> Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]:
-        """Managed volume and mesh objects under this holder, keyed by current Blender name."""
+    def objects(self) -> _Objects:
+        """Live volume and mesh objects keyed by the name in each managed modifier."""
         return _Objects(self)
 
     def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject[MeshChannel]]:
@@ -139,16 +142,14 @@ class Dataset:
     def _named_object(self, name: str, *, volume: bool):
         from .import_pipeline import _preserve_selection
 
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("A multichannel object needs a name")
+        modifier_name(name)
         if self.holder is None:
             raise RuntimeError("The dataset has no Blender holder")
-        obj = self.objects.get(name)
+        obj = getattr(self, name) if name in recipes.DEFAULT_NAMES else self.objects.get(name)
         if obj is None:
             with _preserve_selection(bpy.context):
-                obj = MultiChannelObject(min_keys.CHANNELS, dataset=self)
+                obj = MultiChannelObject(dataset=self)
                 obj.init_obj(name=name, volume=volume)
-                obj.set_holder(self.holder.object)
         elif obj.is_volume != volume:
             expected = "volume" if volume else "mesh"
             raise TypeError(f"Object {name!r} is not a {expected}")
@@ -158,20 +159,15 @@ class Dataset:
     # Cache only the Python handles. Each resolves its current Blender child on access.
     @cached_property
     def volume(self) -> MultiChannelObject[VolumeChannel]:
-        return MultiChannelObject(min_keys.VOLUME, dataset=self)
+        return MultiChannelObject(dataset=self, name="volume", volume=True)
 
     @cached_property
     def surface(self) -> MultiChannelObject[MeshChannel]:
-        return MultiChannelObject(min_keys.SURFACE, dataset=self)
+        return MultiChannelObject(dataset=self, name="surface")
 
     @cached_property
     def labelmask(self) -> MultiChannelObject[MeshChannel]:
-        return MultiChannelObject(min_keys.LABELMASK, dataset=self)
-
-    def _create_representation(self, kind):
-        obj = MinObjectFactory(kind)
-        obj.object.parent = self.holder.object
-        obj.set_holder(self.holder.object)
+        return MultiChannelObject(dataset=self, name="labelmask")
 
     def _extend_placement(self, model):
         bounds = self.holder.extended_bounds(model)
@@ -285,19 +281,19 @@ class Dataset:
         cube = self.slicecube
         for obj in objects:
             initialize = not obj.exists
-            selected = [(item, viz) for item, viz in channels if getattr(viz, obj.min_type.name.lower())]
+            selected = [(item, viz) for item, viz in channels if getattr(viz, obj.local_name)]
             if not selected and (append or initialize):
                 continue
             if initialize:
-                self._create_representation(obj.min_type)
+                obj.init_obj()
             recipes.add_channels(obj, dataset_model, selected, slice_cube_mode, self.holder,
                                  cube.object if cube else None, append=append,
                                  update_settings=update_settings, initialize=initialize)
 
         if not append:
-            for obj in self.objects.values():
-                if channel_kind(obj.object) == min_keys.CHANNELS:
-                    recipes.refresh_imports(obj, dataset_model, self.holder, enabled=set())
+            for name, obj in self.objects.items():
+                if name not in recipes.DEFAULT_NAMES:
+                    recipes.refresh_imports(obj, dataset_model, self.holder)
 
         if stream is not None:
             stream.attach(self)
@@ -352,5 +348,5 @@ class Dataset:
                 if not obj.exists:
                     continue
                 for ch, viz in channels:
-                    if getattr(viz, obj.min_type.name.lower()):
-                        obj.set_parent_and_slicer(self.holder.object, slicecube.object, ch, geometry_mode)
+                    if getattr(viz, obj.local_name):
+                        recipes.set_parent_and_slicer(obj, self.holder.object, slicecube.object, ch, geometry_mode)

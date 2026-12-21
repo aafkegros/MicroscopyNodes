@@ -1,5 +1,9 @@
 """Build shader branches in live Blender material trees using nodebpy."""
+from dataclasses import dataclass
+from uuid import uuid4
+
 import bpy
+from numpy.typing import ArrayLike
 from nodebpy import TreeBuilder, shader as s
 from nodebpy.builder import ShaderSocket
 from nodebpy.types import InputFloat
@@ -9,6 +13,17 @@ from ...blender_objects.colormap import configure_label_colors
 from ...data_model import MeshShader, VolumeShader
 from . import AddShaders, FilterGeometryByAttribute, RemapObjectID, mesh_shader, volume_shader
 from .histogram import draw_histogram
+
+
+@dataclass(frozen=True)
+class BranchDefaults:
+    """One-time shader inputs from the prepared data and the requested layout."""
+    identifier: str
+    slot: int
+    low: float = 0.
+    high: float = 1.
+    histogram: ArrayLike | None = None
+    label_count: int | None = None
 
 
 def initialize(tree: bpy.types.ShaderNodeTree, frame: bpy.types.NodeFrame, *, count: int, volume: bool):
@@ -124,3 +139,25 @@ def mesh_branch(frame: bpy.types.NodeFrame, *, name: str, identifier: str, slot:
     _place(nodes.principled.node, frame, f"[{identifier}] principled", (240, y))
     _place(filtered.node, frame, f"[filter_geometry_by_attribute_{identifier}]", (680, y - 65))
     return filtered.o.shader
+
+
+def add_branch(tree: bpy.types.ShaderNodeTree, target: bpy.types.NodeSocket,
+               style: VolumeShader | MeshShader, defaults: BranchDefaults | None) -> None:
+    """Connect the shader for a live bundle input, retaining existing slot assignments."""
+    if defaults is None:
+        inputs = tree.nodes["Add Shaders"].inputs
+        slot = next((i for i, inp in enumerate(inputs) if not inp.is_linked), len(inputs))
+        defaults = BranchDefaults("out_" + uuid4().hex[:12], slot)
+    frame = branch_frame(tree, identifier=defaults.identifier, name=target.name,
+                         bundle_socket=target.identifier)
+    if isinstance(style, VolumeShader):
+        shader = volume_branch(
+            frame, name=target.name, identifier=defaults.identifier, slot=defaults.slot, style=style,
+            low=defaults.low, high=defaults.high, histogram=defaults.histogram,
+        )
+    else:
+        shader = mesh_branch(
+            frame, name=target.name, identifier=defaults.identifier, slot=defaults.slot, style=style,
+            label_count=defaults.label_count,
+        )
+    connect_branch(shader, defaults.slot)
