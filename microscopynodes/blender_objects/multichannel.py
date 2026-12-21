@@ -50,7 +50,7 @@ def modifier_name(name: str) -> str:
 
 
 def local_name(obj: bpy.types.Object) -> str | None:
-    """Read the exact key from a managed child. Older named trees shared one modifier name."""
+    """Read the dataset-local key from a managed child's modifier."""
     modifier = get_min_gn(obj)
     if modifier is None or modifier.type != "NODES" or modifier.node_group is None:
         return None
@@ -60,8 +60,6 @@ def local_name(obj: bpy.types.Object) -> str | None:
     name = label[len(_PREFIX):-1]
     if name in {"holder", "slicecube", "axes"} and "Channel Bundle" not in modifier.node_group.nodes:
         return None
-    if name == "channels" and "[Channels Frame]" in modifier.node_group.nodes:
-        return obj.name
     return name or None
 
 

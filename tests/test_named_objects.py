@@ -202,16 +202,16 @@ def test_default_handles_are_local_aliases(sources, key):
         assert new.object != first and not new.bundle
 
 
-def test_legacy_named_object_and_helper_names(sources):
+def test_modifier_keys_are_independent_of_object_and_frame_names(sources):
     ds = micn.Dataset()
     cube = ds.slicecube.object
     axes = ds.axes.object
-    with ds.mesh("Legacy") as old:
-        old.gn_mod.name = "[Microscopy Nodes channels]"
-        old.gn_frame().name = "[Channels Frame]"
+    with ds.mesh("channels") as obj:
+        obj.object.name = "Display name"
+        obj.gn_frame().name = "[Channels Frame]"
     attached = micn.Dataset.from_holder(ds.holder.object)
-    assert attached.objects["Legacy"].object == old.object
-    for name in ("channels", "slicecube", "Axes detail", "surface detail"):
+    assert attached.objects["channels"].object == obj.object
+    for name in ("slicecube", "Axes detail", "surface detail"):
         with attached.mesh(name) as mesh:
             assert attached.objects[name].object == mesh.object
     assert attached.slicecube.object == cube and attached.axes.object == axes

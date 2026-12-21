@@ -83,7 +83,7 @@ The internal helpers work with Blender trees, frames and nodebpy sockets. Defaul
 
 [MultiChannelObject](../../microscopynodes/blender_objects/multichannel.py) wraps a holder child selected by its existing modifier name. The dataset keeps three lazy default handles. Each resolves the current Blender object on access. The live object type determines whether to accept grid or mesh channels. Python type hints distinguish `MultiChannelObject[VolumeChannel]` from `MultiChannelObject[MeshChannel]`.
 
-All multichannel objects share `min_keys.MULTICHANNEL`. The [live mapping](../../microscopynodes/blender_state/dataset.py) reads the dataset-local name from each child’s modifier, for example `[Microscopy Nodes Annotations]`. The same key may occur under different holders. Duplicate keys under one holder raise an error. For old trees with the generic `[Microscopy Nodes channels]` modifier and the original `[Channels Frame]`, lookup falls back to the object name until the modifier is renamed.
+All multichannel objects share `min_keys.MULTICHANNEL`. The [live mapping](../../microscopynodes/blender_state/dataset.py) reads the dataset-local name from each child’s modifier, for example `[Microscopy Nodes Annotations]`. The same key may occur under different holders. Duplicate keys under one holder raise an error.
 
 The local names `volume`, `surface` and `labelmask` select the default recipes for loaders and GUI updates. The lazy handles resolve those same names when used in scripts. `ds.mesh("surface")` and `ds.surface()` yield the same wrapper. A modifier rename moves a graph to its new key and leaves the old slot available. A Blender object rename alone has no effect on a modifier key.
 
