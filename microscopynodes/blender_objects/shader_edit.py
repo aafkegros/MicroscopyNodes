@@ -91,6 +91,8 @@ def edit_shader(editor):
     try:
         with TreeBuilder.shader(tree, arrange=None, split_inputs=False):
             yield editor
+        if editor._branch.frame != frame:
+            raise ReferenceError("The shader branch was replaced during editing")
         for node in set(tree.nodes) - existing:
             if node.parent is None:
                 node.parent = frame

@@ -1,11 +1,10 @@
 """Live views of Blender bundle inputs. No source model is required."""
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 import bpy
 from nodebpy.builder import FloatSocketGrid, GeometrySocket, Socket
 
-from ..handle_blender_structs.node_handling import modifier_input
+from ..handle_blender_structs.node_handling import get_min_gn, modifier_input
 from .channel_inputs import (
     ChannelInput, ChannelInputs, expose_input, input_panel, is_animated, managed_input, remove_input,
 )
@@ -64,18 +63,37 @@ def set_included(obj, node, value):
         setattr(owner, prop, value)
 
 
-@dataclass
 class _Channel:
-    _representation: "_objects.multichannel.MultiChannelObject"
-    _socket_id: str
+    """One bundle socket. A lazy object selector can outlive this particular channel."""
+
+    def __init__(self, representation: "_objects.multichannel.MultiChannelObject", socket: bpy.types.NodeSocket):
+        self._owner = representation
+        self._key = representation.local_name
+        self._object_id = representation.object.session_uid
+        self._tree_id = socket.id_data.session_uid
+        self._bundle_id = socket.node.as_pointer()
+        self._socket_id = socket.identifier
 
     @property
-    def _input(self):
-        bundle = self._representation.node_tree.nodes["Channel Bundle"]
+    def _input(self) -> bpy.types.NodeSocket:
+        # Socket identifiers are local to the bundle and can repeat in another graph.
+        obj = self._owner.dataset.objects._find(self._key)
+        if obj is None or obj.session_uid != self._object_id:
+            raise ReferenceError(f"The original {self._key!r} object was removed, renamed or replaced")
+        tree = get_min_gn(obj).node_group
+        bundle = tree.nodes.get("Channel Bundle")
+        if tree.session_uid != self._tree_id or bundle is None or bundle.as_pointer() != self._bundle_id:
+            raise ReferenceError(f"The channel bundle on {self._key!r} was removed or replaced")
         for socket in bundle.inputs:
             if socket.identifier == self._socket_id:
                 return socket
         raise ReferenceError("The bundle entry was removed")
+
+    @property
+    def _representation(self):
+        # Also validate operations on retained input and shader handles.
+        self._input
+        return self._owner
 
     @property
     def name(self) -> str:
@@ -83,6 +101,7 @@ class _Channel:
 
     @property
     def identifier(self) -> str:
+        """Object UUID and bundle socket ID. Reacquire the channel after replacing its graph."""
         return f"{self._representation.uuid}:{self._socket_id}"
 
     @property
@@ -106,10 +125,9 @@ class _Channel:
     @property
     def _raw_import(self) -> bpy.types.Node | None:
         """Managed source node, if this output has one."""
-        tree = self._representation.node_tree
-        bundle = tree.nodes["Channel Bundle"]
         socket = self._input
-        for node in self._representation._import_nodes():
+        bundle = socket.node
+        for node in self._owner._import_nodes():
             if associated_input(bundle, node) == socket:
                 return node
         # Without an association, follow only direct links and reroutes.
@@ -117,7 +135,7 @@ class _Channel:
         while socket.is_linked:
             node = socket.links[0].from_node
             if node.type != "REROUTE":
-                return node if node in self._representation._import_nodes() else None
+                return node if node in self._owner._import_nodes() else None
             if node in seen:
                 break
             seen.add(node)
@@ -127,8 +145,8 @@ class _Channel:
     @property
     def _branch(self):
         # Resolve the current link rather than caching a slot or material.
-        self._input
-        materials = self._representation.object.data.materials
+        target = self._input
+        materials = self._owner.object.data.materials
         if not materials or not materials[0] or not materials[0].node_tree:
             return None
         add = materials[0].node_tree.nodes.get("Add Shaders")
@@ -146,9 +164,9 @@ class _Channel:
                 return index, link, frame
             if key is None:
                 # Legacy frames used the same channel suffix as the bundle mapping.
-                combine = self._input.node
+                combine = target.node
                 suffix = frame.name.removeprefix("[frame_").removesuffix("]")
-                if combine.get("channel_" + suffix) == self.name:
+                if combine.get("channel_" + suffix) == target.name:
                     return index, link, frame
         return None
 
@@ -175,7 +193,7 @@ class _Channel:
         node = self._raw_import
         if node is None:
             return None
-        control = inclusion_control(self._representation.gn_mod, node)
+        control = inclusion_control(self._owner.gn_mod, node)
         return bool(getattr(*control)) if control else None
 
     @property

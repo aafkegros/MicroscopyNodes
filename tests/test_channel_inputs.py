@@ -154,17 +154,12 @@ def test_derived_mesh_inputs_follow_bundle_order(sources):
     assert second.inputs["X count"].identifier == count.identifier
 
 
-def test_legacy_threshold_is_read_in_place(sources):
-    from microscopynodes.handle_blender_structs.node_handling import new_socket, group_input_output_for_socket
-
+def test_legacy_threshold_is_read_in_place(sources, legacy_input):
     ds = micn.Dataset()
-    source = ds.add_channel(micn.SourceModel.from_file(sources[0], name="DNA"), viz=micn.ChannelVizModel(surface=True))
+    ds.add_channel(micn.SourceModel.from_file(sources[0], name="DNA"), viz=micn.ChannelVizModel(surface=True))
     channel = ds.surface.bundle["DNA"]
     channel.remove_input("Threshold")
-    tree = ds.surface.node_tree
-    socket = new_socket(tree, source, "NodeSocketFloat", "THRESHOLD")
-    tree.links.new(group_input_output_for_socket(tree.nodes["Group Input"], socket),
-                   channel.mesh.node.inputs["Threshold"])
+    socket = legacy_input(channel.import_node.node, "THRESHOLD", channel.mesh.node.inputs["Threshold"])
     channel.inputs["Threshold"].value = .55
     attached = micn.Dataset.from_holder(ds.holder.object).surface.bundle["DNA"]
     assert attached.input_panel is None

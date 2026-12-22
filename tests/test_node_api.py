@@ -241,3 +241,9 @@ def test_default_volume_branch_and_slicing(sources):
     assert insert_slicing(tree, ds.slicecube.object) == slicer
     remove_slicing(tree)
     assert output.links[0].from_node == combined
+    output.node.name = "Custom output"
+    assert insert_slicing(tree, ds.slicecube.object) is not None
+    remove_slicing(tree)
+    tree.links.remove(output.links[0])
+    assert insert_slicing(tree, ds.slicecube.object) is None
+    assert not output.is_linked

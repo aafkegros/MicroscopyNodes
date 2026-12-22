@@ -52,6 +52,8 @@ for name, output in ds.volume.bundle.items():
 
 Each attachment reads Blender’s current children, bundle inputs and shader links. It works without the source file and leaves streaming alone. Reattach after opening another Blender file.
 
+The `bundle` mapping follows Blender edits. A channel you take from it stays tied to its original object, graph and socket. You can rename the object in the Outliner, rename the channel or use `replace_channel()` to rewire it. If you change the modifier key, delete the socket or replace the graph, saved channel, shader and input handles raise `ReferenceError` on use. Look up the channel again at its current path, for example `ds.objects["Archive"].bundle["DNA"]`.
+
 Each object exposes typed import nodes in `obj.sources`. The current node label selects a specific Blender instance, even when another tree shares its data. Read `source.path`, `source.channel_index` and `source.node.label` from that instance. A derived output can have no single source. Keep the input model yourself if you need the original arrays, calibration or visualization defaults.
 
 ```python

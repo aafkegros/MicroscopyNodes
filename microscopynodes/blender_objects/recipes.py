@@ -8,11 +8,12 @@ import bpy
 from nodebpy.builder import FloatSocketGrid
 
 from ..blender_state.sources import source_id
-from ..handle_blender_structs.node_handling import get_socket, insert_slicing, remove_slicing, set_name_socket
+from ..handle_blender_structs.node_handling import insert_slicing, remove_slicing
 from ..nodes.geometry import builders as geometry
 from ..nodes.shader.builders import BranchDefaults
 from ..nodes.shader.histogram import update_histogram
 from ..ui.preferences import addon_preferences
+from .channel_inputs import update_legacy_inputs
 from .channels import associated_input, set_included
 
 if TYPE_CHECKING:
@@ -76,12 +77,6 @@ def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_m
 
 def update_default_channel(obj: "MultiChannelObject", entry, ch, viz):
     """Refresh existing controls without reconstructing the geometry or shader path."""
-    if obj.local_name == "surface":
-        # Older surface trees exposed four obsolete voxel size inputs.
-        for i in range(4):
-            socket = get_socket(obj.node_group, ch, min_type="VOXEL_SIZE", internal_append=str(i))
-            if socket is not None:
-                obj.node_group.interface.remove(item=socket)
     if not entry._branch:
         return
     branch = entry.shader
@@ -203,26 +198,14 @@ def update_channel_settings(obj: "MultiChannelObject", ch, viz):
     entry = obj.bundle[socket.name]
     if entry._branch:
         entry.shader.frame["_MiN_bundle_socket"] = socket.identifier
-    update_channel_bundle_name(obj, ch, viz.name)
-    for socket in obj.node_group.interface.items_tree:
-        if (isinstance(socket, bpy.types.NodeTreeInterfaceSocket)
-                and f"[{ch.identifier}_" in socket.default_attribute_name):
-            set_name_socket(socket, viz.name.replace("-", "_"))
-
-    update_default_channel(obj, entry, ch, viz)
-
-
-def update_channel_bundle_name(obj, ch, name):
-    combine = obj.node_group.nodes["Channel Bundle"]
-    socket = obj._channel_bundle_input(ch)
-    if socket is None:
-        return
-    item = next(item for item in combine.bundle_items if item.name == socket.name)
-    item.name = name.replace("-", "_")
+    name = viz.name.replace("-", "_")
+    item = next(item for item in socket.node.bundle_items if item.name == socket.name)
+    item.name = name
     # Migrate legacy name-based bindings on the first successful rename.
-    node = obj._import_node(ch)
     node["_MiN_source_id"] = ch.identifier
     node["_MiN_bundle_socket"] = socket.identifier
+    update_legacy_inputs(obj.node_group, ch.identifier, name, surface=obj.local_name == "surface")
+    update_default_channel(obj, entry, ch, viz)
 
 
 def slice_cube_target(obj, ch):

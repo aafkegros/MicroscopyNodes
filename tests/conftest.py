@@ -9,6 +9,20 @@ import gc, time
 microscopynodes._test_register()
 
 @pytest.fixture
+def legacy_input():
+    """Recreate the flat modifier controls written by pre-panel versions."""
+    def connect(node, tag, target):
+        tree = node.id_data
+        socket = tree.interface.new_socket(name=node.label, in_out="INPUT", socket_type=target.bl_idname)
+        socket.default_attribute_name = f"[{node['_MiN_source_id']}_{tag}_]"
+        output = next(s for s in tree.nodes["Group Input"].outputs if s.identifier == socket.identifier)
+        tree.links.new(output, target)
+        return socket
+
+    return connect
+
+
+@pytest.fixture
 def example(sources):
     """Run a standalone Blender example with the checkout import selected."""
     def run(name, *, main=True):

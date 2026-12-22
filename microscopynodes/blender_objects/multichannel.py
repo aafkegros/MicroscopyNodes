@@ -5,7 +5,6 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from os import PathLike
-from types import MappingProxyType
 from typing import Generic, Self, TypeVar, cast, overload
 
 import bpy
@@ -168,15 +167,8 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
 
     @property
     def bundle(self) -> Mapping[str, ChannelT]:
-        """Read the actual bundle, including outputs with no source model."""
-        if not self.exists:
-            return MappingProxyType({})
-        combine = self.node_tree.nodes.get("Channel Bundle")
-        channel = cast(type[ChannelT], VolumeChannel if self.is_volume else MeshChannel)
-        return MappingProxyType({
-            socket.name: channel(self, socket.identifier)
-            for socket in combine.inputs if socket.bl_idname != "NodeSocketVirtual"
-        } if combine else {})
+        """Live channels by name. Saved channels raise ReferenceError if their target disappears."""
+        return _Bundle(self)
 
     def sort_channel_inputs(self) -> None:
         """Match modifier panels to current channel names and bundle order."""
@@ -414,15 +406,15 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         """Create a bundle input and shader. Only the GUI passes an unlinked input."""
         if not name or not name.strip():
             raise ValueError("A channel needs a name")
-        bundle = self.bundle
-        name = unique_channel_name(validate_channel_name(name), bundle)
+        names = set(self.bundle)
+        name = unique_channel_name(validate_channel_name(name), names)
         tree = self._add_material().node_tree
         volume = self.is_volume
         target = geometry.add_bundle_input(self.node_tree, name, socket, grid=volume)
         if shader is None:
             shader = VolumeShader() if volume else MeshShader()
         if shader.colormap is None:
-            shader = replace(shader, colormap=default_colormap(len(bundle)))
+            shader = replace(shader, colormap=default_colormap(len(names)))
         shaders.add_branch(tree, target, shader, defaults)
         return self.bundle[target.name]
 
@@ -430,3 +422,29 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         channel_bundle = self.node_group.nodes.get("Channel Bundle")
         node = self._import_node(ch)
         return associated_input(channel_bundle, node) if node is not None else None
+
+
+class _Bundle(Mapping[str, ChannelT]):
+    """Resolve names on demand and bind each returned channel to its current Blender socket."""
+
+    def __init__(self, obj: MultiChannelObject[ChannelT]):
+        self._obj: MultiChannelObject[ChannelT] = obj
+
+    def _sockets(self) -> Iterator[bpy.types.NodeSocket]:
+        if self._obj.exists:
+            bundle = self._obj.node_tree.nodes.get("Channel Bundle")
+            if bundle is not None:
+                yield from (s for s in bundle.inputs if s.bl_idname != "NodeSocketVirtual")
+
+    def __getitem__(self, name: str) -> ChannelT:
+        for socket in self._sockets():
+            if socket.name == name:
+                channel = cast(type[ChannelT], VolumeChannel if self._obj.is_volume else MeshChannel)
+                return channel(self._obj, socket)
+        raise KeyError(name)
+
+    def __iter__(self) -> Iterator[str]:
+        return (socket.name for socket in self._sockets())
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self._sockets())

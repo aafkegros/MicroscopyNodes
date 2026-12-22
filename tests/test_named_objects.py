@@ -225,14 +225,33 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
     ds = micn.load(model)
     original = ds.volume.object
     name = next(iter(ds.volume.bundle))
-    before = ds.volume.bundle[name].identifier
-    ds.volume.bundle[name].shader.opacity = .29
-    ds.volume.gn_mod.name = "[Microscopy Nodes Archive]"
+    live = ds.volume.bundle
+    saved = live[name]
+    before = saved.identifier
+    branch = saved.shader
+    branch.opacity = .29
+    with pytest.raises(ReferenceError):
+        with branch.edit() as edit:
+            edit.color = edit.color
+            ds.volume.gn_mod.name = "[Microscopy Nodes Archive]"
     assert not ds.volume.exists and ds.objects["Archive"].object == original
+    assert not live
+    with pytest.raises(ReferenceError):
+        _ = saved.name
+    with pytest.raises(ReferenceError):
+        _ = branch.material
     archived = ds.objects["Archive"].bundle[name]
     model.channels[0].viz.opacity = .8
     ds.update(model)
     assert ds.volume.object != original
+    assert live[name].identifier != before
+    with pytest.raises(ReferenceError):
+        branch.opacity = .45
+    with pytest.raises(ReferenceError):
+        saved.visible = False
+    with pytest.raises(ReferenceError):
+        _ = saved.import_node
+    assert live[name].visible and archived.visible
     assert ds.volume.bundle[name].shader.opacity == pytest.approx(.8)
     assert archived.shader.opacity == pytest.approx(.29)
     assert archived.included and archived.import_node.path == ds.volume.bundle[name].import_node.path
@@ -261,3 +280,44 @@ def test_sources_are_individual_tree_instances(sources):
     assert list(live) == ["Signal"]
     second.node_tree.nodes.remove(b.node)
     assert not live and first.sources["DNA"].node == a.node
+
+
+def test_saved_input_cannot_write_to_reused_path(sources):
+    ds = micn.Dataset()
+    with ds.surface() as mesh:
+        cube = g.Cube()
+        entry = mesh.add_channel("Cells", mesh=cube.o.mesh)
+        old = entry.expose_input("Size", cube.i.size)
+    mesh.object.name = "Display name"
+    old.value = (2., 2., 2.)
+    mesh.gn_mod.name = "[Microscopy Nodes Archive]"
+    with pytest.raises(ReferenceError):
+        old.value = (3., 3., 3.)
+    with ds.surface() as new:
+        cube = g.Cube()
+        fresh = new.add_channel("Cells", mesh=cube.o.mesh).expose_input("Size", cube.i.size)
+    assert fresh.identifier == old.identifier
+    with pytest.raises(ReferenceError):
+        old.value = (4., 4., 4.)
+    assert tuple(fresh.value) == (1., 1., 1.)
+    assert tuple(ds.objects["Archive"].bundle["Cells"].inputs["Size"].value) == (2., 2., 2.)
+
+
+def test_bundle_follows_edits_but_channel_stays_on_original_socket(sources):
+    ds = micn.Dataset()
+    live = ds.surface.bundle
+    with ds.surface() as mesh:
+        channel = mesh.add_channel("Cells", mesh=g.Cube().o.mesh)
+        mesh.node_tree.nodes["Channel Bundle"].bundle_items[0].name = "Renamed"
+        assert list(live) == ["Renamed"] and channel.name == "Renamed"
+        mesh.replace_channel("Renamed", mesh=g.Cube().o.mesh)
+        assert channel.mesh.socket == live["Renamed"].mesh.socket
+    mesh.gn_mod.node_group = mesh.node_tree.copy()
+    with pytest.raises(ReferenceError):
+        _ = channel.mesh
+    current = live["Renamed"]
+    bundle = mesh.node_tree.nodes["Channel Bundle"]
+    bundle.bundle_items.remove(bundle.bundle_items[0])
+    with pytest.raises(ReferenceError):
+        _ = current.shader.material
+    assert not live

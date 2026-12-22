@@ -136,7 +136,7 @@ Implemented in [file options](../../microscopynodes/file_to_array/options.py) an
 See the [channel wrappers](../../microscopynodes/blender_objects/channels.py) and [targeted tests](../../tests/test_dataset_state.py).
 
 - `micn.Dataset.from_holder(obj)` validates the holder and wraps its objects without opening files, rebuilding a model or starting streams. Attach again after reopening a scene.
-- `obj.sources` resolves each import instance by its Blender label within a single tree. The dataset has no public source registry. `model.sources` remains a pre-import view of input data. The internal `Dataset._imports()` traversal includes pending and duplicated instances across all managed objects. Shared IDs coordinate existing RAM buffers and calibration only inside the implementation. Only the active edit session holds inputs awaiting preparation. The dataset keeps no source models. A successful edit binds the surviving nodes in one batch, visible to every handle.
+- `obj.sources` resolves each import instance by its Blender label within a single tree. The dataset has no public source registry. `model.sources` remains a pre-import view of input data. The internal `Dataset._imports()` traversal includes pending and duplicated instances across all managed objects. Graph IDs associate default recipes with imports. Each instance owns its calibration and issues its own RAM request. Only the active edit session holds inputs awaiting preparation. The dataset keeps no source models. A successful edit binds the surviving nodes in one batch, visible to every handle.
 - `source.ix` indexes the original array. A dataset-local source ID distinguishes two files that both supply channel zero. Managed import nodes store that ID and a bundle socket identifier. Shader frames carry the source ID. Older graphs can use their existing node names and bundle mappings.
 - Resolve output names and upstream sockets through the bundle. Read visibility from the Include input or its modifier switch and shader slots from links into Add Shaders. For script-created channels, follow direct links and reroutes to a managed import. Leave source association unset through processing nodes. Pass shader configurations explicitly using `ChannelVizModel.volume_shader` or `ChannelVizModel.mesh_shader`.
 - Keep the existing holder properties for file reload, cache, scale, placement and streaming. The single-file GUI rejects mixed-file reloads. Data-only updates preserve styling. Update Settings reapplies panel values to managed controls.
@@ -189,7 +189,7 @@ The local development package includes inline types and the [GUI and Python guid
 
 ## Next steps after the initial implementation
 
-Steps A and B are implemented for Python. The GUI node and subsequent sections describe proposals and measurements.
+Steps A, B and C are implemented for Python. The proposed GUI node, further measurements and custom graph recovery remain separate.
 
 ### A. Share the binding operation
 
@@ -203,7 +203,7 @@ All entry points use the same slot allocation rule. Appends and edits check the 
 
 ### B. Update a single import node
 
-This section describes the current implementation. The [RAM rewrite](ram_rewrite.md) now stores calibration on each import instance. Read `node.affine` for a detached absolute XYZ matrix. Step 6 will switch to node-local edits. The wider GUI editor remains separate.
+This section describes the current implementation. The [RAM rewrite](ram_rewrite.md) now stores calibration on each import instance. Read `node.affine` for a detached absolute XYZ matrix. Use `node.update_affine(matrix)` to change only that instance. The wider GUI editor remains separate.
 
 The [node update functions](../../microscopynodes/blender_state/node_updates.py) accept a live Blender node or the typed import returned by nodebpy. Both microscopy import groups expose the same operations as methods. These operations apply to a bound node, including an import with no bundle entry. A channel resolves `channel.import_node` to a typed nodebpy wrapper when the binding is unambiguous. Use `.node` for the existing Blender node. No wrapper or source snapshot is persisted. Scripts can pass a selected node directly for derived graphs.
 
@@ -225,23 +225,9 @@ Test a shared volume/surface source, a selected node inside a derived graph, a r
 
 ### C. Invalidate stale channel handles
 
-The default `ds.volume` handle selects a path. A channel obtained through it should refer to a particular bundle socket on a particular object. The following reproduces a silent change of target with a single-channel file.
+Implemented in [channel handles](../../microscopynodes/blender_objects/channels.py) and the [live bundle mapping](../../microscopynodes/blender_objects/multichannel.py). A default selector follows its current modifier key. A channel checks that key, the Blender object and node tree session IDs, the bundle node and the socket identifier on access. These checks use only temporary identity information on the Python handle. No new properties are stored in the scene.
 
-```python
-model = micn.DatasetModel.from_file(path)
-ds = micn.load(model)
-name = next(iter(ds.volume.bundle))
-saved = ds.volume.bundle[name]
-saved.shader.opacity = 0.29
-ds.volume.gn_mod.name = "[Microscopy Nodes Archive]"
-model.channels[0].viz.opacity = 0.8
-ds.update(model)  # creates a new volume
-saved.shader.opacity = 0.45
-```
-
-Observed in Blender 5.2.0 LTS. Reading `saved.name` while the path is missing raises `RuntimeError`. After recreation both bundles have an `Item_0` socket. The last line changes the new volume to 0.45 and leaves Archive at 0.29.
-
-Keep lazy default selectors under the proposed contract. On access, verify that the original modifier key still resolves to the same Blender object and bundle socket. Raise `ReferenceError` on a missing or replaced target, including through shader and input handles. Store only the identity needed for this check, with no rename tracking. Reacquire via `ds.objects["Archive"].bundle[name]` or `ds.volume.bundle[name]`. Renaming the Blender object in the Outliner and replacing geometry on the same socket should remain safe. Test the missing path and the reused path separately and verify that neither graph is modified by a stale write.
+The [replacement tests](../../tests/test_named_objects.py) cover missing and reused keys, replacing a node tree, saved shader and input handles, and deleting a socket. Renaming the object in the Outliner, renaming a bundle entry and rewiring its existing socket preserve the handle. Reacquire channels after changing the modifier key or replacing a graph.
 
 ### D. Measure live lookups before optimizing
 

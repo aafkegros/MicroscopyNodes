@@ -106,6 +106,23 @@ class ChannelInput:
         return self.modifier_input.keyframe_insert("value", frame=frame)
 
 
+def _legacy_labels(key):
+    return {f"[{key}_THRESHOLD_]": "Threshold", f"[{key}_SWITCH_]": "Include"}
+
+
+def update_legacy_inputs(tree, key, name, *, surface):
+    """Refresh old flat inputs without creating them in new graphs."""
+    labels = _legacy_labels(key)
+    obsolete = {f"[{key}_VOXEL_SIZE_{i}]" for i in range(4)} if surface else set()
+    interface = tree.interface
+    for item in reversed(list(interface.items_tree)):
+        tag = getattr(item, "default_attribute_name", "")
+        if tag in obsolete:
+            interface.remove(item)
+        elif tag in labels:
+            item.name = name if labels[tag] == "Include" else f"{name} Threshold"
+
+
 def _sockets(channel):
     panel = input_panel(channel)
     if panel is not None:
@@ -118,8 +135,7 @@ def _sockets(channel):
     if node is None or node.get("_MiN_bundle_socket", channel._socket_id) != channel._socket_id:
         return
     from ..blender_state.sources import source_id
-    key = source_id(node)
-    legacy = {f"[{key}_THRESHOLD_]": "Threshold", f"[{key}_SWITCH_]": "Include"}
+    legacy = _legacy_labels(source_id(node))
     for item in channel._representation.node_tree.interface.items_tree:
         name = legacy.get(getattr(item, "default_attribute_name", ""))
         if name and item.parent.index == -1:

@@ -9,7 +9,6 @@ import pytest
 import tifffile
 
 from microscopynodes.blender_state import Dataset, import_pipeline as pipeline, streams
-from microscopynodes.handle_blender_structs.node_handling import get_socket
 from microscopynodes.ui import ops
 from microscopynodes.ui.preferences import addon_preferences
 
@@ -54,8 +53,8 @@ def signature(dataset, model):
         group = obj.node_group
         node = group.nodes["IMPORT_" + ch.identifier]
         assert node.inputs["Holder"].default_value == holder
-        socket = get_socket(group, ch, min_type="SWITCH")
-        assert socket is None
+        assert all(getattr(item, "default_attribute_name", "") != f"[{ch.identifier}_SWITCH_]"
+                   for item in group.interface.items_tree)
         assert not node.inputs["Include"].is_linked and node.inputs["Include"].default_value
         assert obj._channel_bundle_input(ch).is_linked
         evaluated = obj.object.evaluated_get(deps)

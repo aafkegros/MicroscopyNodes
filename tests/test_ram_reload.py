@@ -680,7 +680,7 @@ def test_camera_projection_shared_across_channels(reload_scene, monkeypatch):
     projection.assert_called_once()
 
 
-def test_legacy_holder_reload_preserves_timing_and_links(reload_scene):
+def test_legacy_holder_reload_preserves_timing_and_links(reload_scene, legacy_input):
     from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
     from microscopynodes.handle_blender_structs.keyframe_handling import (
         REQUESTED_FRAME, REQUESTED_PATH, holder_frame_socket,
@@ -699,12 +699,9 @@ def test_legacy_holder_reload_preserves_timing_and_links(reload_scene):
     current = nodes[0].node_tree
     legacy = current.copy()
     legacy.interface.remove(legacy.interface.items_tree["Vertex Offset"])
-    from microscopynodes.handle_blender_structs.node_handling import new_socket, group_input_output_for_socket
     for node, obj in zip(nodes, (Dataset.from_holder(holder).volume, Dataset.from_holder(holder).surface)):
-        tree = node.id_data
-        switch = new_socket(tree, _streams[0].channels[0].channel, "NodeSocketBool", "SWITCH")
+        switch = legacy_input(node, "SWITCH", node.inputs["Include"])
         getattr(obj.gn_mod.properties.inputs, switch.identifier).value = True
-        tree.links.new(group_input_output_for_socket(tree.nodes["Group Input"], switch), node.inputs["Include"])
         node.node_tree = legacy
     scene.MiN_update_settings = False
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
