@@ -65,12 +65,12 @@ def _node_reference(package, alias):
 def _python_reference(package):
     """Read the scripting API without requiring bpy or instantiating any models."""
     aliases = ("FilePath", "Image", "PixelSize", "Affine", "Palette", "Contrast",
-               "CacheOption", "Resolution", "AlphaMode", "Import", "ImportNode")
+               "CacheOption", "Resolution", "AlphaMode", "ImportScale", "Import", "ImportNode")
     definitions = {}
     modules = ("api/__init__", "api/api", "data_model", "blender_state/dataset",
                "blender_state/scene", "blender_state/node_updates", "blender_state/sources",
                "blender_objects/base", "blender_objects/multichannel", "blender_objects/channels",
-               "blender_objects/channel_inputs", "blender_objects/styles")
+               "blender_objects/channel_inputs", "blender_objects/styles", "blender_objects/shader_edit")
     for module in modules:
         for item in ast.parse((package / f"{module}.py").read_text(encoding="utf-8")).body:
             if isinstance(item, (ast.ClassDef, ast.FunctionDef)):
@@ -104,7 +104,9 @@ def _python_reference(package):
         return "\n".join(lines + ([f"# {doc.splitlines()[0]}"] if doc else []))
 
     sections = ["## Loading and updates"]
-    for name in ast.literal_eval(definitions["__all__"][0].value):
+    # Context handles are returned by branch.edit(), without a top-level constructor.
+    exports = ast.literal_eval(definitions["__all__"][0].value)
+    for name in [*exports, "ShaderEdit", "VolumeShaderEdit"]:
         variants = definitions[name]
         obj = variants[-1]
         if isinstance(obj, ast.FunctionDef):
@@ -117,7 +119,7 @@ def _python_reference(package):
                     field = ast.unparse(item.target)
                     if field.startswith("_") or field == "min_type":
                         continue
-                    annotation = ast.unparse(item.annotation).replace("_dataset.", "").replace("_state.dataset.", "")
+                    annotation = ast.unparse(item.annotation).replace("_dataset.", "")
                     if annotation.startswith("Annotated["):
                         annotation = ast.unparse(item.annotation.slice.elts[0]).replace("_Channel", "ChannelModel")
                     desc = next((kw.value.value for kw in ast.walk(item)

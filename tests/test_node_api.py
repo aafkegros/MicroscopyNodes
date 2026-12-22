@@ -205,9 +205,11 @@ def test_growing_shader_group_preserves_slots(sources):
     slot = channel.shader_slot
     branch = add.inputs[slot].links[0].from_socket
     target = add.outputs[0].links[0].to_socket
-    volume._shader_count = len(add.inputs) + 2
-    volume._ensure_channel_capacity()
-    assert add.node_tree == ms.AddShaders.create_group(volume._shader_count)
+    count = len(add.inputs) + 2
+    volume._ensure_channel_capacity(count)
+    volume._ensure_channel_capacity(count)
+    assert len(add.inputs) == count
+    assert add.node_tree == ms.AddShaders.create_group(count)
     assert add.inputs[slot].links[0].from_socket == branch
     assert add.outputs[0].links[0].to_socket == target
     assert channel.shader_slot == slot and not channel.visible

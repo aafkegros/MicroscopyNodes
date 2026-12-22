@@ -2,7 +2,7 @@
 from functools import cached_property
 from inspect import isfunction, signature
 from pathlib import Path
-from typing import get_overloads, get_type_hints
+from typing import get_args, get_overloads, get_type_hints
 
 import pytest
 
@@ -82,6 +82,15 @@ def test_runtime_type_hints():
     )
 
 
+def test_scene_scale_matches_blender_choices():
+    from microscopynodes.handle_blender_structs.units import import_scale_items
+
+    scale = micn.Scene.import_scale
+    annotation = get_type_hints(scale.fget)["return"]
+    assert get_type_hints(scale.fset)["value"] == annotation
+    assert set(get_args(annotation)) == {item[0] for item in import_scale_items()}
+
+
 def test_generated_reference():
     from mkdocs_macros import _python_reference
 
@@ -93,6 +102,10 @@ def test_generated_reference():
             assert f"micn.{name}(" in reference
         else:
             assert f"## {name}\n" in reference
+    assert "objects: Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]" in reference
+    assert "import_scale: ImportScale" in reference and "ImportScale = Literal[" in reference
+    assert "## ShaderEdit" in reference and "## VolumeShaderEdit" in reference
+    assert "contrast_input: FloatSocket" in reference
     assert "import_node: ImportMicroscopyVolume | ImportMicroscopyMeshes | None" in reference
     assert "micn.update_source(node: ImportNode, source: SourceModel) -> Import" in reference
     assert "source: ImportMicroscopyVolume | ImportMicroscopyMeshes | None" not in reference

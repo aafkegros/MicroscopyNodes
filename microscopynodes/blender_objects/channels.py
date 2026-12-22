@@ -77,7 +77,7 @@ class _Channel:
     @property
     def _input(self) -> bpy.types.NodeSocket:
         # Socket identifiers are local to the bundle and can repeat in another graph.
-        obj = self._owner.dataset.objects._find(self._key)
+        obj = self._owner.dataset._objects_by_name().get(self._key)
         if obj is None or obj.session_uid != self._object_id:
             raise ReferenceError(f"The original {self._key!r} object was removed, renamed or replaced")
         tree = get_min_gn(obj).node_group

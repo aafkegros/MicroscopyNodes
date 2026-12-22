@@ -1,6 +1,6 @@
 # Node rewrite subplan
 
-**Status — all four parts implemented.** This work supports phases 4 and 6 of the [Python API implementation plan](implementation.md). Keep the GUI usable after each change. Use the existing nodebpy dependency without modifying it.
+**Status — all four parts implemented.** This work supports phases 4 and 6 of the [Python API implementation plan](implementation.md). The extension uses the existing nodebpy dependency.
 
 ## What a script should look like
 
@@ -39,9 +39,9 @@ The imports also work as `micn.nodes.geometry.MaskGrid` and `micn.nodes.shader.M
 
 Blender owns group definitions, instances, sockets, links, animation and material branches. Resolve these from the live tree. Do not introduce a Python registry of instances or a second copy of socket values.
 
-The [representation editing session](../../microscopynodes/blender_objects/editing.py) owns pending imports. It registers a `SourceModel`, locates or creates its import node, and coordinates preparation and binding through the existing pipeline. The node class describes the group's interface and construction. Calling `mg.ImportMicroscopyVolume(...)` directly leaves holder, data, sampling and calibration bindings to the caller.
+The [representation editing session](../../microscopynodes/blender_objects/editing.py) owns pending imports. It creates one node per import, or retries an interrupted binding, and submits the remaining pending nodes as one job on successful exit. The node class describes the group's interface and construction. Calling `mg.ImportMicroscopyVolume(...)` directly leaves holder, data, sampling and calibration bindings to the caller.
 
-## Migration in four reviewable changes
+## Implementation
 
 ### 1. Expose the native classes and type their sockets
 
@@ -76,7 +76,7 @@ Check runtime types independently. Blender's inferred socket structure determine
 
 The [pinned nodebpy wheel](../../microscopynodes/blender_manifest.toml) provides `BaseNode(node)` inside an active builder and an inherited private `_from_node(node)` that returns the specific subclass without running its constructor. Use the latter at one internal boundary for managed imports. Check the node kind and required interface before wrapping. Accept renamed instances and avoid calling `create_group()` merely to inspect a node.
 
-If public wrapping becomes useful, expose a small local `from_node()` mixin shared by geometry and shader classes. Keep the private dependency in one place either way. Test it when updating nodebpy. A public wrapper API is an open decision.
+The [import accessors](../../microscopynodes/blender_state/sources.py) encapsulate wrapping. Use `obj.sources[label]` for an import instance or `channel.import_node` when an association can be resolved. There is no general public `from_node()` API.
 
 ### 2. Consolidate geometry group construction and GUI imports
 
@@ -100,7 +100,7 @@ The two parameterized classes accept the same variant key for insertion and defi
 
 When growing Add Shaders, the existing node receives the larger definition so its links survive. Incompatible legacy Microscopy Shading, Normalize Luminance and Volume Transparency definitions stay attached to existing users. New nodes reuse a compatible sibling or build one alongside the old group. Fresh definitions use nodebpy's simple layout.
 
-Keep `micn.VolumeShader` and `micn.MeshShader` as channel configuration types. A class such as `ms.MicroscopyShading` represents one node. The [phase 6 shader API](implementation.md#6-share-shader-editing-and-finish-gui-reload-integration) owns channel branch lookup, style copies and editing in a shared material.
+`micn.VolumeShader` and `micn.MeshShader` configure channels. A class such as `ms.MicroscopyShading` represents one node. The [phase 6 shader API](implementation.md#6-share-shader-editing-and-finish-gui-reload-integration) owns channel branch lookup, style copies and editing in a shared material.
 
 ### 4. Move files and separate the UI
 

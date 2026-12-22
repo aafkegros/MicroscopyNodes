@@ -2,6 +2,7 @@ import bpy
 from databpy import BlenderObject
 
 from ..handle_blender_structs.min_keys import min_keys
+from ..handle_blender_structs.node_handling import get_min_gn
 
 
 class MiNObject(BlenderObject):
@@ -34,7 +35,7 @@ class MiNObject(BlenderObject):
     @property
     def gn_mod(self) -> bpy.types.NodesModifier:
         """The Geometry Nodes modifier managed by Microscopy Nodes."""
-        return next((mod for mod in self.object.modifiers if 'Microscopy Nodes' in mod.name), None)
+        return get_min_gn(self.object)
 
     @property
     def node_group(self) -> bpy.types.GeometryNodeTree:

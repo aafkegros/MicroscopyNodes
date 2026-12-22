@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 
     ds = micn.open("example.zarr")
 
+    ds.scene.import_scale = "MICROMETER_SCALE"
+    ds.scene.import_scale = "invalid"  # type: ignore[assignment]
     assert_type(ds.volume.exists, bool)
     with micn.Dataset().volume() as volume:
         assert_type(volume, micn.MultiChannelObject[micn.VolumeChannel])

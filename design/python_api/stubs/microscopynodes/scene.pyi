@@ -3,7 +3,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Generic, Literal, Self, TypeVar, overload
 from numpy import ndarray
-from bpy.types import Scene as BlenderScene
+from bpy.types import NodesModifier, Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
 from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
@@ -33,6 +33,10 @@ class Scene:
 
 class ObjectHandle:
     object: Object
+    @property
+    def gn_mod(self) -> NodesModifier: ...
+    @property
+    def node_group(self) -> GeometryNodeTree: ...
 
 class Holder(ObjectHandle):
     @property
@@ -73,7 +77,8 @@ class _Channel:
 class VolumeChannel(_Channel):
     @property
     def import_node(self) -> ImportMicroscopyVolume | None: ...
-    shader: VolumeBranch
+    @property
+    def shader(self) -> VolumeBranch: ...
     @property
     def grid(self) -> FloatSocketGrid:
         """Upstream socket feeding this bundle entry, including processing."""
@@ -82,7 +87,8 @@ class VolumeChannel(_Channel):
 class MeshChannel(_Channel):
     @property
     def import_node(self) -> ImportMicroscopyVolume | ImportMicroscopyMeshes | None: ...
-    shader: MeshBranch
+    @property
+    def shader(self) -> MeshBranch: ...
     @property
     def mesh(self) -> GeometrySocket: ...
 
@@ -97,8 +103,10 @@ class MultiChannelObject(ObjectHandle, Generic[_ChannelT]):
     def __init__(self, obj: Object) -> None: ...
     @property
     def sources(self) -> Mapping[str, ImportMicroscopyVolume | ImportMicroscopyMeshes]: ...
-    material: Material
-    node_tree: GeometryNodeTree
+    @property
+    def material(self) -> Material: ...
+    @property
+    def node_tree(self) -> GeometryNodeTree: ...
     @property
     def bundle_socket(self) -> BundleSocket: ...
 
@@ -111,7 +119,7 @@ class MultiChannelObject(ObjectHandle, Generic[_ChannelT]):
     def dataset(self) -> Dataset: ...
     def sort_channel_inputs(self) -> None: ...
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
-        """Read a named grid into this tree in holder space."""
+        """Read a processed volume channel, using a named grid across trees."""
         ...
 
     @property
@@ -151,7 +159,7 @@ class MultiChannelObject(ObjectHandle, Generic[_ChannelT]):
                     shader: MeshShader | None = None) -> MeshChannel: ...
 
 class Dataset:
-    """Live view of the sources and representations on a Blender holder."""
+    """Wrap the Blender objects belonging to one microscopy holder."""
     @classmethod
     def from_holder(cls, obj: Object) -> Dataset:
         """Attach to a microscopy holder in the current scene without importing data."""
@@ -161,8 +169,10 @@ class Dataset:
     objects: Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]
     def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject[MeshChannel]]: ...
     holder: Holder
-    axes: ObjectHandle | None
-    slicecube: ObjectHandle | None
+    @property
+    def axes(self) -> ObjectHandle | None: ...
+    @property
+    def slicecube(self) -> ObjectHandle | None: ...
     @property
     def volume(self) -> MultiChannelObject[VolumeChannel]: ...
     @property

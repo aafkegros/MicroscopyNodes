@@ -1,8 +1,9 @@
 """Configuration values and live handles into a representation's shared material."""
 from contextlib import AbstractContextManager
 from typing import Literal
+from cmap import Colormap
 from bpy.types import (
-    Material, NodeFrame, ShaderNodeAttribute, ShaderNodeGroup,
+    Material, NodeFrame, ShaderNodeAttribute, ShaderNodeBsdfPrincipled, ShaderNodeGroup,
     ShaderNodeTree, ShaderNodeValToRGB,
 )
 from nodebpy.builder import ColorSocket, FloatSocket, ShaderSocket
@@ -19,7 +20,7 @@ class VolumeShader:
     emission: bool | None
     alpha_mode: AlphaMode | None
     def __init__(
-        self, *, colormap: Palette | None = None, contrast_limits: Contrast | None = None,
+        self, colormap: Palette | None = None, contrast_limits: Contrast | None = None,
         alpha_limits: Limits | None = None, opacity: float | None = None,
         emission: bool | None = None, alpha_mode: AlphaMode | None = None,
     ) -> None: ...
@@ -29,24 +30,36 @@ class MeshShader:
     attribute: str | None
     colormap: Palette | None
     emission: bool | None
-    def __init__(self, *, attribute: str | None = None, colormap: Palette | None = None,
+    def __init__(self, attribute: str | None = None, colormap: Palette | None = None,
                  emission: bool | None = None) -> None: ...
 
 class _Branch:
-    material: Material
-    node_tree: ShaderNodeTree
-    frame: NodeFrame
-    attribute: ShaderNodeAttribute
-    color_lut: ShaderNodeValToRGB
-    colormap: Palette
+    @property
+    def material(self) -> Material: ...
+    @property
+    def node_tree(self) -> ShaderNodeTree: ...
+    @property
+    def frame(self) -> NodeFrame: ...
+    @property
+    def attribute(self) -> ShaderNodeAttribute: ...
+    @property
+    def color_lut(self) -> ShaderNodeValToRGB: ...
+    @property
+    def colormap(self) -> Colormap: ...
+    @colormap.setter
+    def colormap(self, palette: Palette) -> None: ...
     @property
     def slot(self) -> int: ...
 
 class VolumeBranch(_Branch):
-    contrast: ShaderNodeValToRGB
-    alpha_ramp: ShaderNodeValToRGB
-    volume_alpha: ShaderNodeGroup
-    microscopy_shading: ShaderNodeGroup
+    @property
+    def contrast(self) -> ShaderNodeValToRGB: ...
+    @property
+    def alpha_ramp(self) -> ShaderNodeValToRGB: ...
+    @property
+    def volume_alpha(self) -> ShaderNodeGroup: ...
+    @property
+    def microscopy_shading(self) -> ShaderNodeGroup: ...
     contrast_limits: Contrast
     alpha_limits: Limits
     opacity: float
@@ -59,7 +72,12 @@ class VolumeBranch(_Branch):
     def edit(self) -> AbstractContextManager[VolumeShaderEdit]: ...
 
 class MeshBranch(_Branch):
-    signal_attribute: ShaderNodeAttribute | None
+    @property
+    def signal_attribute(self) -> ShaderNodeAttribute | None: ...
+    @property
+    def principled(self) -> ShaderNodeBsdfPrincipled: ...
+    @property
+    def filter(self) -> ShaderNodeGroup: ...
     def apply(self, style: MeshShader) -> None: ...
     def copy(self) -> MeshShader: ...
     def edit(self) -> AbstractContextManager[ShaderEdit]: ...

@@ -31,6 +31,10 @@ def check_adapters():
     model = member(parse(STUBS / "models.pyi"), "DatasetModel")
     runtime = parse(EXT / "api/api.py")
     dataset = member(parse(EXT / "data_model.py"), "DatasetModel")
+    source = member(parse(EXT / "data_model.py"), "SourceModel")
+    source_stub = member(parse(STUBS / "models.pyi"), "SourceModel")
+    for factory in ("from_array", "from_file", "affine_from_pixel_size"):
+        assert signature(member(source, factory)) == signature(member(source_stub, factory)), factory
     assert signature(member(dataset, "from_array")) == signature(member(model, "from_array"))
     for shortcut, factory in [
         ("open", "from_file"), ("add_image", "from_image"), ("add_labels", "from_labels")

@@ -5,7 +5,7 @@ from typing import Generic, Literal, TypeAlias, TypeVar
 
 from cmap import Colormap
 from dask.array import Array
-from numpy import ndarray
+from numpy import dtype, ndarray
 from pydantic import BaseModel
 from .shader import MeshShader, VolumeShader
 
@@ -37,6 +37,8 @@ class SourceModel(BaseModel):
     ix: int
     source: str
     internal_path: str | None
+    mask_path: str | None
+    min_rescale_xyz: tuple[float, float, float]
     dataset_resolution: int
     axes_order: str
     source_axes_order: str | None
@@ -46,15 +48,31 @@ class SourceModel(BaseModel):
     frame_end: int | None
     def __init__(
         self, *, ix: int, source: str, axes_order: str, unit: str | float,
-        name: str | None = None, source_name: str | None = None,
-        dataset_resolution: int = 0, source_axes_order: str | None = None,
-        affine: Affine = ..., internal_path: str | None = None,
+        name: str = "", source_name: str | None = None,
+        dataset_resolution: int, source_axes_order: str | None = None,
+        affine: Affine = ..., internal_path: str | None = None, mask_path: str | None = None,
+        min_rescale_xyz: tuple[float, float, float] = ...,
         frame_start: int | None = None, frame_end: int | None = None,
     ) -> None: ...
     @property
     def data(self) -> Array: ...
     @property
     def affine_matrix(self) -> ndarray: ...
+    @property
+    def is_anonymous(self) -> bool: ...
+    @property
+    def mask(self) -> ndarray | None: ...
+    @property
+    def channel_axis(self) -> int | None: ...
+    @property
+    def data_shape(self) -> tuple[int, ...]: ...
+    @property
+    def data_dtype(self) -> dtype: ...
+    @property
+    def intrinsic_bbox(self) -> tuple[Limits, Limits, Limits]: ...
+    @property
+    def transformed_bbox(self) -> tuple[Limits, ...]: ...
+    def holder_affine(self, dataset_origin: ndarray) -> ndarray: ...
 
     @classmethod
     def from_file(
@@ -65,7 +83,7 @@ class SourceModel(BaseModel):
         ...
     @classmethod
     def from_array(
-        cls, data: Image, *, name: str | None = None, axes_order: str | None = None, channel: int = 0,
+        cls, data: Image, *, channel: int = 0, name: str | None = None, axes_order: str | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         unit: str | float = "µm",
     ) -> SourceModel:
@@ -80,7 +98,8 @@ class ChannelVizModel(BaseModel):
     surface: bool
     labelmask: bool
     emission: bool
-    cmap: Palette | None
+    cmap: Colormap
+    surf_resolution: int
     contrast_limits: Contrast | None
     opacity: float | None
     @property
@@ -90,7 +109,7 @@ class ChannelVizModel(BaseModel):
     def __init__(
         self, *, ix: int = 0, name: str | None = None, volume: bool = True,
         surface: bool = False, labelmask: bool = False, emission: bool = True,
-        cmap: Palette | None = None, contrast_limits: Contrast | None = None,
+        cmap: Palette | None = None, surf_resolution: int = 0, contrast_limits: Contrast | None = None,
         opacity: float | None = None,
     ) -> None: ...
 
@@ -99,6 +118,11 @@ class ChannelModel(BaseModel):
     source: SourceModel
     viz: ChannelVizModel
     force_remaking_files: bool
+    @property
+    def data(self) -> SourceModel: ...
+    @property
+    def source_name(self) -> str | None: ...
+    def apply_viz_defaults(self, defaults: list[ChannelVizModel]) -> None: ...
     @property
     def name(self) -> str: ...
     def __init__(self, *, source: SourceModel, viz: ChannelVizModel = ...,
@@ -110,6 +134,15 @@ class DatasetModel(BaseModel):
     channels: list[ChannelModel]
     @property
     def sources(self) -> Mapping[str, SourceModel]: ...
+    @property
+    def unit_label(self) -> str: ...
+    @property
+    def intermediate_bbox(self) -> tuple[ndarray, ndarray, ndarray]: ...
+    @property
+    def dataset_origin_world(self) -> ndarray: ...
+    @property
+    def dataset_center_world(self) -> ndarray: ...
+    def apply_viz_defaults(self, defaults: list[ChannelVizModel]) -> None: ...
     cache_option: Cache
     cache_path: str
     dynamic_scale: bool
@@ -162,6 +195,9 @@ class DatasetModel(BaseModel):
         ...
 
 class SceneModel(BaseModel):
+    @classmethod
+    def output_scale_value(cls, value: str | float) -> float: ...
+    def import_placement(self, input_scale: float, bbox: tuple[ndarray, ndarray, ndarray]) -> tuple[float, ndarray]: ...
     output_scale: float
     import_transform: tuple[float, float, float]
     def __init__(self, *, output_scale: float | str,

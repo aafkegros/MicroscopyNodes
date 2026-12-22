@@ -52,7 +52,8 @@ def test_branch_build_and_bind_are_independent(sources):
     assert add.inputs[0].links[0].from_socket == original
     assert add.inputs[1].links[0].from_socket == shader.socket
     shaders.ensure_capacity(tree, count + 2)
-    assert attached.volume._shader_count == ds.volume._shader_count == count + 2
+    attached_add = attached.volume.material.node_tree.nodes["Add Shaders"]
+    assert len(attached_add.inputs) == len(add.inputs) == count + 2
     assert add.inputs[1].links[0].from_socket == shader.socket
 
 

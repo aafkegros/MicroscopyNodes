@@ -1,8 +1,19 @@
 import platform
+from typing import Literal
 
 import bpy
 
 from ..data_model import SceneModel
+
+
+ImportScale = Literal[
+    "AUTO_SCALE", "NANOMETER_SCALE", "NANOMETER_DECIMETER_SCALE",
+    "NANOMETER_CENTIMETER_SCALE", "MICROMETER_SCALE",
+    "MICROMETER_DECIMETER_SCALE", "MICROMETER_CENTIMETER_SCALE",
+    "MILLIMETER_SCALE", "MILLIMETER_DECIMETER_SCALE",
+    "MILLIMETER_CENTIMETER_SCALE", "METER_SCALE",
+    "METER_DECIMETER_SCALE", "METER_CENTIMETER_SCALE",
+]
 
 
 class Scene:
@@ -17,11 +28,12 @@ class Scene:
         self.scene = scene or bpy.context.scene
 
     @property
-    def import_scale(self) -> str:
+    def import_scale(self) -> ImportScale:
+        """Scene-wide physical scale preset used for every dataset holder."""
         return self.scene.MiN_import_scale
 
     @import_scale.setter
-    def import_scale(self, value: str) -> None:
+    def import_scale(self, value: ImportScale) -> None:
         self.scene.MiN_import_scale = value
 
     @property

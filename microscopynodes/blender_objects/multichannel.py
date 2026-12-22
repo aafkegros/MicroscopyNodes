@@ -121,7 +121,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
     @property
     def exists(self) -> bool:
         if self._selector is not None:
-            return self.dataset.objects._find(self._selector) is not None
+            return self.dataset._objects_by_name().get(self._selector) is not None
         try:
             self.object
         except (LinkedObjectError, ReferenceError):
@@ -136,7 +136,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
             if holder is None or child.parent != holder.object or local_name(child) is None:
                 raise ReferenceError("This object is no longer a multichannel child of the dataset")
             return child
-        child = self.dataset.objects._find(self._selector)
+        child = self.dataset._objects_by_name().get(self._selector)
         if child is None:
             raise RuntimeError(f"This dataset has no {self._selector} representation")
         if get_uuid(child) != self.uuid:
@@ -176,21 +176,6 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         sort_panels(self)
 
     @property
-    def _shader_count(self) -> int:
-        """Read the actual capacity, including slots added by other handles."""
-        if self.exists and self.object.data.materials:
-            mat = self.object.data.materials[0]
-            if mat and mat.node_tree:
-                combined = mat.node_tree.nodes.get("Add Shaders")
-                if combined is not None:
-                    return len(combined.inputs)
-        return 0
-
-    @_shader_count.setter
-    def _shader_count(self, count: int):
-        self._ensure_channel_capacity(count)
-
-    @property
     def is_volume(self) -> bool:
         """Use the Blender object type for an existing tree, including after replacement."""
         return self.object.type == "VOLUME" if self.exists else self._volume_on_create
@@ -211,11 +196,9 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
                 node.inputs["Holder"].hide_value = False
                 node.inputs["Holder"].hide = True
 
-    def _ensure_channel_capacity(self, count=None):
+    def _ensure_channel_capacity(self, count: int) -> None:
         if not self.exists:
             return
-        if count is None:
-            count = self._shader_count
         for mat in self.object.data.materials:
             if mat and mat.use_nodes and mat.node_tree:
                 shaders.ensure_capacity(mat.node_tree, count)

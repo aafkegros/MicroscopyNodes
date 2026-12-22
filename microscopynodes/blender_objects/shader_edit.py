@@ -6,6 +6,8 @@ from nodebpy.builder import ColorSocket, FloatSocket, ShaderSocket
 
 
 class ShaderEdit:
+    """Read upstream sockets and stage mesh shader links inside a branch edit."""
+
     def __init__(self, branch):
         self._branch = branch
         self._pending = {}
@@ -56,6 +58,8 @@ class ShaderEdit:
 
 
 class VolumeShaderEdit(ShaderEdit):
+    """Edit a volume branch, including its contrast input and alpha link."""
+
     @property
     def _color_input(self):
         return self._branch.microscopy_shading.inputs["Color"]

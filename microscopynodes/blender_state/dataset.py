@@ -20,40 +20,25 @@ from .scene import Scene
 from .sources import Import, source_id, wrap_import
 
 
-class Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]):
+class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]):
     """Resolve current holder children by dataset-local modifier name."""
 
     def __init__(self, dataset: "Dataset"):
         self.dataset = dataset
 
-    def _children(self) -> dict[str, bpy.types.Object]:
-        children: dict[str, bpy.types.Object] = {}
-        for child in self.dataset.holder.object.children:
-            name = local_name(child)
-            if name is None:
-                continue
-            if name in children:
-                raise ValueError(f"Duplicate dataset-local name {name!r} on {children[name].name!r} "
-                                 f"and {child.name!r}. Rename one Microscopy Nodes modifier.")
-            children[name] = child
-        return children
-
-    def _find(self, name: str) -> bpy.types.Object | None:
-        return self._children().get(name)
-
     def __iter__(self) -> Iterator[str]:
         # Visit default objects in volume, surface, label order.
-        children = self._children()
+        children = self.dataset._objects_by_name()
         for name in recipes.DEFAULT_NAMES:
             if name in children:
                 yield name
         yield from (name for name in children if name not in recipes.DEFAULT_NAMES)
 
     def __len__(self) -> int:
-        return len(self._children())
+        return len(self.dataset._objects_by_name())
 
     def __getitem__(self, name: str) -> MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]:
-        child = self._find(name)
+        child = self.dataset._objects_by_name().get(name)
         if child is None:
             raise KeyError(name)
         if name in recipes.DEFAULT_NAMES:
@@ -143,10 +128,22 @@ class Dataset:
     def _source_names(self) -> set[str]:
         return {node.label for node in self._imports() if not node.get("_MiN_unloaded")}
 
+    def _objects_by_name(self) -> dict[str, bpy.types.Object]:
+        children: dict[str, bpy.types.Object] = {}
+        for child in self.holder.object.children:
+            name = local_name(child)
+            if name is None:
+                continue
+            if name in children:
+                raise ValueError(f"Duplicate dataset-local name {name!r} on {children[name].name!r} "
+                                 f"and {child.name!r}. Rename one Microscopy Nodes modifier.")
+            children[name] = child
+        return children
+
     @cached_property
-    def objects(self) -> Objects:
+    def objects(self) -> Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]:
         """Live volume and mesh objects keyed by the name in each managed modifier."""
-        return Objects(self)
+        return _Objects(self)
 
     def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject[MeshChannel]]:
         """Edit a named mesh, creating its empty bundle on first use."""
@@ -236,7 +233,7 @@ class Dataset:
         run_import(request, dataset=self)
 
     def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> Import:
-        """Prepare and bind a single source using the batch import path."""
+        """Append one default channel and return its first enabled import node."""
         if viz is not None:
             if isinstance(channel, ChannelModel):
                 raise TypeError("Pass viz with a SourceModel or configure the ChannelModel directly")
@@ -244,7 +241,7 @@ class Dataset:
         return self.add_channels([channel])[0]
 
     def add_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[Import]:
-        """Append channels in one import job and return their representative import nodes in order."""
+        """Append in input order. Each result is the first enabled import in volume, surface, labelmask order."""
         from .import_pipeline import build_channels_request, run_import
 
         request = build_channels_request(self, channels)

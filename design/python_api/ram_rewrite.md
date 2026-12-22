@@ -1,12 +1,12 @@
 # RAM streaming from individual import nodes
 
-**Implementation plan.** Steps 1–7 are complete. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
+**Status** Steps 1–7 are complete. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
 
 ## Decision
 
 An import node is one consumer of data. Blender owns the configuration of that instance. The reader decides which work it can share, even when two nodes were created independently. A user should never need to locate another tree or pass its import node to save RAM.
 
-**Each import node owns its affine.** Both grid and label mesh imports store their calibration in Blender on the individual group instance. Two nodes can start from the same model, read the same chunks and have different transforms. Every output connected to one instance follows its transform. Keep the holder mesh, file cache format and GUI workflow. Evolve the group interface with a migration path for saved trees.
+**Each import node owns its affine.** Both grid and label mesh imports store their calibration in Blender on the individual group instance. Two nodes can start from the same model, read the same chunks and have different transforms. Every output connected to one instance follows its transform. Older saved graphs retain a migration path for static managed matrices.
 
 ## Scripting API
 
@@ -92,26 +92,19 @@ Use the live instance and a runtime generation to route results. Node names and 
 
 ## Implementation sequence
 
-Each step should be independently reviewable. Keep the existing execution path working until the replacement passes the relevant checks.
+The original acceptance checks are retained below each step. The [baseline comparison](ram_baseline.md) distinguishes earlier measurements from current behavior.
 
 ### 1. Establish reference measurements
 
-Instrument test readers at the backing chunk fetch, dense assembly and holder pack boundaries. Count physical reads, bytes, cache hits, peak managed memory, packed vertices and stale deliveries. Record cold and warm runs with identical views, partial overlap, two channels in one stored chunk and two holders. Compare sampled values, origins, shapes and selected levels against independent uncached reads. Counting worker jobs alone misses duplicate I/O.
-
-**Complete.** The [baseline results and reproduction steps](ram_baseline.md) record the current reader’s behavior. Two identical views in one batch fetched two chunks. Two holders fetched those same two chunks twice each. The fixture also distinguishes one packed range feeding two nodes from separate dense results and validates a superseded request.
+**Complete.** [Reference measurements](ram_baseline.md) record backing chunk fetches, dense assembly, memory and holder packing. In phase 1 two holders each fetched the same two chunks. The current reader fetches those two chunks once across both holders. Each holder still owns a separate Blender mesh.
 
 ### 2. Put the affine on each import instance
 
 **Complete.** Blender 5.2 exposes no writable or keyframeable matrix socket default. The [affine helpers](../../microscopynodes/nodes/geometry/affine.py) build a collapsed panel with 12 float inputs on each import. The optional matrix link remains available. The [Blender tests](../../tests/test_import_affine.py) cover precision, saved graphs, animation, undo, legacy migration and origin compensation. Step 6 enabled node-local writes.
 
-Change [Import Microscopy Volume](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) and [Import Microscopy Meshes](../../microscopynodes/nodes/geometry/utilities/import_microscopy_meshes.py) together. Use a shared group definition with per-instance values. Stop creating an external Combine Matrix node for new managed imports.
+[Import Microscopy Volume](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) and [Import Microscopy Meshes](../../microscopynodes/nodes/geometry/utilities/import_microscopy_meshes.py) assemble the first three rows inside their groups with a fixed final row of `[0, 0, 0, 1]`. This preserves shear, reflection and nonuniform scale. Blender holds the translation relative to the holder’s physical minimum. `node.affine` exposes the absolute XYZ matrix. An append compensates existing imports if the origin shifts. RAM applies `holder_relative_affine @ grid_local_transform`.
 
-1. Prototype storage in Blender first. Prefer a single matrix input if its instance default supports reliable readback, saving and animation in the supported Blender versions. Otherwise expose the 12 coefficients of the first three rows as float inputs in a collapsed Affine panel. Assemble the matrix inside the group with the last row fixed to `[0, 0, 0, 1]`. Test shear, reflection and nonuniform scale. A translation, rotation and scale decomposition would lose shear.
-2. Centralize validation, reading, writing and origin conversion in the geometry helpers. Keep holder-relative values in Blender for precision. Subtract the holder’s physical minimum from the absolute translation on write and add it back on read. Convert once. When appending data changes the holder origin, compensate existing instances so their world positions stay fixed. Preserve the existing RAM sampling transform order, `holder_relative_affine @ grid_local_transform`. VDB and label geometry use the holder-relative affine directly.
-3. Initialize each default recipe and scripted instance from its own model. Retain the same typed accessor for both groups. Read live Blender values on demand. Stage uncommitted imports from the model until the instance is ready. Keep shader-only settings updates from resetting calibration.
-4. Support existing external matrices through a legacy read path. Opening or inspecting a scene must leave its graph untouched. On explicit upgrade or data reload, migrate only recognized static managed inputs after verifying the new values round-trip. Copy a shared static matrix to each instance separately. Preserve unrelated links, socket identifiers where possible, drivers and keyframes. Remove an obsolete managed helper only when unused. Leave animated, driven or custom-linked transforms connected. Report a precise error before any write that would overwrite such a transform, including during origin shifts.
-
-Land the storage and read path first. Keep independent writes gated until step 6 can deliver different views safely. This lets the request collector use the final transform interface from the start.
+Reading legacy external matrices leaves them in place. Data reload can migrate recognized static managed inputs. Linked, driven and animated transforms are protected. Settings-only changes leave calibration in place.
 
 **Exit check** A new managed import has no external matrix helper. Two instances of one group keep distinct values across duplication, save, reopen and undo. New and legacy graphs match in world space, including after an origin shift. Reading a saved file-backed transform works offline.
 
@@ -121,9 +114,7 @@ Land the storage and read path first. Keep independent writes gated until step 6
 
 Collection leaves the graph untouched. A disconnected import with Include enabled still requests data. Multiple links from one import make a single request.
 
-Split discovery from planning in `sync_imports` and `prepare_view`. Keep Blender reads on the main thread. Resolve holder timing, evaluated Include, object dependencies, Scale Mode, visibility, camera or viewport, slice cube and the evaluated affine of each instance. Use the same transform for geometry and frustum planning. If a custom matrix link cannot be resolved on the CPU, use the uncropped view within budget and report any budget failure. Never borrow another node’s transform. Keep computed Include conservative. A node used by two outputs makes one request. Two imported instances make two requests.
-
-Use the same collector for interactive updates, background loads, rendering and pending imports. Before a node exists, stage a request per intended recipe from the import job and bind it to the actual created instance on commit. Preserve exact pending-node targeting during scripted edits. Initially adapt requests to the old reader and compare plans before enabling divergent sibling views.
+The main thread resolves holder timing, evaluated Include, dependencies, Scale Mode, visibility, clipping and calibration. An unresolved transform requests an uncropped view within budget for that instance. Before new recipe nodes exist, the import job stages their requests. Scripted edits already have concrete node targets.
 
 **Exit check** Duplicating, renaming or disconnecting a node has the expected effect without modifying the tree during collection. No visible 3D viewport means full-extent planning within budget, with culling restored when a viewport returns.
 
@@ -135,11 +126,9 @@ Use the same collector for interactive updates, background loads, rendering and 
 
 Each group retains its own plan or error. Neither menu is rewritten. A failed static selection reports a RAM limit error. [Planning tests](../../tests/test_ram_planning.py) cover shared projection, grouping, independent levels, differing crops and replacement pressure.
 
-Gather all visible demand before dispatch. Preserve the current fair share per active holder. Within a holder, group identical demand before dividing its share so a default volume and surface do not halve one another’s resolution. Split incompatible demands and run `plan_view` or `plan_dynamic` independently. Recheck actual allocation sizes after level selection. Preserve static resolution errors and dynamic fallback to coarser native levels, then subsampling.
+Active holders share the scene limit. Within a holder, matching requests share a budget allocation. Dynamic requests can use coarser native levels and then stride. Static requests keep the selected resolution or report a budget error.
 
-Reserve space for resident packed ranges, dense outputs, in-flight transfer buffers, cache and transient repacking before dispatch. Count shared allocations once and separate holder meshes separately. Bound the number of simultaneous results. Evict unused cache entries or defer work before exceeding the managed budget. Account for the previous holder contents during replacement. Report an explicit budget error if the requested static view cannot fit.
-
-**Exit check** Equal views retain existing resolution and packed size. Disabling one consumer frees only its unique allocations. The planner can produce distinct views for two Scale Mode values without writing either socket. Keep the existing delivery path until step 6.
+**Exit check** Equal views retain existing resolution and packed size. Disabling one consumer frees only its unique allocations. The planner can produce distinct views for two Scale Mode values without writing either socket.
 
 ### 5. Share reads below the node layer
 
@@ -147,9 +136,7 @@ Reserve space for resident packed ranges, dense outputs, in-flight transfer buff
 
 The worker keys decoded blocks by source, array path, axes, layout, dtype, native block index and revision. Single-file readers use file stats. Local Zarr v2 arrays with one storage chunk per Dask block also check the metadata and individual chunk file, including missing chunks. Otherwise the cache key includes the opening's registration. Anonymous arrays share only within the queued batch by array identity. The [measurements](ram_baseline.md) compare physical reads before and after this change.
 
-Start with identical planned reads within one holder. Extend `ReaderPool` to queue work across registrations and route a batch back to multiple consumers. Keep one worker initially. Replace slot-local cache ownership with bounded entries keyed by compatible reads. Attach waiters to queued and in-flight misses. A cancelled waiter leaves other waiters intact. Cancel the underlying work only when nobody still needs it.
-
-First deduplicate identical selected blocks. Then coalesce overlapping requests at the native chunk boundary, before channel slicing or stride where supported. Verify reader-specific chunk geometry. Fall back to independent reads for readers that cannot establish safe equivalence. Keep local NumPy and Dask reads in process and use the same result-routing rules. Preserve synchronous render and initial-load completion, interactive debounce, restart and histogram work.
+The pool queues work across registrations. Compatible file reads share native blocks before channel selection and stride. Anonymous arrays are computed locally. Readers without a reliable equivalence key use independent reads.
 
 **Exit check** Two cold requests for the same stable chunk perform one physical fetch, even across holders. Partial overlaps fetch the union. Differing channel or stride selections produce correct distinct values. Reloading changed data cannot return an old cached block.
 
@@ -159,11 +146,7 @@ First deduplicate identical selected blocks. Then coalesce overlapping requests 
 
 The live stream checks the registration, instance pointers and current Blender requests before applying a completed batch. Changes during a read can invalidate that batch. The next refresh replans from Blender. A holder still commits a complete batch together, including mixed local and file results.
 
-Move pending state, errors and normalization history to the consumer. Remove the shared resolution and crop fallback when independent delivery is ready. Protect shared raw arrays from in-place normalization. Pack equal final samples once per holder and point all matching nodes at that range. Split ranges when results diverge. Retain the previous packed data for unchanged consumers and update all affected offsets after resizing.
-
-Before publishing, validate the instance, binding generation and current view again. Discard obsolete completions after scrubbing, deletion, replacement or undo. Stage mixed local and file results before mutating Blender. On failure keep the last valid graph and data. Release job resources, shared memory and obsolete waiters on cancellation, reader restart, scene close and unregister.
-
-Enable node-local affine edits here. Remove source-ID propagation from `update_affine`. Validate before changing Blender, keep the holder bounds fixed for a calibration-only edit and replan the affected view. Reuse resident samples when the requested blocks and sampling remain valid. A transform change alone never invalidates physical chunks. Reject a late result if the change requires a different view. For file-backed nodes, update placement without reopening the source or regenerating artifacts.
+`update_affine()` changes only the target instance and keeps holder bounds fixed. RAM replans its view and can reuse resident data. File-backed imports change placement without regenerating artifacts.
 
 **Exit check** Changing the surface affine leaves the volume matrix and its request unchanged, even if both previously shared a packed range. A late result cannot overwrite a replacement. A failed append leaves existing consumers readable. Camera rendering waits for the requested frame. Undo and redo rebind from Blender without stale pointers.
 

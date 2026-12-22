@@ -1,12 +1,12 @@
 # Microscopy Nodes Python API
 
-Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for what works now and which calls are proposals.
+Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for supported calls and limits.
 
 The [node rewrite subplan](node_rewrite.md) describes how the GUI and Python builders share nodebpy classes. The [Python node reference](../../docs/node_reference.md) is generated from their signatures and socket declarations when the documentation builds.
 
 The [Python API reference](../../docs/python_reference.md) is generated from public signatures and Pydantic field descriptions during the documentation build. [Runtime checks](../../tests/test_public_api.py) verify that type hints resolve inside Blender and model schemas remain readable.
 
-The [RAM rewrite plan](ram_rewrite.md) covers per-node affine storage and editing, shared reads and the proposed API changes. The scripts below use the current runtime API.
+The [RAM implementation](ram_rewrite.md) explains how independent imports can share reads, use different transforms and receive different crops.
 
 ## Run the examples in Blender
 
@@ -36,7 +36,7 @@ print(ds.volume.object, ds.volume.node_tree, ds.volume.material)
 
 `DatasetModel.from_file` reads metadata and keeps lazy arrays. It uses the same file options and channel preferences as the GUI. `micn.load` applies the configuration and returns a live dataset. Use `volume.import_grid(path, channel=0, name="Reference")` for one input in an active graph. The public model types include `DatasetModel`, `SourceModel`, `ChannelModel`, `ChannelVizModel` and `SceneModel`.
 
-Check `ds.labelmask.exists` before accessing its Blender resources. Missing representations have empty bundles. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
+Check `ds.labelmask.exists` before accessing its Blender resources. A missing object has empty `.sources` and `.channels` mappings. RAM supports volumes and surfaces. For label meshes, choose a file cache such as `cache_option="TEMPORARY"`. See [scene, resolution and storage](#scene-resolution-and-storage) for the other options.
 
 ### Attach to an existing dataset
 
@@ -86,7 +86,7 @@ assert model.sources["DNA"] is dna
 ds = micn.load(model)
 ```
 
-Both sources have `ix == 0`. Import assigns a distinct source ID to each. A source may feed multiple representations. Each output is identified by its representation and Blender bundle socket. Shader slots follow the actual links into Add Shaders.
+Both files supply channel zero. Each recipe can create a volume import and a surface import. Each import has its own affine and Include control, even when both use the same underlying data. Shader slots follow the actual links into Add Shaders.
 
 The reload panel manages recipes for one file. It leaves independent scripted inputs in place. Keep the Python model for multi-file imports. To reapply it to an existing holder, use `ds.update(model)` with the complete configuration.
 
@@ -120,9 +120,9 @@ The editor creates its representation on entry. On successful exit it prepares t
 **Two independent controls** govern what is drawn and what is read.
 
 - `output.visible` mutes or unmutes the shader link for one managed output. Its geometry stays available.
-- `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. An included duplicate keeps the shared buffer active even if it is disconnected. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
+- `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. A disconnected but included duplicate still requests its own view. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
 
-Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.channels["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. Use `obj.sources[name]` to access the existing import, including from `Dataset.from_holder`. Call `update_source(model.sources[name])` to replace one input. Runtime channels expose `import_node`, while `ChannelModel.source` describes input data before loading.
+Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.channels["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. Use `obj.sources[name]` to access the existing import, including from `Dataset.from_holder`. Call `obj.sources[label].update_source(model.sources[name])` to replace one input. Runtime channels expose `import_node`, while `ChannelModel.source` describes input data before loading.
 
 ### Channel controls
 
@@ -270,7 +270,7 @@ The affine maps voxel centers to physical coordinates in the channel unit. The h
 | `PATH` | integer or omitted | Generate artifacts below the supplied `cache_path`. |
 | `WITH_PROJECT` | integer or omitted | Generate beside the saved .blend. Reject an unsaved project. |
 
-File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. Matching volume and surface views can share one RAM allocation across both default recipes and scripted trees. A single-level RAM source can still be strided in dynamic mode. The dataset owns storage and sampling mode, while each source retains its own reference level. Use separate datasets for different simultaneous storage policies.
+File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. Matching volume and surface views can share one RAM allocation across both default recipes and scripted trees. A single-level RAM source can still be strided in dynamic mode. The dataset sets storage and the initial sampling policy. Each RAM import has its own Scale Mode and reference level. Use separate datasets for different simultaneous storage policies.
 
 ## Inline sources
 
@@ -316,12 +316,12 @@ with ds.labelmask() as labels:
     assert labels is ds.labelmask
 ```
 
-For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` directly. Only the managed import, bundle and material workflow needs a dataset. An empty dataset supplies that infrastructure before any pixels exist. Create an empty holder and placeholder axes and slicecube, delaying bounding-box calculations, automatic scale and stream creation until the first source. The current bounds code assumes nonempty channels.
+For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` directly. An empty `Dataset()` supplies a holder and placeholder axes and slice cube. Bounds, automatic scale selection and streaming wait for the first import.
 
-- Pass a `SourceModel` directly to `import_grid()` in any object editor. Pass `shader=model.channels[0].viz.volume_shader` or `shader=model.channels[0].viz.mesh_shader` to apply its styling to any output. Pending and bound imports appear in `ds.volume.sources` for the default volume, including on a second handle attached to the holder.
-- A source's file index `source.ix` is local to its array. Use the source ID on managed import nodes for stream lookup. Preserve existing single-source IDs. Two files can both have channel zero. Resolve levels and cache keys per source.
-- Supply sources in the same unit. Automatic conversion of later affines is future work. Recompute the union of bounds and frame range and compensate holder origin changes to preserve old world positions and user transforms. Keep manually edited clipping controls. No automatic image registration is implied.
-- Edits take effect immediately. If an edit raises, Blender keeps the objects, nodes, links and shader changes made so far. The editor restores selection and releases temporary import resources. To retry an unfinished import, pass the original `SourceModel` to `import_grid` in a new edit.
+- `obj.import_grid(path, channel=0)`, `obj.import_grid(array)` and `obj.import_grid(model.sources[name])` create independent imports. Pending nodes appear immediately in `obj.sources`, including through a second attachment to the same holder.
+- To use the same import for several channels, reuse its `.o.grid` socket. Pass `shader=model.channels[0].viz.volume_shader` or `shader=model.channels[0].viz.mesh_shader` to apply configured styling.
+- Use matching physical units. Appending expands the bounds and timeline as needed and compensates existing placements for changes to the holder origin. Image registration is up to the caller.
+- Blender keeps graph and material edits if the block raises. The editor restores selection and releases temporary import resources. Retry an unfinished import with the original input and name in a new edit. Wait for successful exit before calling `update_source()` or `update_affine()`.
 
 ## Geometry ownership
 
@@ -335,9 +335,9 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 | `volume.read_grid(other_channel)` | Local socket for a grid in another volume bundle |
 | `ds.surface.channels["Nucleus"].mesh` | Geometry feeding the named surface entry |
 
-**Import.** Request a grid for volume or surface construction and a label mesh for label masks. Volume and surface share one prepared grid per source. Use constructors for node inputs and metadata for intensity normalization and histogram defaults. In one target tree reuse the source import by source identifier. Bind the holder, channel affine, Include input, frame, scale and VDB or RAM inputs. Register each live import instance with its stream. The returned [`ImportMicroscopyVolume`](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) exposes the Blender instance through `.node`, its group definition through `.node_tree` and nodebpy sockets through `.i` and `.o`. For example, `raw.o.grid` and `raw.o["Grid"]` refer to the same output. The packed-volume helper handles RAM unpacking. Label masks use the existing mesh importer.
+**Import.** Each new `import_grid()` call creates an [Import Microscopy Volume](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py) instance. Its wrapper exposes `.node`, `.node_tree`, `.i` and `.o`. Both `raw.o.grid` and `raw.o["Grid"]` select its grid. The GUI and loaders also create label mesh imports for labelmask recipes. Multiple default representations can use one prepared data product.
 
-**Add a channel.** Default imports, the GUI and scripts use `add_channel()` to connect a named input to Channel Bundle and create its shader branch. Default recipes apply the configured slice mode first. Scripts choose the exact grid or mesh to connect.
+**Add a channel.** Scripts connect a grid or mesh with `obj.add_channel()`. Default recipes use the same underlying builder after adding slicing and any mesh conversion. The builder names the bundle input and connects its shader to the shared material.
 
 Scripts must supply `grid=` for volumes or `mesh=` for surfaces and label masks. Only the GUI’s **Add Empty Channel** operator creates a bundle input without a geometry link.
 
@@ -345,7 +345,7 @@ Derived outputs require no dummy source, cache or histogram. A custom output sta
 
 **Edit.** On add, append `_001`, `_002` and so on to resolve name collisions. Replacement requires an existing entry. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Use `channel.visible` to hide a shader contribution while keeping its grid or mesh available.
 
-**Source inclusion.** New graphs use the import node's own `Include` input. For example, `imported.node.inputs["Include"].default_value = False` excludes that instance for all its consumers. RAM streaming counts a source once while any eligible import instance is present and included, even if its output is disconnected. Exclude or remove unused imports to free their budget. Existing modifier switches remain connected in older files.
+**Source inclusion.** New graphs use the import node's own `Include` input. For example, `imported.node.inputs["Include"].default_value = False` excludes that instance for all its consumers. An eligible included import requests data even if its output is disconnected. A single import with multiple links makes one request. Separate imports can share reads and packed samples when their views and normalization agree. Disabling one leaves samples needed by other consumers in place. Existing modifier switches remain connected in older files.
 
 ## Shared materials and live branch editing
 
@@ -395,10 +395,11 @@ Named grid → Attribute ┬→ contrast ramp → Color LUT ──┐
 
 The GUI and Python API share the import pipeline. Blender owns the resulting graph and animation.
 
-1. **Prepare the model.** Keep GUI input parsing, validation messages, progress, cancellation and modal workers in the GUI. Both callers use the same validated `DatasetModel` and visualization defaults. Keep script loads synchronous. Separate GUI selection and reload-target side effects from shared construction.
-2. **Prepare data.** Reopenable sources use the existing file readers and workers. Anonymous arrays stay in the session and use in-process block reads or synchronous exports. A mixed modal export sends only reopenable sources to the worker. Source IDs associate the returned artifacts with the original channels.
-3. **Realize the dataset.** Extract the current dataset state application and representation setup into shared hooks for holder placement, import binding, default processing and channel creation. The GUI passes its prepared artifacts or pending stream through these hooks. Bind on the Blender main thread. Newly requested representations prepare missing artifacts on demand.
-4. **Reload and reopen.** Keep source IDs and stable bundle socket identifiers on the managed nodes. Read current names and shader slots from Blender. Reconstruct handles from the holder, retaining existing legacy node names and links. Data reload updates source inputs, affine, time and stream registration in place. Settings reload updates only managed controls, preserving manual paths, keyframes and other branches. A saved file cannot recreate anonymous arrays from an in-memory identifier alone. Require reattachment or a persistent export for later data reload.
+1. **Configure.** The panel and model constructors supply the same recipe types. The GUI handles input, progress and cancellation. Python loads synchronously.
+2. **Prepare.** `prepare_data` resolves file artifacts or stages a RAM stream. Anonymous arrays stay in process. Worker messages contain data requests and exclude Blender objects.
+3. **Apply.** `apply_import` rechecks the target and invokes `Dataset._apply_batch` on Blender’s main thread. Default recipes and explicit node targets share placement, binding and stream attachment.
+4. **Update.** A complete data reload can disable omitted recipes. A recipe association must resolve to a live bundle input. Independent imports are retained. For one input use `obj.sources[name].update_source(source_model)` or `.update_affine(matrix)`. A calibration-only change keeps the holder bounds fixed.
+5. **Reopen.** `Dataset.from_holder(holder)` reads the saved Blender graph without reopening pixel data. A file-based RAM input needs an accessible file for a fresh read. Recreating a lost anonymous array requires the original data. Existing persistent file exports can still play back.
 
 ## Validation
 
@@ -423,11 +424,11 @@ The [installed check](check_installed.py) runs the complete scripts with no sibl
 | Set one opacity, two palettes and omit contrast | Both receive the strength, each receives its palette and the source histogram supplies contrast. |
 | Switch from native pixel size to the equivalent adapter scale | Equal affine and physical bounds. Changing scene scale updates both holders without changing source voxels. |
 | Inspect a fresh handle, enter its context twice and use the explicit edit form | No object before entry. All edits share one object, graph and parent dataset. Sibling representations stay uncreated. |
-| Start empty, then add two channel-zero files | No empty bounds evaluation. Independent source IDs, cache keys and streams. Earlier geometry stays registered. |
+| Start empty, then add two channel-zero files | No empty bounds evaluation. Distinct bindings and correct samples for each file in one holder. Earlier geometry stays registered. |
 | Copy a four-stop curve and reload | All positions and values survive. A two-stop list remains one shared curve across two channels. |
 | Vary the RAM limit and switch to file export | Dynamic changes level when needed, static holds the selected level, dynamic export fails validation. |
-| Import one source twice and split a grid | One import node per tree, two independent outputs. Replacing one preserves both shader slots. |
+| Import one source twice, then fan out one grid | Two independent import nodes. The extra link creates no third import. Replacing one preserves both shader slots. |
 | Project Signal onto Nucleus | Mesh carries signal_mean. Other meshes retain their own materials' contributions. Direct cross-tree links fail. |
-| Copy a style, edit one branch and exceed initial slot capacity | Shared material, distinct slots, unchanged sibling links and keyframes. Invalid duplicate additions leave no orphan branch. |
+| Copy a style, edit one branch and exceed initial slot capacity | Shared material, distinct slots, unchanged sibling links and keyframes. Duplicate names receive a free suffix. |
 | Reload VDB or RAM data, then reopen a saved project | Custom paths survive and frame changes update all live imports. Existing saved graphs remain usable. Unavailable anonymous sources are reported. |
 | Load integer labels and cancel a GUI export | Label import uses mesh artifacts. Cancellation leaves previous dataset and stream intact. |
