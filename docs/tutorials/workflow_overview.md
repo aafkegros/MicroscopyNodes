@@ -28,7 +28,7 @@ Each channel can produce one or more Blender objects:
 - {{ svg("outliner_ob_surface") }} **Surface** extracts a mesh above an intensity threshold.
 - {{ svg("outliner_ob_pointcloud") }} **Label mask** turns integer segmentation labels into separate mesh regions.
 
-See [Objects and modifiers](./3_objects.md) for the controls belonging to each representation.
+Choose the representations for each channel when you [load the data](./2_loading_data.md#4-set-channels).
 
 ## 3. Geometry Nodes changes what data exists
 
@@ -63,7 +63,7 @@ The {{ svg("material") }} Shading workspace controls how the existing data inter
 - emission versus scattering;
 - surface material properties.
 
-Start with [Adjust color, contrast, and opacity](./visualization.md), then use the detailed [shading reference](./4_shading.md) when you need a specific node.
+See [Adjust color, contrast, and opacity](./visualization.md) for the shader controls.
 
 ## 5. Scene and output
 

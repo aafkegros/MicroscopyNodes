@@ -1,0 +1,9 @@
+mkdocs>=1.6,<2
+mkdocs-material>=9.5,<10
+mkdocs-macros-plugin>=1,<2
+mkdocs-include-markdown-plugin>=7,<8
+mike>=2,<3
+mkdocstrings[python]>=1,<2
+mkdocstrings-python>=2,<3
+griffelib>=2,<3
+black>=25,<27

@@ -2,9 +2,15 @@
 
 Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for supported calls and limits.
 
-The [node rewrite subplan](node_rewrite.md) describes how the GUI and Python builders share nodebpy classes. The [Python node reference](../../docs/node_reference.md) is generated from their signatures and socket declarations when the documentation builds.
+The [node rewrite subplan](node_rewrite.md) describes how the GUI and Python builders share nodebpy classes.
 
-The [Python API reference](../../docs/python_reference.md) is generated from public signatures and Pydantic field descriptions during the documentation build. [Runtime checks](../../tests/test_public_api.py) verify that type hints resolve inside Blender and model schemas remain readable.
+The [reference generator](../../docs_reference.py) reads `__all__` from `microscopynodes` and its node namespaces with Griffe. MkDocs builds the index, navigation, class pages and socket tables in memory. Add a public symbol to its package exports and document it in the source. Keep worked examples in the [Python guide](../../docs/python_api.md).
+
+Mkdocstrings renders signatures and docstrings. The [Griffe extension](../../docs_fields.py) supplies Pydantic field help and handles inherited Blender properties. Black wraps long signatures.
+
+From the repository root, run `python -m pip install -r requirements-docs.txt` followed by `python -m mkdocs serve` to preview the site or `python -m mkdocs build --strict` to check it. The docs build runs without Blender.
+
+[Runtime checks](../../tests/test_public_api.py) verify that type hints resolve inside Blender and model schemas remain readable.
 
 The [RAM implementation](ram_rewrite.md) explains how independent imports can share reads, use different transforms and receive different crops.
 

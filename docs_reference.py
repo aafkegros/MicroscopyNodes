@@ -1,0 +1,150 @@
+"""Generate the reference from public exports, without importing Blender."""
+import ast
+from pathlib import Path
+
+from griffe import load
+from mkdocs.structure.files import File
+
+
+def _signature_types(package, exports):
+    """Include local aliases and edit handles used in public annotations."""
+    references = {}
+    public = {item.canonical_path for item in exports}
+    for obj in exports:
+        for member in obj.all_members.values() if obj.is_class else [obj]:
+            if member.name.startswith("_") and member.name not in ("__init__", "__call__"):
+                continue
+            if member.is_function:
+                annotations = [member.returns, *(p.annotation for p in member.parameters)]
+            elif member.is_attribute:
+                annotations = [member.annotation]
+            else:
+                continue
+            for annotation in annotations:
+                if not hasattr(annotation, "iterate"):
+                    continue
+                for token in annotation.iterate():
+                    path = getattr(token, "canonical_path", "")
+                    if not path.startswith(package.path + ".") or path in public:
+                        continue
+                    target = package[path.removeprefix(package.path + ".")]
+                    if target.is_private:
+                        continue
+                    if target.is_attribute or target.is_type_alias or (
+                        target.is_class and str(annotation).startswith("AbstractContextManager[")
+                    ):
+                        references[path] = target
+    return references.values()
+
+
+def on_files(files, config):
+    package = load("microscopynodes", search_paths=[Path(config.docs_dir).parent], allow_inspection=False)
+    exports = [package[name] for name in package.exports]
+    functions = [item for item in exports if item.is_function]
+    classes = [item for item in exports if item.is_class]
+    types = [item for item in exports if item.is_attribute or item.is_type_alias]
+    types.extend(_signature_types(package, exports))
+
+    def page(path, text):
+        files.append(File.generated(config, path, content=text + "\n"))
+        return path
+
+    nav = [{"Overview": "python_reference.md"}]
+    index = ["# microscopynodes"]
+    for title, items in (("Functions", functions), ("Classes", classes), ("Types", types)):
+        index.append(f"## {title}")
+        links, directives, class_pages = [], [], []
+        for obj in sorted(items, key=lambda item: item.name.casefold()):
+            directive = f"::: {obj.path}"
+            if title == "Classes":
+                path = f"api/{obj.name}.md"
+                directive += "\n    options:\n      heading_level: 1\n      merge_init_into_class: true"
+                class_pages.append({obj.name: page(path, directive)})
+                links.append(f"[`{obj.name}`]({path})")
+            else:
+                directives.append(directive)
+                links.append(f"[`{obj.name}`](api/{title.lower()}.md#{obj.path})")
+        index.append(" · ".join(links))
+        nav.append({title: class_pages or page(f"api/{title.lower()}.md", "\n\n".join([f"# {title}", *directives]))})
+
+    nodes = package["nodes"]
+    nav.append({nodes.path: "node_reference.md"})
+    node_index = [f"# {nodes.path}"]
+    for kind in sorted(nodes.exports):
+        module = nodes[kind]
+        groups = [module[name] for name in sorted(module.exports, key=str.casefold)]
+        path = page(f"api/{kind}.md", _node_reference(module.path, groups))
+        nav.append({module.path: path})
+        node_index.append(f"## [{module.path}]({path})")
+        node_index.append(" · ".join(f"[`{g.name}`]({path}#{g.name.lower()})" for g in groups))
+    page("node_reference.md", "\n\n".join(node_index))
+    index.append("## [microscopynodes.nodes](node_reference.md)")
+    page("python_reference.md", "\n\n".join(index))
+    for section in config.nav:
+        if isinstance(section, dict) and "API reference" in section:
+            section["API reference"] = nav
+
+
+def _node_signature(alias, name, args, returns=None):
+    """Wrap long annotated constructors like the Python reference."""
+    import black
+
+    result = f" -> {ast.unparse(returns)}" if returns else ""
+    declaration = f"def {name}({ast.unparse(args)}){result}: pass"
+    formatted = black.format_str(declaration, mode=black.Mode(line_length=80))
+    signature = formatted.removeprefix("def ").rsplit(":", 1)[0]
+    return f"```text\n{alias}.{signature}\n```"
+
+
+def _node_reference(namespace, groups):
+    """Render Blender names and typed sockets from the exported groups."""
+    sections = [f"# {namespace}"]
+    alias = namespace
+    for item in groups:
+        name = item.name
+        path = item.filepath
+        module = ast.parse(path.read_text(encoding="utf-8"))
+        original = item.canonical_path.rsplit(".", 1)[-1]
+        group = next(stmt for stmt in module.body if getattr(stmt, "name", None) == original)
+        if isinstance(group, ast.FunctionDef):
+            sections.extend([
+                f"## {name}", ast.get_docstring(group) or "",
+                _node_signature(alias, name, group.args, group.returns),
+            ])
+            continue
+        members = {stmt.name: stmt for stmt in group.body if isinstance(stmt, (ast.ClassDef, ast.FunctionDef))}
+        if "__init__" not in members:
+            fields = [
+                f"`.{ast.unparse(field.target)}` (`{ast.unparse(field.annotation)}`)"
+                for field in group.body if isinstance(field, ast.AnnAssign)
+            ]
+            fields.extend(
+                f"`.{method.name}` (`{ast.unparse(method.returns)}`)"
+                for method in members.values() if isinstance(method, ast.FunctionDef)
+                and any(ast.unparse(d) == "property" for d in method.decorator_list)
+            )
+            sections.extend([f"## {name}", ast.get_docstring(group) or "", ", ".join(fields)])
+            continue
+        args = members["__init__"].args
+        args.args.pop(0)  # self
+        display_name = next(ast.literal_eval(stmt.value) for stmt in group.body
+                            if isinstance(stmt, ast.Assign) and stmt.targets[0].id == "_name")
+        constants = {stmt.targets[0].id: stmt.value for stmt in module.body
+                     if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name)}
+        args.defaults = [constants.get(arg.id, arg) if isinstance(arg, ast.Name) else arg
+                         for arg in args.defaults]
+        sections.extend([
+            f"## {name}", f"**Blender group** `{display_name}`", ast.get_docstring(group) or "",
+            _node_signature(alias, name, args),
+        ])
+        rows = ["| Socket | Type |", "| --- | --- |"]
+        for accessor, prefix in (("_Inputs", "i"), ("_Outputs", "o")):
+            sockets = [
+                f"| `.{prefix}.{ast.unparse(field.target)}` | `{ast.unparse(field.annotation)}` |"
+                for field in members[accessor].body if isinstance(field, ast.AnnAssign)
+            ]
+            if name == "AddShaders" and prefix == "i":
+                sockets = ["| `.i[0]` through `.i[count - 1]` | `ShaderSocket` |"]
+            rows.extend(sockets)
+        sections.append("\n".join(rows))
+    return "\n\n".join(sections)

@@ -128,7 +128,7 @@ microscopynodes/
 
 The [node menus](../../microscopynodes/ui/node_menus/) own Blender registration, category ordering, LUT actions and interactive placement. The public node packages contain no UI classes. [Colormap helpers](../../microscopynodes/blender_objects/colormap.py) are shared by the material builders and LUT operators.
 
-The [Python node reference](../../docs/node_reference.md) uses a [MkDocs macro](../../docs_macros.py) to read group and function signatures, socket annotations, result fields and docstrings from the exported symbols. This works without importing Blender. To add a group, define it in a snake_case module, import it in the public package and add its name to `__all__`. Add it to the relevant menu category if it should be available from Blender's Add menu.
+The [Python node reference generator](../../docs_reference.py) uses a MkDocs build hook to read group and function signatures, socket annotations, result fields and docstrings from the exported symbols. This works without importing Blender. To add a group, define it in a snake_case module, import it in the public package and add its name to `__all__`. Add it to the relevant menu category if it should be available from Blender's Add menu.
 
 ## Targeted acceptance checks
 

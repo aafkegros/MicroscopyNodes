@@ -38,6 +38,16 @@ In scripts, `add_channel()` requires `grid=` for volumes or `mesh=` for surfaces
 
 Use `replace_channel` to change geometry while retaining the channel’s identity and shader. Use `target.shader.apply(channel.shader.copy())` to copy managed settings between compatible branches. Each representation shares one material. Direct bpy edits are live, and a copied style is independent of later edits.
 
+## Node groups and sockets
+
+Use `mg = micn.nodes.geometry` for [geometry groups](api/geometry.md) and `ms = micn.nodes.shader` for [shader groups](api/shader.md).
+
+- A constructor inserts a node into the active tree. Pass a compatible value or output socket. The signatures in the reference show accepted types and defaults. An ellipsis leaves a socket at its group default.
+- Read inputs through `.i` and outputs through `.o`. For example, `split.o.inside_mask` and `split.o["Inside Mask"]` refer to the same socket. Grid inputs can report a float socket before a grid is connected.
+- Use `.node` to access the Blender instance. Use `mg.MaskGrid.create_group()` to retrieve or build its definition without inserting a node.
+- For a managed dataset, use `volume.import_grid(path, channel=0)` or pass an array or `SourceModel` inside `with ds.volume() as volume`. It handles source preparation, calibration and streaming. Calling `mg.ImportMicroscopyVolume()` directly creates an unbound node.
+- Both microscopy import groups expose `.affine` on bound instances. Their **Affine** inputs store the first three matrix rows relative to the holder. For example, `.i.affine_xt.socket` is the X translation. The optional **Channel Affine Matrix** input composes an external transform with these values. See [calibration and node updates](python_objects.md#change-an-import-or-its-calibration).
+
 ## Mask an EM volume
 
 The [Dino masks archive](https://s3.embl.de/microscopynodes/FIBSEM_dino_masks.zarr) includes the EM image as `Data`. Reading both grids from this archive gives them the same spacing and dimensions. **Mask Grid** splits the image into two outputs, each with its own shader.

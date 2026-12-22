@@ -1,6 +1,6 @@
 # Cameras, animation, and output
 
-Creating output from a scene in Blender is done by adding a {{ svg("view_camera") }} camera and pressing `Render > Render Image` or `Render > Render Animation` for the full animation. This writes images or movies to your [output folder](./rendering.md#output-location-and-format).
+Creating output from a scene in Blender is done by adding a {{ svg("view_camera") }} camera and pressing `Render > Render Image` or `Render > Render Animation` for the full animation. This writes images or movies to your output folder.
 
 {{ youtube("jcERgoBI1b8", 360, 200) }}
 
@@ -69,4 +69,4 @@ For microscopy time series, the data's source-frame animation can be slowed, del
 
 ## Rendering
 
-Rendering can be done with `Render > Render Image` or `Render > Render Animation`. It can be useful to still check out the [render settings](./rendering.md) 
+Rendering can be done with `Render > Render Image` or `Render > Render Animation`. Before rendering an animation, check the frame range, output folder and file format in **Output Properties**.

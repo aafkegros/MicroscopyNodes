@@ -43,8 +43,6 @@ The alpha controls determine how strongly each voxel contributes:
 - **Constant** alpha gives all values inside the selected limits the same contribution.
 - The alpha multiplier controls brightness for emission and density for scattering.
 
-See the [Volume shading reference](./4_volume_shading.md) for every input.
-
 ## Emission versus scattering
 
 {{ svg("outliner_ob_light") }} **Emission** makes the channel produce light. This is often effective for sparse fluorescence and does not require scene lighting.

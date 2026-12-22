@@ -98,8 +98,8 @@ From left to right:
 
 1.	{{ svg("shading_wire") }} **Wireframe** : Only the object skeleton, *No volumetric data shown.*
 2.	{{ svg("shading_solid") }} **Solid Mode**: Only the external surfaces are drawn 
-3.	{{ svg("shading_texture") }} **Material Preview**: Is meant for previewing your scene without full calculations. Defaults to [EEVEE](./rendering.md#eevee). May be a fast view, but will be slow to open with microscopy data, and is data-dependent. 
-4.	{{ svg("shading_rendered") }} **Rendered**: Shows the scene as it will appear in the final render. By default, Microscopy Nodes sets this to be in [Cycles](./rendering.md#cycles). Often the best way to view microscopy data.
+3.	{{ svg("shading_texture") }} **Material Preview**: Is meant for previewing your scene without full calculations. Defaults to **EEVEE**. May be a fast view, but will be slow to open with microscopy data, and is data-dependent.
+4.	{{ svg("shading_rendered") }} **Rendered**: Shows the scene as it will appear in the final render. By default, Microscopy Nodes sets this to be in **Cycles**. Often the best way to view microscopy data.
 
 ## **Further UI instruction (video)** 
 

@@ -48,7 +48,7 @@ For larger datasets, check out the [large data tutorial](./large_data.md).
 Once the source is ready, choose **Data Storage** directly below **Scale**. The RAM controls and custom cache path appear under **On load**, below the **Load** button.
 
 - Temporary
-  > Puts the data in a temporary file, you can check the temporary path in the [preferences](./preferences.md)
+  > Stores the cache in the system temporary directory.
 - Path
   > Gives a field to put in a location.
 - With Project
@@ -203,14 +203,14 @@ From left to right:
 - Color Picker ( if {{ svg("mesh_plane") }} )
 
 
-The **Visualization type** defines which [objects](./3_objects.md) will be loaded. If **none** are clicked in a channel, this channel will not be loaded. 
+The **Visualization type** defines which [objects](./workflow_overview.md#2-choose-a-representation) will be loaded. Leave all options unchecked to skip a channel.
 
 When loading with **Emission** on {{ svg("outliner_ob_light") }}, the objects of this channel will by default emit light. If this is off {{ svg("light") }}, they will reflect/scatter light from the scene or background.
 
 The **Colormap** choice gives basic options for color before loading. If 
 {{ svg("mesh_plane") }} Single Color is picked, the colormap will be linearly black -> color picked in the color picker. 
 
-Defaults can be changed in the [preferences](./preferences.md).
+Change the defaults under **Edit > Preferences > Add-ons > Microscopy Nodes**.
 
 !!! warning "Labelmasks"
     Labelmasks {{ svg("outliner_data_pointcloud", "small-icon") }} expect an array with separate integer values per object. If it gets a data channel, it will try to still split it into separate objects

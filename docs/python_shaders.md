@@ -38,6 +38,27 @@ For a [diverging colormap](python_examples.md#signed-intensities), measure the m
 
 For [RGB images](python_examples.md#linear-rgb), choose one white value for all three channels, for example 255 for an 8-bit image. Normalizing each channel separately changes the color balance. The script combines the components in the material and can convert sRGB to linear values.
 
+## Create a standalone shader group
+
+After [importing Microscopy Nodes](python_running.md#which-import-do-i-use), use `micn.nodes.shader` in a nodebpy shader tree.
+
+```python
+from nodebpy import TreeBuilder
+
+ms = micn.nodes.shader
+
+with TreeBuilder.shader("Channel shading") as tree:
+    intensity = tree.inputs.float("Intensity", 0.5)
+    alpha = ms.VolumeAlpha(value=intensity)
+    shading = ms.MicroscopyShading(
+        alpha=alpha.o.alpha,
+        alpha_intensity_coupling=alpha.o.alpha_intensity_coupling,
+    )
+    shading.o.shader >> tree.outputs.shader("Shader")
+```
+
+Use `ms.AddShaders.create_group(4)` to retrieve the definition of a four-input group. See the [shader socket reference](api/shader.md) for all groups.
+
 ## Build a shader from sockets
 
 Use `micn.nodes.shader` in a channel edit or any active `TreeBuilder.shader` context. The functions build nodes in that tree. You choose where to connect the resulting shader.

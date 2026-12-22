@@ -91,25 +91,55 @@ def test_scene_scale_matches_blender_choices():
     assert set(get_args(annotation)) == {item[0] for item in import_scale_items()}
 
 
-def test_generated_reference():
-    from docs_macros import _python_reference
+@pytest.fixture(scope="module")
+def reference_pages(tmp_path_factory):
+    import subprocess
+    import sys
 
-    reference = _python_reference(Path(micn.__file__).parent)
-    for name in micn.api.__all__:
-        if name == "Contrast":
-            assert "Contrast = " in reference
-        elif isfunction(getattr(micn, name)):
-            assert f"micn.{name}(" in reference
-        else:
-            assert f"## {name}\n" in reference
-    assert "objects: Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]" in reference
-    assert "import_scale: ImportScale" in reference and "ImportScale = Literal[" in reference
-    assert "## ShaderEdit" in reference and "## VolumeShaderEdit" in reference
-    assert "contrast_input: FloatSocket" in reference
-    assert "import_node: ImportMicroscopyVolume | ImportMicroscopyMeshes | None" in reference
-    assert "micn.update_source(node: ImportNode, source: SourceModel) -> Import" in reference
-    assert "source: ImportMicroscopyVolume | ImportMicroscopyMeshes | None" not in reference
-    assert "add_channel(name: str, *, mesh:" in reference
-    assert "add_channel(name: str, *, grid:" in reference
-    assert micn.SourceModel.model_fields["affine"].description in reference
-    assert "_apply_batch" not in reference and "_defaults:" not in reference
+    pytest.importorskip("mkdocstrings_handlers.python", reason="Install requirements-docs.txt")
+    site = tmp_path_factory.mktemp("reference")
+    subprocess.run(
+        [sys.executable, "-m", "mkdocs", "build", "--strict", "--site-dir", str(site)],
+        cwd=Path(__file__).resolve().parents[1], check=True,
+    )
+    return {
+        file.parent.name: file.read_text(encoding="utf-8")
+        for file in (site / "api").glob("*/index.html")
+    }
+
+
+def test_reference_exports(reference_pages):
+    import re
+
+    reference = " ".join(reference_pages.values())
+    for name in micn.__all__:
+        if name != "nodes":
+            assert reference.count(f'id="microscopynodes.{name}"') == 1, name
+    for kind in micn.nodes.__all__:
+        module = getattr(micn.nodes, kind)
+        headings = re.findall(r'<h2 id="([^"]+)">', reference_pages[kind])
+        assert headings == sorted(name.lower() for name in module.__all__)
+
+
+def test_generated_reference(reference_pages):
+    import html
+    import re
+
+    reference = " ".join(reference_pages.values())
+    # Ignore syntax highlighting, type links and line wrapping.
+    text = " ".join(html.unescape(re.sub(r"<[^>]*>", "", reference)).split())
+    compact = text.replace(" ", "")
+    assert "objects:Mapping[str,MultiChannelObject[VolumeChannel]|MultiChannelObject[MeshChannel]]" in compact
+    assert "import_scale:ImportScale" in compact and "ImportScale=Literal[" in compact
+    assert "contrast_input:FloatSocket" in compact
+    assert "import_node:ImportMicroscopyVolume|ImportMicroscopyMeshes|None" in compact
+    assert "update_source(node:ImportNode,source:SourceModel)->Import" in compact
+    assert "add_channel(name:str,*,mesh:" in compact
+    assert "add_channel(name:str,*,grid:" in compact
+    assert "object:Object" in compact and "channels:list[ChannelModel]" in compact
+    assert micn.SourceModel.model_fields["affine"].description in text
+    assert "_apply_batch" not in text and "_defaults:" not in text
+
+    assert "<code>.i.mask</code>" in reference_pages["geometry"]
+    assert "<code>.o.inside_mask</code>" in reference_pages["geometry"]
+    assert "<code>.i[count - 1]</code>" in reference_pages["shader"]

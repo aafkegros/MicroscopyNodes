@@ -1,6 +1,6 @@
 # Python API and shared GUI builders
 
-**Status** The seven implementation phases, [node migration](node_rewrite.md) and [RAM rewrite](ram_rewrite.md) are implemented. The [release checklist](#7-release-and-document) is separate. The [scripting guide](README.md), [runnable examples](examples/) and [generated reference](../../docs/python_reference.md) describe the public interface. The [stubs](stubs/microscopynodes/) check that interface during development. The extension ships inline annotations.
+**Status** The seven implementation phases, [node migration](node_rewrite.md) and [RAM rewrite](ram_rewrite.md) are implemented. The [release checklist](#7-release-and-document) is separate. The [scripting guide](README.md), [runnable examples](examples/) and [reference generator](../../docs_reference.py) describe the public interface. The [stubs](stubs/microscopynodes/) check that interface during development. The extension ships inline annotations.
 
 | Lookup | Result | Owner |
 | --- | --- | --- |

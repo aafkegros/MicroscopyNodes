@@ -4,7 +4,7 @@ After loading a {{ svg("outliner_data_pointcloud") }} labelmask or {{ svg("outli
 
 This can be edited through two techniques:
 
-- changing the **mesh density** in the [preferences](./preferences.md) and reloading
+- changing the **mesh density** under **Edit > Preferences > Add-ons > Microscopy Nodes** and reloading
 - adding smoothing modifiers
 - editing the mesh using sculpting or modeling
 
