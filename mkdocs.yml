@@ -1,5 +1,7 @@
 site_name: Microscopy Nodes
 repo_url: https://github.com/aafkegros/MicroscopyNodes
+hooks:
+  - docs_macros.py
 nav:
   - Home: index.md
   - Start here:
@@ -19,11 +21,17 @@ nav:
     - Split and animate subvolumes: tutorials/subvolumes.md
     - Surface modification: tutorials/surface_smoothing.md
   - Python:
-    - Python API and GUI guide: python_api.md
+    - Python API: python_api.md
+    - Running Python scripts: python_running.md
+    - Files, arrays, and calibration: python_data.md
+    - Objects, sources, and channels: python_objects.md
+    - Materials and shaders: python_shaders.md
+    - Geometry Nodes: python_geometry.md
+    - Measurements and animation: python_animation.md
+    - API reference: python_reference.md
+    - Node group reference: node_reference.md
     - Complete Blender scripts: python_examples.md
   - Reference:
-    - Python API: python_reference.md
-    - Python node groups: node_reference.md
     - Objects and modifiers: tutorials/3_objects.md
     - Shading:
       - Overview: tutorials/4_shading.md
@@ -46,6 +54,7 @@ theme:
   favicon: figures/favicon.svg
   features:
     - navigation.tabs
+    - content.code.copy
 
 extra:
   version:
@@ -55,7 +64,7 @@ plugins:
   - include-markdown
   - search
   - macros:
-      module_name: mkdocs_macros
+      module_name: docs_macros
 
 markdown_extensions:
   - pymdownx.snippets
@@ -67,7 +76,8 @@ markdown_extensions:
   - pymdownx.keys
   - pymdownx.emoji
   - pymdownx.mark
-  - pymdownx.tabbed
+  - pymdownx.tabbed:
+      alternate_style: true
   - pymdownx.details
 
 

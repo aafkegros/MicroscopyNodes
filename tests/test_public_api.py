@@ -92,7 +92,7 @@ def test_scene_scale_matches_blender_choices():
 
 
 def test_generated_reference():
-    from mkdocs_macros import _python_reference
+    from docs_macros import _python_reference
 
     reference = _python_reference(Path(micn.__file__).parent)
     for name in micn.api.__all__:

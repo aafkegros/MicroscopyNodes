@@ -4,6 +4,8 @@
 
 New here? [Install Microscopy Nodes](./tutorials/1_start.md), then [load your first dataset](./tutorials/2_loading_data.md).
 
+The [Python API](python_api.md) is available in the **4.0 development version**.
+
 For usage questions, please use the [image.sc forum](https://forum.image.sc/tag/microscopy-nodes) 😁. For issues, bug reports, or feature requests, please [open an issue](https://github.com/aafkegros/MicroscopyNodes/issues).
 
 If you publish work made with Microscopy Nodes, please cite [Gros et al. (2026), *Microscopy Nodes: versatile 3D microscopy visualization with Blender*](https://doi.org/10.1038/s44319-025-00654-8).

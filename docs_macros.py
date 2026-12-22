@@ -3,6 +3,18 @@ import copy
 from pathlib import Path
 
 
+def on_files(files, config):
+    """Offer the same Python files as downloads and inline examples."""
+    from mkdocs.structure.files import File
+
+    examples = Path(config.docs_dir).parent / "design/python_api/examples"
+    for script in sorted(examples.rglob("*.py")):
+        files.append(File.generated(
+            config, f"examples/{script.relative_to(examples).as_posix()}",
+            abs_src_path=str(script),
+        ))
+
+
 def _node_reference(package, alias):
     """Render public groups, functions and result types without importing Blender during a docs build."""
     namespace = ast.parse((package / "__init__.py").read_text(encoding="utf-8"))

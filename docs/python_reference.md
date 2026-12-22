@@ -1,6 +1,6 @@
 # Python API reference
 
-Use `import bl_ext.blender_org.microscopynodes as micn` in Blender or `import microscopynodes as micn` in a checkout. For worked examples see the [scripting guide](python_api.md) and [complete scripts](python_examples.md).
+Use the [import for your installation](python_running.md#which-import-do-i-use). All examples use `micn` as the module name. For worked examples see the [scripting guide](python_api.md) and [complete scripts](python_examples.md).
 
 - Start with `micn.open(path)`, `micn.add_image(array)` or `micn.add_labels(array)`. For more control, construct a model and call `micn.load(model)`.
 - Use `micn.Dataset()` for an empty dataset and `micn.Dataset.from_holder(obj)` for a live one. Apply a configuration with `ds.update(model)`.
