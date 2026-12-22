@@ -27,6 +27,10 @@ def test_scripting_signatures():
         assert get_type_hints(update)["source"] is micn.SourceModel
     assert not hasattr(micn.Dataset, "set_state")
     assert not hasattr(micn.MultiChannelObject, "import_node")
+    assert not hasattr(micn.Dataset, "add_channel")
+    assert not hasattr(micn.Dataset, "add_channels")
+    assert list(signature(micn.Dataset.import_channel).parameters) == ["self", "channel", "viz"]
+    assert list(signature(micn.Dataset.import_channels).parameters) == ["self", "channels"]
     add = micn.MultiChannelObject.add_channel
     assert len(get_overloads(add)) == 2
     for func in [add, *get_overloads(add)]:

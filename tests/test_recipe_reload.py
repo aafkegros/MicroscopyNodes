@@ -100,9 +100,9 @@ def test_matching_scripted_inputs_share_recipe_budget(sources, monkeypatch):
     ds = micn.Dataset()
     source = micn.SourceModel.from_file(sources[0])
     with ds.volume("A") as first:
-        a = first.import_grid(source)
+        a = first.import_grid(source, resolution=0)
     with ds.volume("B") as second:
-        b = second.import_grid(sources[0])
+        b = second.import_grid(sources[0], resolution=0)
     reader = streams.stream_for_holder(ds.holder.object)
     assert a.node != b.node
     assert reader.last_budget == 8 << 20

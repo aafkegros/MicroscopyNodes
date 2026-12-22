@@ -156,7 +156,7 @@ def test_derived_mesh_inputs_follow_bundle_order(sources):
 
 def test_legacy_threshold_is_read_in_place(sources, legacy_input):
     ds = micn.Dataset()
-    ds.add_channel(micn.SourceModel.from_file(sources[0], name="DNA"), viz=micn.ChannelVizModel(surface=True))
+    ds.import_channel(micn.SourceModel.from_file(sources[0], name="DNA"), viz=micn.ChannelVizModel(surface=True))
     channel = ds.surface.channels["DNA"]
     channel.remove_input("Threshold")
     socket = legacy_input(channel.import_node.node, "THRESHOLD", channel.mesh.node.inputs["Threshold"])

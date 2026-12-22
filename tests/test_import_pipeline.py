@@ -244,7 +244,7 @@ def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypat
 
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
-def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
+def test_import_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
     from microscopynodes.io import generate
 
     scene.MiN_cache_option = storage
@@ -289,7 +289,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
 
     monkeypatch.setattr(streams.pool, "read_sync", track_read)
     monkeypatch.setattr(generate, "prepare_channel_files", track_files)
-    added = min.Dataset.from_holder(holder).add_channel(source)
+    added = min.Dataset.from_holder(holder).import_channel(source)
     assert reads and set(reads) == {str(other)}
     assert added.channel_index == source.source.ix == 0
     assert added.node["_MiN_source_id"] == "ch_id1"
@@ -313,7 +313,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
         assert all(ch.key[0] == 1 for ch in stream.channels)
     else:
         assert Path(added.node.inputs["cache_dir"].default_value).is_dir()
-    duplicate = dataset.add_channel(source)
+    duplicate = dataset.import_channel(source)
     assert duplicate.node.label == "Second_001" and source.name == "Second"
     assert dataset.volume.sources[duplicate.node.label].node == duplicate.node
     assert dataset.volume.channels[duplicate.node.label].shader_slot != dataset.volume.channels["Second"].shader_slot

@@ -15,7 +15,7 @@ with ds.volume() as volume:
     volume.add_channel("Filtered", grid=filtered.o.grid)
 ```
 
-Files use reader calibration. Use `resolution=` to select a numeric file level or enable [dynamic resolution](python_data.md#scene-scale-and-resolution) on the dataset. For arrays, `scale` and `translate` follow spatial array order (ZYX above). Alternatively, pass native XYZ `pixel_size` or a 4×4 XYZ `affine`. Both files and arrays accept zero-based `channel` and an optional `axes_order`. With a configured `SourceModel`, only `name` can be overridden.
+Files use reader calibration. Each import can use [dynamic or fixed resolution](python_data.md#mix-resolutions-in-one-tree). For arrays, `scale` and `translate` follow spatial array order (ZYX above). Alternatively, pass native XYZ `pixel_size` or a 4×4 XYZ `affine`. Both files and arrays accept zero-based `channel` and an optional `axes_order`. A configured `SourceModel` supplies its own channel and calibration. You can set the node name and choose whether to pin its reference level.
 
 ```python
 source = micn.SourceModel.from_file(path, name="Signal")

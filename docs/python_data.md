@@ -64,6 +64,21 @@ Choose a resolution separately. Level 0 is the finest level in an OME-Zarr pyram
 | Adaptive loading in RAM | `micn.open(path, resolution="dynamic")` |
 | A persistent export | `micn.open(path, resolution=0, cache_option="PATH", cache_path=folder)` |
 
-For a custom node tree, create the dataset with `micn.Dataset("EM", dynamic_scale=True)`. RAM is the default storage mode. The dataset controls dynamic resolution for all its imports. The `resolution` argument on `import_grid()` takes a numeric file level. If you build a tree from `model.sources`, pass `dynamic_scale=model.dynamic_scale` to the new dataset as in the [masking example](python_geometry.md#mask-an-em-volume).
+### Mix resolutions in one tree
+
+Each `import_grid()` call sets **Scale Mode** on its own Blender node. In RAM, leaving out `resolution` or passing `None` selects dynamic sampling, just like `"dynamic"`. An integer pins the node to that level even if the dataset uses dynamic sampling for its default channels.
+
+```python
+ds = micn.Dataset()
+with ds.volume() as volume:
+    signal = volume.import_grid(path, channel=0, resolution="dynamic")
+    mask = volume.import_grid(path, channel=1, resolution=0)
+    volume.add_channel("Signal", grid=signal.o.grid)
+    volume.add_channel("Mask", grid=mask.o.grid)
+```
+
+A fixed level must fit the RAM budget for the requested region. Dynamic sampling can use coarser levels or increase the sampling stride. For arrays, use `resolution=0` to keep the original sampling. The separate `scale` argument sets physical pixel spacing.
+
+A configured `SourceModel` already has a reference level. Use `resolution=source.dataset_resolution` to pin it or pass the file path to select another level. File-backed caches always use a fixed level. Omit `resolution` to use the source level or specify a numeric file level. Explicit `"dynamic"` requires RAM.
 
 With automatic viewport culling, a Scripting workspace without a visible 3D Viewport loads the uncropped region within the RAM budget. Culling resumes when a view becomes available. See [scene units and storage](python_examples.md#scene-units-and-storage) and [large datasets](tutorials/large_data.md).

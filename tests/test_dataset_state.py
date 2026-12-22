@@ -156,7 +156,7 @@ def test_reopen_offline(sources, tmp_path, monkeypatch):
     signal = restored.volume.channels["Signal"]
     assert signal.import_node.node.inputs["original_path"].default_value == str(sources[1])
     assert signal.shader_slot == 1
-    restored.add_channel(min.SourceModel.from_array(np.ones((4, 4, 4)), name="New"))
+    restored.import_channel(min.SourceModel.from_array(np.ones((4, 4, 4)), name="New"))
     with restored.volume("Computed") as volume:
         volume.import_grid(np.ones((4, 4, 4)), name="Derived")
     assert set(restored.volume.sources) == {"DNA", "Signal", "New"}
@@ -214,7 +214,7 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     assert not live
     inputs = [min.SourceModel.from_file(path, name=path.stem) for path in sources]
     recipe = min.ChannelModel(source=inputs[0], viz=min.ChannelVizModel(surface=True))
-    prepared = ds.add_channels(iter([recipe, inputs[1]]))
+    prepared = ds.import_channels(iter([recipe, inputs[1]]))
     assert [ch.node["_MiN_source_id"] for ch in prepared] == ["ch_id0", "ch_id1"]
     assert [ch.ix for ch in inputs] == [0, 0]
     assert list(live) == ["DNA", "Signal"]
@@ -227,9 +227,9 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     node.inputs["Include"].default_value = False
     extra = [min.SourceModel.from_array(np.ones((4, 4, 4)), name=name) for name in ("X", "Y")]
     with pytest.raises(ValueError, match="units"):
-        attached.add_channels([extra[0], min.SourceModel.from_array(np.ones((4, 4, 4)), unit="nm")])
+        attached.import_channels([extra[0], min.SourceModel.from_array(np.ones((4, 4, 4)), unit="nm")])
     assert "X" not in live
-    assert [ch.node["_MiN_source_id"] for ch in attached.add_channels(extra)] == ["ch_id2", "ch_id3"]
+    assert [ch.node["_MiN_source_id"] for ch in attached.import_channels(extra)] == ["ch_id2", "ch_id3"]
     assert set(ds.volume.sources) == {"DNA", "Edited", "X", "Y"}
     assert not node.inputs["Include"].default_value
     if storage == "IN_RAM":
@@ -239,7 +239,7 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     assert "Edited" not in live
     # The orphaned shader frame and affine still own ch_id1.
     another = min.SourceModel.from_array(np.ones((2, 4, 4, 4)), axes_order="czyx", channel=1, name="Z")
-    assert attached.add_channel(another).node["_MiN_source_id"] == "ch_id4"
+    assert attached.import_channel(another).node["_MiN_source_id"] == "ch_id4"
     assert ds.volume.channels["Signal"].import_node is None
     assert ds.volume.channels["Z"].import_node.node == ds.volume.sources["Z"].node
 
@@ -254,7 +254,7 @@ def test_append_preserves_edited_timing(sources):
     curve = bag.fcurves.find(REQUESTED_PATH)
     curve.keyframe_points[1].co.x = 20
     added = min.SourceModel.from_array(np.ones((5, 4, 4, 4)), axes_order="tzyx", name="Long")
-    min.Dataset.from_holder(holder).add_channel(added)
+    min.Dataset.from_holder(holder).import_channel(added)
     assert tuple(holder["_MiN_frame_range"]) == (0, 4)
     assert bag.fcurves.find(REQUESTED_PATH).keyframe_points[1].co.x == 20
 
@@ -284,21 +284,21 @@ def test_append_requires_existing_ram_reader(sources):
     attached = min.Dataset.from_holder(ds.holder.object)
     before = list(attached.volume.sources)
     with pytest.raises(ValueError, match="Reload"):
-        attached.add_channel(min.SourceModel.from_file(sources[1], name="Extra"))
+        attached.import_channel(min.SourceModel.from_file(sources[1], name="Extra"))
     assert list(ds.volume.sources) == before
 
 
 def test_duplicate_sources_and_custom_outputs(sources):
     ds = min.Dataset()
     inputs = [min.SourceModel.from_file(path, name="Signal") for path in sources]
-    names = [ch.node.label for ch in ds.add_channels(inputs)]
+    names = [ch.node.label for ch in ds.import_channels(inputs)]
     assert names == ["Signal", "Signal_001"]
     assert [ch.name for ch in inputs] == ["Signal", "Signal"]
     with ds.volume() as volume:
         copy = volume.add_channel("Signal", grid=volume.channels["Signal"].grid)
     assert copy.name == "Signal_002"
     attached = min.Dataset.from_holder(ds.holder.object)
-    added = attached.add_channel(inputs[1])
+    added = attached.import_channel(inputs[1])
     assert added.node.label == "Signal_003"
     assert ds.volume.sources[added.node.label].path == str(sources[1])
     assert ds.volume.channels[added.node.label].shader.attribute.attribute_name == added.node.label

@@ -79,7 +79,7 @@ def test_named_imports_reserve_slots_and_keep_default_recipes_separate(sources):
         channel = custom.add_channel("Raw", grid=imported.o.grid)
     channel.shader.opacity = .23
     attached = micn.Dataset.from_holder(ds.holder.object)
-    source = attached.add_channel(micn.SourceModel.from_file(sources[1], name="B"))
+    source = attached.import_channel(micn.SourceModel.from_file(sources[1], name="B"))
     assert source.node["_MiN_source_id"] != custom.sources["A"].node["_MiN_source_id"]
     assert set(ds.volume.channels) == {"B"}
     assert set(custom.channels) == {"Raw"}
@@ -131,7 +131,7 @@ def test_named_placement_and_gui_channel(sources):
     before = translation.default_value
     source = micn.SourceModel.from_file(sources[1], name="B")
     source.affine[0][3] -= 50
-    ds.add_channel(source)
+    ds.import_channel(source)
     assert translation.default_value == pytest.approx(before + 50)
     bpy.context.view_layer.objects.active = first.object
     assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}

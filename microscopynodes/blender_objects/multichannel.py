@@ -15,7 +15,8 @@ from databpy.errors import LinkedObjectError
 
 from ..blender_state.sources import Import, Sources
 from ..data_model import (
-    Affine, FilePath, Image, PixelSize, MeshShader, SourceModel, VolumeShader, default_colormap, unique_channel_name, validate_channel_name,
+    Affine, FilePath, Image, MeshShader, PixelSize, Resolution, SourceModel, VolumeShader,
+    default_colormap, unique_channel_name, validate_channel_name,
 )
 from ..handle_blender_structs.node_handling import (
     channel_frame,
@@ -268,51 +269,63 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
                                       identifier=ch.identifier, mesh=mesh)
 
     @overload
-    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume: ...
+    def import_grid(
+        self, source: SourceModel, *, name: str | None = None, resolution: Resolution | None = None,
+    ) -> ImportMicroscopyVolume: ...
 
     @overload
     def import_grid(
         self, source: FilePath, *, channel: int = 0, name: str | None = None,
-        axes_order: str | None = None, resolution: int | None = None,
+        axes_order: str | None = None, resolution: Resolution | None = None,
     ) -> ImportMicroscopyVolume: ...
 
     @overload
     def import_grid(
         self, source: Image, *, channel: int = 0, name: str | None = None,
-        axes_order: str | None = None, pixel_size: PixelSize | None = None,
+        axes_order: str | None = None, resolution: Resolution | None = None,
+        pixel_size: PixelSize | None = None,
         affine: Affine | None = None, scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
     ) -> ImportMicroscopyVolume: ...
 
     def import_grid(
         self, source: SourceModel | FilePath | Image, *, channel: int | None = None,
-        name: str | None = None, axes_order: str | None = None, resolution: int | None = None,
+        name: str | None = None, axes_order: str | None = None, resolution: Resolution | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
         unit: str | float | None = None,
     ) -> ImportMicroscopyVolume:
-        """Create an independent import for one zero-based channel. Reuse its output for multiple links.
+        """Create an import node in the active tree and return its typed wrapper.
 
-        Files use reader calibration. Arrays accept XYZ pixel_size or affine, or spatial
-        scale and translate in array order. A SourceModel already specifies these settings.
+        In RAM, `None` and `"dynamic"` select adaptive sampling for this node. An integer
+        fixes the zero-based file level, even on a dynamic dataset. File caches require
+        a fixed level and use the source level when omitted.
+
+        Arrays have one level (0). Set their spacing in XYZ with `pixel_size` or `affine`,
+        or in spatial array order with `scale` and `translate`. A configured `SourceModel`
+        can be sampled dynamically or pinned to its own `dataset_resolution`.
         """
         session = self._editing
+        if resolution is not None and resolution != "dynamic" and type(resolution) is not int:
+            raise ValueError("Expected a zero-based resolution or 'dynamic'")
+        level = resolution if isinstance(resolution, int) else None
         calibrated = any(v is not None for v in (pixel_size, affine, scale, translate, unit))
-        if isinstance(source, SourceModel):
-            if calibrated or channel is not None or axes_order is not None or resolution is not None:
-                raise TypeError("Only name can override a configured SourceModel")
-            return session.import_grid(source, name)
-
-        if isinstance(source, (Import, bpy.types.Node)):
-            raise TypeError("Pass a file, array or SourceModel. Use an existing import's .o.grid directly.")
         index = 0 if channel is None else channel
-        if isinstance(source, (str, PathLike)):
+        if isinstance(source, SourceModel):
+            if calibrated or channel is not None or axes_order is not None:
+                raise TypeError("Only name and resolution can be supplied with a SourceModel")
+            if level is not None and level != source.dataset_resolution:
+                raise ValueError("Pass a file path to select a different SourceModel resolution")
+            model = source
+        elif isinstance(source, (Import, bpy.types.Node)):
+            raise TypeError("Pass a file, array or SourceModel. Use an existing import's .o.grid directly.")
+        elif isinstance(source, (str, PathLike)):
             if calibrated:
                 raise TypeError("File sources use the reader's calibration")
-            model = SourceModel.from_file(source, channel=index, axes_order=axes_order, resolution=resolution)
+            model = SourceModel.from_file(source, channel=index, axes_order=axes_order, resolution=level)
         else:
-            if resolution is not None:
-                raise TypeError("resolution is only available for file sources")
+            if level not in (None, 0):
+                raise TypeError("An array has only resolution 0")
             if scale is not None or translate is not None:
                 from ..api.adapters import spatial_affine
                 from ..file_to_array.arrays import array_axes
@@ -322,7 +335,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
                 affine = spatial_affine(array_axes(source, axes_order), scale, translate)
             model = SourceModel.from_array(source, channel=index, axes_order=axes_order,
                                            pixel_size=pixel_size, affine=affine, unit="µm" if unit is None else unit)
-        return session.import_grid(model, name)
+        return session.import_grid(model, name, resolution)
 
     @overload
     def add_channel(self: MultiChannelObject[VolumeChannel], name: str, *, grid: FloatSocketGrid,

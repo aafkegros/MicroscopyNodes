@@ -7,7 +7,7 @@ from nodebpy.builder import FloatSocketGrid
 
 from ..blender_state.sources import _wrap_volume, source_id
 from ..io.artifacts import ChannelImportModel
-from ..data_model import SourceImport, SourceModel, unique_channel_name, validate_channel_name
+from ..data_model import Resolution, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel
@@ -64,11 +64,14 @@ class _EditSession:
             node: self._pending[node] for node in self.obj._import_nodes() if node in self._pending
         })
 
-    def import_grid(self, source: SourceModel, name: str | None) -> ImportMicroscopyVolume:
+    def import_grid(self, source: SourceModel, name: str | None, resolution: Resolution | None) -> ImportMicroscopyVolume:
         from ..blender_state.import_pipeline import _reserved_slots, allocate_slot, check_units, retry_import
 
         ds = self.dataset
         holder = ds.holder.object
+        in_ram = holder["_MiN_cache_option"] == "IN_RAM"
+        if resolution == "dynamic" and not in_ram:
+            raise ValueError("Dynamic resolution requires IN_RAM storage")
         names = {n.label for n in self.obj._import_nodes() if not n.get("_MiN_unloaded")}
         names.update(ch.name for ch in self._pending.values())
         label = source.name if name is None else validate_channel_name(name)
@@ -85,10 +88,10 @@ class _EditSession:
         if node is None:
             node = self.obj._create_import(local)
             node.inputs["Holder"].default_value = holder
-            if holder.get("_MiN_scale") == "DYNAMIC":
-                node.inputs["Scale Mode"].default_value = "Multiscale"
             node.inputs["original_path"].default_value = source.source
             node.inputs["channel_ix"].default_value = source.ix
+        dynamic = in_ram and resolution in (None, "dynamic")
+        node.inputs["Scale Mode"].default_value = "Multiscale" if dynamic else "Static Scale"
         self._pending[node] = local
         return _wrap_volume(node)
 

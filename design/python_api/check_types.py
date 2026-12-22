@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     assert_type(model.channels[0], micn.ChannelModel)
     assert_type(model.sources["DNA"], micn.SourceModel)
     viz = micn.ChannelVizModel()
-    assert_type(ds.add_channel(model.sources["DNA"], viz=viz), mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes)
+    assert_type(ds.import_channel(model.sources["DNA"], viz=viz), mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes)
     with ds.volume() as volume:
         volume.import_grid(model.sources["DNA"])
         volume.import_grid(model.channels[0])  # type: ignore[call-overload]
@@ -71,7 +71,7 @@ if TYPE_CHECKING:
     assert_type(source.path, str)
     assert_type(source.affine, np.ndarray)
     assert_type(source.i.affine_xt, FloatSocket)
-    assert_type(ds.add_channels([micn.SourceModel.from_file("example.zarr")]), list[mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes])
+    assert_type(ds.import_channels([micn.SourceModel.from_file("example.zarr")]), list[mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes])
     assert_type(ds.volume.bundle_socket, BundleSocket)
     output = ds.volume.channels["DNA"]
     assert_type(output, micn.VolumeChannel)
@@ -84,8 +84,8 @@ if TYPE_CHECKING:
 
     with ds.volume.edit() as volume:
         assert_type(volume, micn.MultiChannelObject[micn.VolumeChannel])
-        imported = volume.import_grid("image.tif", channel=1, name="Signal")
-        assert_type(volume.import_grid(np.ones((4, 5)), scale=(.2, .5)), mg.ImportMicroscopyVolume)
+        imported = volume.import_grid("image.tif", channel=1, name="Signal", resolution="dynamic")
+        assert_type(volume.import_grid(np.ones((4, 5)), scale=(.2, .5), resolution=0), mg.ImportMicroscopyVolume)
         volume.import_grid(source)  # type: ignore[call-overload]
         volume.import_grid("image.tif", pixel_size=2)  # type: ignore[call-overload]
         assert_type(imported, mg.ImportMicroscopyVolume)

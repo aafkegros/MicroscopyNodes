@@ -40,10 +40,14 @@ Blender owns placement, import nodes, channel names, links, material slots and k
 
 Use `obj.sources` for import nodes and `obj.channels` for visualization channels. Both mappings follow Blender edits. Use `obj.bundle_socket` to wire all channels together in Geometry Nodes. A channel you take from it stays tied to its original object, graph and socket. You can rename the object in the Outliner, rename the channel or use `replace_channel()` to rewire it. If you change the modifier key, delete the socket or replace the graph, saved channel, shader and input handles raise `ReferenceError` on use. Look up the channel again at its current path, for example `ds.objects["Archive"].channels["DNA"]`.
 
+### Import more channels
+
+Use `ds.import_channel()` or `ds.import_channels()` to build the default representations for new sources. To connect a grid or mesh you already have, use [`volume.add_channel()` or `mesh.add_channel()`](python_geometry.md#build-a-custom-graph) inside the corresponding tree.
+
 ```python
 reference = micn.SourceModel.from_file("reference.tif", name="Reference")
-bound = ds.add_channel(reference, viz=micn.ChannelVizModel(surface=True))
-ds.add_channels([
+bound = ds.import_channel(reference, viz=micn.ChannelVizModel(surface=True))
+ds.import_channels([
     micn.SourceModel.from_file("nuclei.tif", name="Nuclei"),
     micn.SourceModel.from_file("signal.tif", name="Signal"),
 ])
@@ -153,7 +157,7 @@ Opening an older project leaves external Combine Matrix nodes in place. A data r
 
 ### What gets shared
 
-- Each enabled model source requests one grid for volume and surface combined. A label mask uses a separate exported mesh product. Adding a source through `ds.add_channel()` reserves a new dataset slot even when a file and index repeat.
+- Each enabled model source requests one grid for volume and surface combined. A label mask uses a separate exported mesh product. Adding a source through `ds.import_channel()` reserves a new dataset slot even when a file and index repeat.
 - Separate calls to `import_grid()` create separate bindings even for the same model, path or array. Repeated names receive suffixes such as `DNA_001`. They can share cached blocks and compatible packed samples. Use `read_grid(channel)` to consume another object’s processed output.
 - RAM streaming evaluates Include, Scale Mode, placement and visibility per import, including dependencies on hidden objects. A custom matrix link that prevents culling requests the full extent for that instance within its budget. The reader divides RAM between active datasets and then distinct visible views. Matching requests with the same sampling and normalization count once, including separate imports in different trees of one holder. A volume can use a fixed resolution while a surface uses multiscale sampling.
 - Imports in one holder can point to the same packed range when their layout and normalized samples match. A change to one view can split that range. The reader keeps the other view’s samples and updates its offset if needed.

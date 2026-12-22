@@ -126,7 +126,7 @@ def test_protected_legacy_transform(sources, monkeypatch, control):
     before = ds.holder.object.location.copy()
     bounds = ds.holder.dataset_intermediate_bbox.copy()
     for operation in (lambda: source.update_affine(np.eye(4)), lambda: ds.update(model),
-                      lambda: ds.add_channel(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="New"))):
+                      lambda: ds.import_channel(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="New"))):
         with pytest.raises(ValueError, match="animated|custom linked"):
             operation()
         assert source.node.inputs["Channel Affine Matrix"].links[0].from_node == helper
@@ -190,7 +190,7 @@ def test_legacy_and_panel_placement_after_origin_shift(sources, monkeypatch):
     origin = ds.holder.dataset_intermediate_bbox[0].copy()
     extra = micn.SourceModel.from_array(np.ones((4, 4, 4)), name="New")
     extra.affine[0][3] = -20.
-    ds.add_channel(extra, viz=micn.ChannelVizModel(volume=False, surface=True))
+    ds.import_channel(extra, viz=micn.ChannelVizModel(volume=False, surface=True))
     assert ds.holder.dataset_intermediate_bbox[0][0] < origin[0]
     np.testing.assert_allclose(raw.affine, sibling.affine)
     np.testing.assert_allclose(raw.affine, model.channels[0].source.affine)

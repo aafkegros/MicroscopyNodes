@@ -103,7 +103,7 @@ def test_mixed_append_failure_preserves_live_samples(image, monkeypatch):
 
     monkeypatch.setattr(streams.pool, "local_result", fail)
     with pytest.raises(RuntimeError, match="local read failed"):
-        ds.add_channel(micn.SourceModel.from_array(np.ones((3, 4, 24)), name="Broken"))
+        ds.import_channel(micn.SourceModel.from_array(np.ones((3, 4, 24)), name="Broken"))
     assert streams.stream_for_holder(reader.holder) is reader
     assert not streams.pool.tickets
     np.testing.assert_array_equal(db.named_attribute(reader.holder, "position"), before)

@@ -42,7 +42,7 @@ def test_source_file(sources):
 def test_source_array(sources):
     data = da.arange(120, chunks=20, dtype="f4").reshape(2, 3, 4, 5)
     with micn.Dataset().volume() as volume:
-        source = volume.import_grid(data, axes_order="CZYX", channel=1, pixel_size=(1, 2, 3), unit="nm")
+        source = volume.import_grid(data, axes_order="CZYX", channel=1, resolution=0, pixel_size=(1, 2, 3), unit="nm")
         scaled = volume.import_grid(data, axes_order="czyx", scale=(3, 2, 1), translate=(6, 5, 4), unit="nm")
         with pytest.raises(ValueError, match="axes_order"):
             volume.import_grid(data)
@@ -54,6 +54,8 @@ def test_source_array(sources):
             volume.import_grid(data, axes_order="czyx", pixel_size=2, scale=(1, 1, 1))
         with pytest.raises(TypeError, match="resolution"):
             volume.import_grid(data, resolution=1)
+    assert source.node.inputs["Scale Mode"].default_value == "Static Scale"
+    assert scaled.node.inputs["Scale Mode"].default_value == "Multiscale"
     assert source.channel_index == 1
     np.testing.assert_array_equal(source.affine, np.diag([1, 2, 3, 1]))
     np.testing.assert_array_equal(scaled.affine[:3, 3], [4, 5, 6])
@@ -67,8 +69,14 @@ def test_inline_sources(sources, storage):
     with ds.volume() as volume:
         filtered = volume.import_grid(image, name="Filtered")
         raw = volume.import_grid(sources[0], name="Raw")
+        if storage == "PATH":
+            with pytest.raises(ValueError, match="IN_RAM"):
+                volume.import_grid(sources[0], resolution="dynamic")
         volume.add_channel("Processed", grid=filtered.o.grid)
         volume.add_channel("Original", grid=raw.o.grid)
+    mode = "Multiscale" if storage == "IN_RAM" else "Static Scale"
+    assert filtered.node.inputs["Scale Mode"].default_value == mode
+    assert raw.node.inputs["Scale Mode"].default_value == mode
     assert ds.volume.channels["Processed"].import_node.node == ds.volume.sources["Filtered"].node
     assert ds.volume.sources["Filtered"].channel_index == 0
     assert ds.volume.sources["Raw"].path == str(sources[0])
@@ -114,7 +122,7 @@ def test_separate_source_and_channel_names_and_palette(sources):
     ds = micn.Dataset()
     raw = micn.SourceModel.from_file(sources[0], name="Raw")
     viz = micn.ChannelVizModel(name="DNA", surface=True, emission=False)
-    added = ds.add_channel(raw, viz=viz)
+    added = ds.import_channel(raw, viz=viz)
     assert added.node == ds.volume.sources["Raw"].node
     assert ds.surface.channels["DNA"].import_node.path == ds.volume.channels["DNA"].import_node.path == added.path
     assert not ds.volume.channels["DNA"].shader.emission
@@ -122,7 +130,7 @@ def test_separate_source_and_channel_names_and_palette(sources):
     assert not hasattr(reader.channel, "viz")
     assert set(reader.channel.products) == {"grid"}
     assert ds.surface.sources["Raw"].node != added.node
-    ds.add_channel(micn.SourceModel.from_file(sources[1], name="Signal"), viz=micn.ChannelVizModel(opacity=.4))
+    ds.import_channel(micn.SourceModel.from_file(sources[1], name="Signal"), viz=micn.ChannelVizModel(opacity=.4))
     assert ds.volume.channels["Signal"].shader.opacity == pytest.approx(.4)
     for i, channel in enumerate(ds.volume.channels.values()):
         np.testing.assert_allclose(channel.shader.colormap.lut(2), micn.ChannelVizModel(ix=i).cmap.lut(2), atol=1e-5)
@@ -144,3 +152,40 @@ def test_published_index_sets_color_after_shader_rewire(sources):
     assert b.shader.slot == 0
     for i, channel in enumerate([a, b]):
         np.testing.assert_allclose(channel.shader.colormap.lut(2), micn.ChannelVizModel(ix=i).cmap.lut(2), atol=1e-5)
+
+
+@pytest.mark.parametrize("dynamic_scale", [False, True])
+def test_mixed_import_resolutions(sources, dynamic_scale):
+    from .test_volume_sources import write_pyramid
+
+    path = sources[0].with_suffix(".ims")
+    write_pyramid(path)
+    ds = micn.Dataset(dynamic_scale=dynamic_scale)
+    with ds.volume() as volume:
+        fixed = volume.import_grid(path, name="Fixed", resolution=1)
+        adaptive = volume.import_grid(path, name="Adaptive", resolution="dynamic")
+        model = micn.SourceModel.from_file(path, resolution=1)
+        auto = volume.import_grid(model, name="Auto", resolution=None)
+        with pytest.raises(ValueError, match="resolution"):
+            volume.import_grid(model, resolution=0)
+        with pytest.raises(ValueError, match="resolution"):
+            volume.import_grid(path, resolution=99)
+        for node in (fixed, adaptive, auto):
+            volume.add_channel(node.node.label, grid=node.o.grid)
+
+    def verify():
+        reader = streams.stream_for_holder(ds.holder.object)
+        for node, mode, level in [(fixed, "Static Scale", 1), (adaptive, "Multiscale", 0),
+                                  (auto, "Multiscale", 1)]:
+            channel, = [c for c in reader.channels if node.node in c.nodes]
+            assert node.node.inputs["Scale Mode"].default_value == channel.mode == mode
+            assert node.node.inputs["scale"].default_value == channel.channel.data.dataset_resolution == level
+            assert len(channel.levels) == 2
+            # This small pyramid fits in full. Only the pinned import should use level 1.
+            expected = channel.static_level if node is fixed else channel.levels[0]
+            assert channel.key[1] == expected.name
+
+    verify()
+    attached = micn.Dataset.from_holder(ds.holder.object)
+    attached.update(micn.DatasetModel.from_file(path, resolution=0))
+    verify()

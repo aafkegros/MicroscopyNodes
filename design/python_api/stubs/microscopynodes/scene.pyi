@@ -7,7 +7,7 @@ from bpy.types import NodesModifier, Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
 from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
-from .models import Affine, Image, PixelSize, Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
+from .models import Affine, Image, PixelSize, Resolution, Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 class Scene:
@@ -129,18 +129,21 @@ class MultiChannelObject(ObjectHandle, Generic[_ChannelT]):
     @property
     def channels(self) -> Mapping[str, _ChannelT]: ...
     @overload
-    def import_grid(self, source: SourceModel, *, name: str | None = None) -> ImportMicroscopyVolume: ...
+    def import_grid(
+        self, source: SourceModel, *, name: str | None = None, resolution: Resolution | None = None,
+    ) -> ImportMicroscopyVolume: ...
 
     @overload
     def import_grid(
         self, source: Path, *, channel: int = 0, name: str | None = None,
-        axes_order: str | None = None, resolution: int | None = None,
+        axes_order: str | None = None, resolution: Resolution | None = None,
     ) -> ImportMicroscopyVolume: ...
 
     @overload
     def import_grid(
         self, source: Image, *, channel: int = 0, name: str | None = None,
-        axes_order: str | None = None, pixel_size: PixelSize | None = None,
+        axes_order: str | None = None, resolution: Resolution | None = None,
+        pixel_size: PixelSize | None = None,
         affine: Affine | None = None, scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
     ) -> ImportMicroscopyVolume: ...
@@ -185,6 +188,6 @@ class Dataset:
     ) -> None:
         """Create an editable holder without computing bounds or reading data."""
         ...
-    def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportMicroscopyVolume | ImportMicroscopyMeshes: ...
-    def add_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[ImportMicroscopyVolume | ImportMicroscopyMeshes]: ...
+    def import_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportMicroscopyVolume | ImportMicroscopyMeshes: ...
+    def import_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[ImportMicroscopyVolume | ImportMicroscopyMeshes]: ...
     def update(self, model: DatasetModel, *, update_data: bool = True, update_settings: bool = True) -> None: ...

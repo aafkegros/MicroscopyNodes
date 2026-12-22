@@ -232,16 +232,25 @@ class Dataset:
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self)
 
-    def add_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> Import:
-        """Append one default channel and return its first enabled import node."""
+    def import_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> Import:
+        """Import one source using the default representation builders.
+
+        Pass a `SourceModel` with optional `viz` or a complete `ChannelModel`.
+        Returns the first enabled import node in volume, surface, label mask order.
+        Use `MultiChannelObject.add_channel` to connect an existing grid or mesh instead.
+        """
         if viz is not None:
             if isinstance(channel, ChannelModel):
                 raise TypeError("Pass viz with a SourceModel or configure the ChannelModel directly")
             channel = ChannelModel(source=channel, viz=viz)
-        return self.add_channels([channel])[0]
+        return self.import_channels([channel])[0]
 
-    def add_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[Import]:
-        """Append in input order. Each result is the first enabled import in volume, surface, labelmask order."""
+    def import_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[Import]:
+        """Import a batch of sources with the dataset's storage and default representations.
+
+        Returns one import node per input in order, selecting the first enabled
+        representation in volume, surface, label mask order. Existing graphs are retained.
+        """
         from .import_pipeline import build_channels_request, run_import
 
         request = build_channels_request(self, channels)

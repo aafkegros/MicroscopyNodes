@@ -34,7 +34,14 @@ def _target(target: ImportNode):
 
 
 def update_affine(node: ImportNode, affine: Affine) -> None:
-    """Set the absolute XYZ calibration on this import only."""
+    """Set one bound import's absolute 4×4 transform from XYZ voxels to physical dataset
+    coordinates.
+
+    Accepts a typed import wrapper or its Blender node. Pass the full invertible affine,
+    including translation. All downstream uses of this node move together. Other imports and the
+    holder bounds stay fixed. Linked or animated calibration inputs must be writable before
+    updating.
+    """
     ds, node = _target(node)
     holder = ds.holder
     values = calibration.translated(SourceModel._validate_affine(affine), -holder.dataset_intermediate_bbox[0])
@@ -44,9 +51,14 @@ def update_affine(node: ImportNode, affine: Affine) -> None:
 
 
 def update_source(node: ImportNode, source: SourceModel) -> Import:
-    """Rebind just this import, preserving the bundle, shader and downstream links.
+    """Replace the data and calibration of a bound import and return its typed wrapper.
 
-    Supply a SourceModel. All outputs wired to this instance see the change.
+    Pass the wrapper or its Blender node and a `SourceModel` in the dataset's physical unit. All
+    outputs wired to this node see the new data. The bundle, shader and downstream links remain
+    in place. Other imports of the same file are independent.
+
+    The node label can change to match the new source. Replacement fails if it would overwrite
+    linked or animated source settings.
     """
     if not isinstance(source, SourceModel):
         raise TypeError("Pass a SourceModel to update_source(). To reuse a grid, link its .o.grid output.")

@@ -118,7 +118,7 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     micn.update_affine(target, moved)
     with monkeypatch.context() as patch:
         patch.setattr(streams.pool, "read_sync", lambda *_: pytest.fail("Reread a culled file"))
-        ds.add_channel(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Second"))
+        ds.import_channel(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Second"))
     retained = next(c for c in streams.stream_for_holder(holder).channels if target in c.nodes)
     assert not retained.visible and not retained.key
 

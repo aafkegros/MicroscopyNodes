@@ -19,7 +19,7 @@ The names in these mappings can differ. A single import can feed several outputs
 ```text
 GUI panel → parse_blender_ui ───┐
 Python factories → DatasetModel ┼→ build_request → prepare_data
-ds.add_channels(...) ────────────┤                      ↓
+ds.import_channels(...) ────────────┤                      ↓
 Scripted edits → queued nodes ──┘               apply_import
                                                        ↓
                                                 Dataset._apply_batch
@@ -50,7 +50,7 @@ Do not serialize the model on the holder, maintain a Python registry of datasets
 
 Keep these three operations distinct.
 
-- `ds.add_channels(models)` imports a batch of sources on any holder. `ds.add_channel(model)` delegates to this operation for one source.
+- `ds.import_channels(models)` imports a batch of sources on any holder. `ds.import_channel(model)` delegates to this operation for one source.
 - `volume.import_grid(source)` binds a source in one active tree. Where preparation needs missing input data, require an explicit source. Never reconstruct a dataset model from an attached holder.
 - `volume.add_channel(name, grid=...)` adds an existing socket to the bundle, including derived results on attached holders. This needs only Blender resources. The same applies to reading or replacing a bundle entry.
 
@@ -59,7 +59,7 @@ Use the [ten workflow examples](workflows.md) as design checks. Keep domain algo
 | Internal hook | Responsibility | Callers |
 | --- | --- | --- |
 | `build_request` | Separate the data batch and display settings, capture the target and update flags. Validate without mutating the scene. | Python load, GUI load and reload |
-| `build_channels_request` | Read storage and reserved IDs from the holder and validate the incoming batch. | `Dataset.add_channels` |
+| `build_channels_request` | Read storage and reserved IDs from the holder and validate the incoming batch. | `Dataset.import_channels` |
 | `prepare_data` | Resolve requested source artifacts, allow cached hits, start RAM preparation or file export, support finish and cancel. | Synchronous runner and modal operator |
 | `apply_import` | Revalidate target, apply prepared data and settings, attach streams and commit reload metadata. Return the dataset. | Both runners |
 | `_EditSession._commit_imports`, `bind_pending_imports` | Submit surviving import nodes in a single request on successful exit. | Scripted graph edits |
@@ -143,7 +143,7 @@ The [GUI guide](../../docs/python_api.md), [examples](examples/), [public contra
 
 ## Appending to an existing holder
 
-`Dataset.from_holder(holder).add_channels(...)` reads existing bindings, storage and placement from Blender. File-backed appends can proceed with offline older sources. RAM appends require the active stream to preserve its packed samples and timing. A prepared channel only lives in the job and, for RAM, in the reader while it is active. The returned list contains one nodebpy wrapper per added channel, in input order. Each wrapper targets the first enabled recipe in volume, surface, labelmask order. Read its Blender label with `node.node.label`, its path with `node.path` and its file channel with `node.channel_index`.
+`Dataset.from_holder(holder).import_channels(...)` reads existing bindings, storage and placement from Blender. File-backed appends can proceed with offline older sources. RAM appends require the active stream to preserve its packed samples and timing. A prepared channel only lives in the job and, for RAM, in the reader while it is active. The returned list contains one nodebpy wrapper per added channel, in input order. Each wrapper targets the first enabled recipe in volume, surface, labelmask order. Read its Blender label with `node.node.label`, its path with `node.path` and its file channel with `node.channel_index`.
 
 ## Next steps after the initial implementation
 

@@ -64,19 +64,19 @@ Each object exposes typed import nodes in `obj.sources`. The current node label 
 
 ```python
 attached = micn.Dataset.from_holder(ds.holder.object)
-attached.add_channels([
+attached.import_channels([
     micn.SourceModel.from_file("signal.tif", name="Signal"),
     micn.SourceModel.from_file("reference.tif", name="Reference"),
 ])
 print(ds.volume.sources["Signal"].channel_index)
 ```
 
-`ds.add_channel(source)` is the single-source form. Both return typed import nodes for the first enabled recipe, individually or as a list in input order. Appends use the holder’s storage, units, bounds and timing. Existing file imports can stay offline. Existing RAM bindings need their active stream, so reload those data first after reopening a scene.
+`ds.import_channel(source)` is the single-source form. Both return typed import nodes for the first enabled recipe, individually or as a list in input order. Appends use the holder’s storage, units, bounds and timing. Existing file imports can stay offline. Existing RAM bindings need their active stream, so reload those data first after reopening a scene.
 
 
 ### Sources and default channels
 
-Use `SourceModel.from_file` or `SourceModel.from_array` for explicit configuration. On the returned model, `.data` is a lazy array, `.ix` selects the original channel and `.affine` maps voxels into physical space. A `ChannelModel` pairs a source with a `ChannelVizModel` for default construction. Supplying a bare source creates a default recipe. For a single append, `ds.add_channel(source, viz=micn.ChannelVizModel(surface=True))` also works.
+Use `SourceModel.from_file` or `SourceModel.from_array` for explicit configuration. On the returned model, `.data` is a lazy array, `.ix` selects the original channel and `.affine` maps voxels into physical space. A `ChannelModel` pairs a source with a `ChannelVizModel` for default construction. Supplying a bare source creates a default recipe. For a single append, `ds.import_channel(source, viz=micn.ChannelVizModel(surface=True))` also works.
 
 `model.sources` is a read-only mapping over the current `model.channels`. It reads each recipe’s `.source` by name, disambiguating duplicate keys with `_001`, `_002` and so on. Editing a source affects the next load. Changing a visualization label leaves the source key alone. The live `ds.volume.sources` mapping reads Blender instead.
 
@@ -266,7 +266,7 @@ Label IDs must be nonnegative integers. Zero is background. `add_labels` accepts
 
 The affine maps voxel centers to physical coordinates in the channel unit. The holder applies `unit_in_meters / scene.output_scale` and scene placement. For 0.4 µm spacing, `"MICROMETER_SCALE"` (µm → m) produces 0.4 Blender meters, `"MICROMETER_DECIMETER_SCALE"` produces 0.04 and `"METER_SCALE"` produces 0.0000004. Auto uses the first nonempty physical bounds to target an extent of at most 10 Blender meters when a preset permits it. Adding data later keeps the resolved scale unless auto is explicitly selected again.
 
-**Sampling.** For files, pass `resolution` and `cache_option` together to `micn.open` or `DatasetModel.from_file`. Numeric options are zero-based indices into the existing reader and rescaling choices. OME-Zarr option 0 is the finest native level. Set `model.dynamic_scale` for native models. Array factories and empty datasets start static at their supplied resolution. Dynamic sampling changes the voxel spacing of the displayed grid while preserving its physical registration.
+**Sampling.** For files, pass `resolution` and `cache_option` together to `micn.open` or `DatasetModel.from_file`. Numeric options are zero-based indices into the existing reader and rescaling choices. OME-Zarr option 0 is the finest native level. Set `model.dynamic_scale` for native models. Array factories start static. The `dynamic_scale` flag on an empty dataset applies to default recipe imports. Dynamic sampling changes the voxel spacing of the displayed grid while preserving its physical registration.
 
 | Storage | Resolution | Behavior |
 | --- | --- | --- |
@@ -276,16 +276,18 @@ The affine maps voxel centers to physical coordinates in the channel unit. The h
 | `PATH` | integer or omitted | Generate artifacts below the supplied `cache_path`. |
 | `WITH_PROJECT` | integer or omitted | Generate beside the saved .blend. Reject an unsaved project. |
 
-File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. Matching volume and surface views can share one RAM allocation across both default recipes and scripted trees. A single-level RAM source can still be strided in dynamic mode. The dataset sets storage and the initial sampling policy. Each RAM import has its own Scale Mode and reference level. Use separate datasets for different simultaneous storage policies.
+File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. Matching volume and surface views can share one RAM allocation across both default recipes and scripted trees. A single-level RAM source can still be strided in dynamic mode. The dataset sets storage and the initial sampling policy for recipes. Each RAM import has its own Scale Mode and reference level. Use separate datasets for different simultaneous storage policies.
 
 ## Inline sources
 
 Pass a file, an array or a configured `SourceModel` directly to `import_grid()`. Paths use `SourceModel.from_file` and preserve reader calibration. NumPy and Dask arrays use `SourceModel.from_array`. 2D, 3D and 5D arrays default to YX, ZYX and TCZYX. Specify `axes_order` for other layouts, such as `"czyx"` or `"tzyx"`. The channel index starts at zero.
 
+For `import_grid` in RAM, omitted `resolution`, `None` and `"dynamic"` all enable dynamic sampling. An integer fixes the file level on just that node. Arrays can be fixed at level 0. Pin a configured source with `resolution=source.dataset_resolution`. File-backed imports use the source level by default and reject `"dynamic"`.
+
 ```python
 with ds.volume() as volume:
     dna = volume.import_grid(path, channel=2)
-    filtered = volume.import_grid(processed, name="Filtered", pixel_size=(0.1, 0.1, 0.4))
+    filtered = volume.import_grid(processed, name="Filtered", resolution=0, pixel_size=(0.1, 0.1, 0.4))
     volume.add_channel("DNA", grid=dna.o.grid)
     volume.add_channel("Filtered", grid=filtered.o.grid)
 ```

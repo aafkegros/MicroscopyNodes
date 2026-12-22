@@ -8,9 +8,9 @@ import bl_ext.blender_org.microscopynodes as micn
 # import microscopynodes as micn
 
 URL = "https://s3.embl.de/microscopynodes/FIBSEM_dino.zarr"
-ds = micn.Dataset("Dino EM", dynamic_scale=True)
+ds = micn.Dataset("Dino EM")
 with ds.volume() as volume:
-    em = volume.import_grid(URL, channel=0, name="EM")
+    em = volume.import_grid(URL, channel=0, name="EM", resolution="dynamic")
     volume.add_channel(
         "EM", grid=em.o.grid,
         shader=micn.VolumeShader(

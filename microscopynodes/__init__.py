@@ -58,6 +58,11 @@ def _test_register():
 
 def register():
     # print('in register')
+    """Register Microscopy Nodes with Blender once per standalone Python session.
+
+    Call before constructing datasets with the standalone package. Blender registers enabled
+    extensions automatically.
+    """
     for op in all_classes:
         try:
             # print(op)
@@ -81,6 +86,11 @@ def register():
     return
 
 def unregister():
+    """Stop RAM streams and remove Microscopy Nodes controls, properties and handlers from Blender.
+
+    Call when finished with a standalone session. Blender handles cleanup when disabling the
+    extension.
+    """
     from .blender_state.streams import stop_streams
     stop_streams()
     for prop in ("MiN_array_options", "MiN_channelList"):
