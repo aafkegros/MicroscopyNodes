@@ -100,7 +100,10 @@ class ChannelInput:
 
     @value.setter
     def value(self, value):
-        self.modifier_input.value = value
+        control = self.modifier_input
+        control.value = value
+        # The RAM reader reads evaluated modifier properties on the next refresh.
+        control.id_data.update_tag()
 
     def keyframe_insert(self, *, frame: float) -> bool:
         return self.modifier_input.keyframe_insert("value", frame=frame)

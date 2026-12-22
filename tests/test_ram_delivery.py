@@ -144,9 +144,9 @@ def test_first_signal_normalization_survives_view_changes(image, monkeypatch):
         assert len(reader.holder.data.vertices) == 128
 
     verify_peaks()
-    surface.node.inputs["Include"].default_value = False
+    ds.surface.channels["DNA"].inputs["Include"].value = False
     reader.refresh(interactive=False)
     assert len(reader.holder.data.vertices) == 64
-    surface.node.inputs["Include"].default_value = True
+    ds.surface.channels["DNA"].inputs["Include"].value = True
     reader.refresh(interactive=False)
     verify_peaks()

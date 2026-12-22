@@ -186,7 +186,7 @@ def test_live_ram_imports(sources):
     node = next(iter(obj.sources.values())).node
     stream = streams.stream_for_holder(ds.holder.object)
     channel, = stream.channels
-    node.inputs["Include"].default_value = False
+    next(iter(obj.channels.values())).inputs["Include"].value = False
     stream.sync_imports()
     assert not channel.enabled
     # Another instance, disconnected and manually renamed, still requests a read.
@@ -214,11 +214,11 @@ def test_keyframed_include_and_slice_anchor(sources):
     ds = micn.load(model)
     entry = next(iter(ds.volume.channels.values()))
     node = entry.import_node.node
-    include = node.inputs["Include"]
-    include.default_value = False
-    include.keyframe_insert("default_value", frame=0)
-    include.default_value = True
-    include.keyframe_insert("default_value", frame=1)
+    include = entry.inputs["Include"]
+    include.value = False
+    include.keyframe_insert(frame=0)
+    include.value = True
+    include.keyframe_insert(frame=1)
     stream = streams.stream_for_holder(ds.holder.object)
     tree = ds.volume.node_tree
     with ds.volume() as volume:
@@ -228,7 +228,7 @@ def test_keyframed_include_and_slice_anchor(sources):
         bpy.context.scene.frame_set(0)
         model.slice_cube_mode = mode
         ds.update(model, update_data=False)
-        assert not include.default_value
+        assert not include.value
         stream.sync_imports()
         assert not stream.channels[0].enabled
         assert entry.grid.node == clipped.node
@@ -332,7 +332,7 @@ def test_live_surface_dependency_keeps_hidden_volume(sources):
     stream = streams.stream_for_holder(ds.holder.object)
     stream.sync_imports()
     assert stream.channels[0].enabled
-    channel.import_node.node.inputs["Include"].default_value = False
+    channel.inputs["Include"].value = False
     stream.sync_imports()
     assert not stream.channels[0].enabled
 

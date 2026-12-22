@@ -120,18 +120,18 @@ def check_channels(dataset_model, test_render=True):
                     raise ValueError(f"{min_type} not in dataset, while setting is True")
                 source = ch_obj.channels[ch.name].import_node
                 assert source is not None
-                socket = ch_obj.channels[ch.name].import_node.node.inputs["Include"]
-                socket.default_value = False
+                socket = ch_obj.channels[ch.name].inputs["Include"]
+                socket.value = False
                 toggled.append((ch_obj, socket))
 
     if test_render:
         for ch_obj, socket in toggled:
-            socket.default_value = False
+            socket.value = False
         for ch_obj, socket in toggled:
             img1 = quick_render('1')
-            socket.default_value = True
+            socket.value = True
             img2 = quick_render('2')
-            socket.default_value = False
+            socket.value = False
             if np.array_equal(img1, img2):
                 raise ValueError(f"tried to turn off {socket.identifier}, render did not change")
             assert(not np.array_equal(img1, img2))

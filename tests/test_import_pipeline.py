@@ -55,7 +55,12 @@ def signature(dataset, model):
         assert node.inputs["Holder"].default_value == holder
         assert all(getattr(item, "default_attribute_name", "") != f"[{ch.identifier}_SWITCH_]"
                    for item in group.interface.items_tree)
-        assert not node.inputs["Include"].is_linked and node.inputs["Include"].default_value
+        channel = obj.channels[obj._channel_bundle_input(ch).name]
+        include = channel.inputs["Include"]
+        link, = node.inputs["Include"].links
+        assert link.from_node.type == "GROUP_INPUT"
+        assert link.from_socket.identifier == include.identifier
+        assert include.value and channel.included
         assert obj._channel_bundle_input(ch).is_linked
         evaluated = obj.object.evaluated_get(deps)
         mat = obj.object.data.materials[0]

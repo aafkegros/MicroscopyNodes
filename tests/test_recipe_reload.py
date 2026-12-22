@@ -162,6 +162,7 @@ def test_reload_requires_live_bundle_association(sources, monkeypatch):
     monkeypatch.setattr(recipes, "update_histogram", lambda *args: updates.append(args))
     recipes.refresh_histogram(ds.volume, stream.channel, stream.nodes)
     assert len(updates) == 1
+    next(iter(ds.volume.channels.values())).remove_input("Include")
     bundle.bundle_items.remove(bundle.bundle_items[0])
     recipes.refresh_histogram(ds.volume, stream.channel, stream.nodes)
     assert len(updates) == 1

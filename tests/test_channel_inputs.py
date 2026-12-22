@@ -45,15 +45,18 @@ def test_include_drives_ram_and_survives_reload(sources):
     model = micn.DatasetModel.from_file(sources[0])
     ds = micn.load(model)
     channel = next(iter(ds.volume.channels.values()))
-    assert not channel.inputs
-    include = channel.expose_input("Use data", channel.import_node.node.inputs["Include"])
+    assert list(channel.inputs) == ["Include"]
+    include = channel.inputs["Include"]
+    link, = channel.import_node.node.inputs["Include"].links
+    assert link.from_node.type == "GROUP_INPUT"
+    assert link.from_socket.identifier == include.identifier
     assert include.value and channel.included
     include.value = False
     include.keyframe_insert(frame=0)
     include.value = True
     include.keyframe_insert(frame=1)
     with pytest.raises(ValueError, match="animated"):
-        channel.remove_input("Use data")
+        channel.remove_input("Include")
     stream = streams.stream_for_holder(ds.holder.object)
     bpy.context.scene.frame_set(0)
     ds.update(model, update_data=False)
@@ -78,6 +81,7 @@ def test_default_thresholds_keep_identifiers(sources, tmp_path):
     assert a.identifier != b.identifier
     assert a.socket.min_value == 0 and a.socket.max_value == pytest.approx(1.001)
     for ch, control in ((first, a), (second, b)):
+        assert list(ch.inputs) == ["Include", "Threshold"]
         assert ch.mesh.node.inputs["Threshold"].links[0].from_socket.identifier == control.identifier
     a.value = .44
     a.keyframe_insert(frame=1)
@@ -159,6 +163,7 @@ def test_legacy_threshold_is_read_in_place(sources, legacy_input):
     ds.import_channel(micn.SourceModel.from_file(sources[0], name="DNA"), viz=micn.ChannelVizModel(surface=True))
     channel = ds.surface.channels["DNA"]
     channel.remove_input("Threshold")
+    channel.remove_input("Include")
     socket = legacy_input(channel.import_node.node, "THRESHOLD", channel.mesh.node.inputs["Threshold"])
     channel.inputs["Threshold"].value = .55
     attached = micn.Dataset.from_holder(ds.holder.object).surface.channels["DNA"]

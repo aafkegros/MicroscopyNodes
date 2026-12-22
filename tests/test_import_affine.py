@@ -72,6 +72,7 @@ def test_local_affine_and_legacy_reload(sources, monkeypatch, labels):
     assert source.affine[0, 1] == .5
     source.update_affine(CALIBRATION)
 
+    obj.channels["DNA"].remove_input("Include")  # Legacy graph with animation directly on the node.
     include_id = node.inputs["Include"].identifier
     node.inputs["Include"].keyframe_insert("default_value", frame=1)
     helper = external_matrix(monkeypatch, obj, group)

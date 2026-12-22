@@ -81,7 +81,20 @@ The [complete script](python_examples.md#project-onto-a-surface) also exposes di
 
 ## Expose a modifier control
 
-Each channel can group modifier controls in a panel named after the bundle entry. The default surface builder exposes **Threshold** this way. You can expose a nodebpy input or a Blender node input in the same tree.
+The default volume, surface and label mask recipes connect **Group Input** to the import node’s **Include** socket. Open the channel’s panel in the Geometry Nodes modifier to toggle it. Surface channels also expose **Threshold**.
+
+```python
+channel = ds.volume.channels["DNA"]
+include = channel.inputs["Include"]
+include.value = False
+include.keyframe_insert(frame=1)
+include.value = True
+include.keyframe_insert(frame=20)
+```
+
+Turning off **Include** disables every use of that import. RAM streaming follows the evaluated control. A surface importing the same data has its own switch and can still request the data. Use `channel.visible = False` to hide only the shader contribution.
+
+For a custom graph, `import_grid()` leaves **Include** on the node. Expose it with `expose_input()` if you want a modifier control.
 
 ```python
 from nodebpy import geometry as g
@@ -98,8 +111,6 @@ threshold.keyframe_insert(frame=1)
 threshold.value = .6
 threshold.keyframe_insert(frame=40)
 ```
-
-Include controls the import node and affects every downstream use of that grid. RAM streaming follows the evaluated control. Leave it on the node when you don't need it in the modifier.
 
 `cells.inputs` reads Blender’s current panel and modifier values. Use `threshold.socket` for the interface socket and `threshold.modifier_input` for direct access to Blender's value and animation methods. Calling `expose_input` again with the same name and target reuses the control. It refuses to overwrite a different link, driver or animation.
 

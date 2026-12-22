@@ -71,6 +71,7 @@ def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_m
         defaults = BranchDefaults(ch.identifier, ch.slot, low=metadata.get("threshold", 0.),
                                    high=metadata.get("threshold_upper", 1.), histogram=metadata.get("histogram"))
         entry = obj._add_channel(viz.name, socket, viz.volume_shader, defaults)
+    entry.expose_input("Include", node.inputs["Include"])
     node["_MiN_bundle_socket"] = entry._input.identifier
     return node
 

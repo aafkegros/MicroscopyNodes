@@ -61,6 +61,8 @@ def set_included(obj, node, value):
     owner, prop = control
     if not is_animated(owner, prop):
         setattr(owner, prop, value)
+        if prop == "value":
+            owner.id_data.update_tag()
 
 
 class _Channel:

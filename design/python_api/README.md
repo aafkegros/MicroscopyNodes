@@ -126,7 +126,7 @@ The editor creates its representation on entry. On successful exit it prepares t
 **Two independent controls** govern what is drawn and what is read.
 
 - `output.visible` mutes or unmutes the shader link for one managed output. Its geometry stays available.
-- `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. A disconnected but included duplicate still requests its own view. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
+- For a custom import with an unlinked socket, `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. A disconnected but included duplicate still requests its own view. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
 
 Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.channels["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. Use `obj.sources[name]` to access the existing import, including from `Dataset.from_holder`. Call `obj.sources[label].update_source(model.sources[name])` to replace one input. Runtime channels expose `import_node`, while `ChannelModel.source` describes input data before loading.
 
@@ -134,7 +134,7 @@ Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.channels["In
 
 `channel.expose_input("Distance", projected.i.distance, min_value=0.)` creates a Geometry Nodes modifier input and connects it to the node. The [projection example](examples/projection.py) exposes distance and sample count alongside the existing surface threshold. Read or keyframe the modifier through `channel.inputs["Distance"]`. Use `channel.remove_input("Distance")` to return a constant to the node.
 
-The default Include socket stays on the import node. Exposing it as a modifier control keeps RAM streaming connected to the same input. A shader’s visibility remains independent of this setting.
+Default volume, surface and label mask channels expose `channel.inputs["Include"]` through Group Input. Scripted imports leave the socket on the node unless the script explicitly exposes it. A shader’s visibility remains independent of this setting.
 
 ### Build a shader group
 
@@ -353,7 +353,7 @@ Derived outputs require no dummy source, cache or histogram. A custom output sta
 
 **Edit.** On add, append `_001`, `_002` and so on to resolve name collisions. Replacement requires an existing entry. Validate socket type and owning tree before changing links. Read another object's grid with Object Info and Get Named Grid in holder space. Reject dependency cycles. A replacement keeps the output identity, visibility, shader slot and custom links. A supplied style updates managed settings in place. Use `channel.visible` to hide a shader contribution while keeping its grid or mesh available.
 
-**Source inclusion.** New graphs use the import node's own `Include` input. For example, `imported.node.inputs["Include"].default_value = False` excludes that instance for all its consumers. An eligible included import requests data even if its output is disconnected. A single import with multiple links makes one request. Separate imports can share reads and packed samples when their views and normalization agree. Disabling one leaves samples needed by other consumers in place. Existing modifier switches remain connected in older files.
+**Source inclusion.** Use `channel.inputs["Include"].value = False` for default recipes or `imported.node.inputs["Include"].default_value = False` for an unlinked scripted import. Both exclude that instance for all its consumers. An eligible included import requests data even if its output is disconnected. A single import with multiple links makes one request. Separate imports can share reads and packed samples when their views and normalization agree. Disabling one leaves samples needed by other consumers in place. Existing modifier switches remain connected in older files.
 
 ## Shared materials and live branch editing
 

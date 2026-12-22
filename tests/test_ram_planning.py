@@ -51,10 +51,10 @@ def test_equal_views_and_independent_scale_choices(sources, monkeypatch):
     assert vertices == (28**3 + 2) // 3
     volume = ds.volume.sources["DNA"].node
     surface = ds.surface.sources["DNA"].node
-    surface.inputs["Include"].default_value = False
+    ds.surface.channels["DNA"].inputs["Include"].value = False
     streams._refresh_scene(bpy.context.scene)
     assert len(reader.channels) == 1 and len(reader.holder.data.vertices) == vertices
-    surface.inputs["Include"].default_value = True
+    ds.surface.channels["DNA"].inputs["Include"].value = True
     surface.inputs["Scale Mode"].default_value = "Multiscale"
     streams._refresh_scene(bpy.context.scene)
     assert reader.last_budget == 1 << 19
@@ -64,7 +64,7 @@ def test_equal_views_and_independent_scale_choices(sources, monkeypatch):
     assert surface.inputs["Size X"].default_value == 14
     assert volume.inputs["Scale Mode"].default_value == "Static Scale"
     assert surface.inputs["Scale Mode"].default_value == "Multiscale"
-    volume.inputs["Include"].default_value = False
+    ds.volume.channels["DNA"].inputs["Include"].value = False
     streams._refresh_scene(bpy.context.scene)
     assert reader.last_budget == 1 << 20
     channel, = reader.channels

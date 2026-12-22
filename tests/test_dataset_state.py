@@ -224,14 +224,14 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     node.label = "Edited"
     assert signal.node.label == "Edited" and "Signal" not in ds.volume.sources
     assert ds.volume.channels["Signal"].import_node.node.label == "Edited"
-    node.inputs["Include"].default_value = False
+    ds.volume.channels["Signal"].inputs["Include"].value = False
     extra = [min.SourceModel.from_array(np.ones((4, 4, 4)), name=name) for name in ("X", "Y")]
     with pytest.raises(ValueError, match="units"):
         attached.import_channels([extra[0], min.SourceModel.from_array(np.ones((4, 4, 4)), unit="nm")])
     assert "X" not in live
     assert [ch.node["_MiN_source_id"] for ch in attached.import_channels(extra)] == ["ch_id2", "ch_id3"]
     assert set(ds.volume.sources) == {"DNA", "Edited", "X", "Y"}
-    assert not node.inputs["Include"].default_value
+    assert not attached.volume.channels["Signal"].included
     if storage == "IN_RAM":
         stream, = streams._streams
         assert [c.enabled for c in stream.channels] == [True, False, True, True]

@@ -81,7 +81,7 @@ The GUI and convenience loaders choose the default visualizations. `build_reques
 
 ### Channel controls
 
-[Channel inputs](../../microscopynodes/blender_objects/channel_inputs.py) associate a bundle socket identifier with a Blender interface panel identifier on the bundle node. The panel contains the actual interface sockets. The live wrapper resolves values on the modifier by socket identifier. It stores no copies of socket names, values, links or animation. Default surfaces and scripts use the same `expose_input` method. Existing flat threshold and Include inputs remain readable in older scenes.
+[Channel inputs](../../microscopynodes/blender_objects/channel_inputs.py) associate a bundle socket identifier with a Blender interface panel identifier on the bundle node. The panel contains the actual interface sockets. The live wrapper resolves values on the modifier by socket identifier. It stores no copies of socket names, values, links or animation. Default recipes use `expose_input` to connect Include to Group Input for every channel. Surfaces also expose Threshold. Scripted graphs opt in to each control. Existing flat threshold and Include inputs remain readable in older scenes.
 
 `sort_channel_inputs()` matches the managed panels to bundle order and names in place. Include controls the underlying import instance. Threshold controls Grid to Mesh. The [targeted checks](../../tests/test_channel_inputs.py) cover scripted and default controls, RAM, animation, ordering and reopening saved files.
 

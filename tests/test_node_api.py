@@ -71,6 +71,7 @@ def test_reuse_renamed_import(sources):
     source = next(iter(ds.volume.sources.values()))
     entry = ds.volume.channels[source.node.label]
     raw = entry.import_node.node
+    entry.remove_input("Include")  # Exercise a manually animated node socket.
     raw.name = "My renamed input"
     raw.node_tree.name = "Custom import definition"
     raw.inputs["Include"].default_value = False

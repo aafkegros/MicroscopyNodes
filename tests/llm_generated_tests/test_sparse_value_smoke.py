@@ -32,7 +32,7 @@ def _render_histogram_shift_for_channel(dataset, ch, min_type):
     source = ch_obj.channels[ch.name].import_node
     assert source is not None
 
-    socket = ch_obj.channels[ch.name].import_node.node.inputs["Include"]
+    socket = ch_obj.channels[ch.name].inputs["Include"]
     assert socket is not None
 
     previous_axes_hide = dataset.axes.object.hide_render if dataset.axes is not None else None
@@ -43,12 +43,12 @@ def _render_histogram_shift_for_channel(dataset, ch, min_type):
         if dataset.slicecube is not None:
             dataset.slicecube.object.hide_render = True
 
-        socket.default_value = False
+        socket.value = False
         off_img = quick_render(f"{min_type}_off")
-        socket.default_value = True
+        socket.value = True
         on_img = quick_render(f"{min_type}_on")
     finally:
-        socket.default_value = True
+        socket.value = True
         if dataset.axes is not None:
             dataset.axes.object.hide_render = previous_axes_hide
         if dataset.slicecube is not None:

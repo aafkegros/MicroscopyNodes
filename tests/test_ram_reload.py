@@ -604,7 +604,7 @@ def test_gn_switches_share_reads_and_budget(reload_scene, monkeypatch):
     assert stream.last_budget == 32 << 20
 
     def switch(obj, channel, enabled):
-        obj._import_node(channel.channel).inputs["Include"].default_value = enabled
+        obj.channels[obj._channel_bundle_input(channel.channel).name].inputs["Include"].value = enabled
         obj.object.update_tag()
         _refresh_scene(scene)
 
@@ -700,6 +700,7 @@ def test_legacy_holder_reload_preserves_timing_and_links(reload_scene, legacy_in
     legacy = current.copy()
     legacy.interface.remove(legacy.interface.items_tree["Vertex Offset"])
     for node, obj in zip(nodes, (Dataset.from_holder(holder).volume, Dataset.from_holder(holder).surface)):
+        next(iter(obj.channels.values())).remove_input("Include")
         switch = legacy_input(node, "SWITCH", node.inputs["Include"])
         getattr(obj.gn_mod.properties.inputs, switch.identifier).value = True
         node.node_tree = legacy

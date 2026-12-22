@@ -175,9 +175,9 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     assert len(a.nodes) == 2 and len(b.nodes) == 1
     assert reads == [(0, 0), (1, 0)]
     initial = stream.last_budget
-    node = ds.volume.channels["A"].import_node.node
-    ds.surface.channels["A"].import_node.node.inputs["Include"].default_value = False
-    node.inputs["Include"].default_value = False
+    include = ds.volume.channels["A"].inputs["Include"]
+    ds.surface.channels["A"].inputs["Include"].value = False
+    include.value = False
     with ds.volume() as volume:
         # A disconnected but included duplicate remains a consumer.
         extra = micn.nodes.geometry.ImportMicroscopyVolume(
@@ -191,10 +191,9 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
         volume.node_tree.nodes.remove(extra)
     assert not a.key and b.key and stream.last_budget == 2 * initial
     assert set(streams.pool.limits[stream.registration]) == {1}
-    include = node.inputs["Include"]
-    include.keyframe_insert("default_value", frame=1)
-    include.default_value = True
-    include.keyframe_insert("default_value", frame=0)
+    include.keyframe_insert(frame=1)
+    include.value = True
+    include.keyframe_insert(frame=0)
     scene.frame_set(0)
     assert a.enabled and a.key[0] == 0
     scene.frame_set(1)
