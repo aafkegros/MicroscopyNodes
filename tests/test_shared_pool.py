@@ -31,7 +31,7 @@ def test_loaded_scale():
 def test_dataset_shares_split_by_channel(monkeypatch):
     class Stream:
         def __init__(self, count):
-            self.channels = [SimpleNamespace(visible=True) for _ in range(count)]
+            self.channels = [SimpleNamespace(visible=True, demand=i) for i in range(count)]
 
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 8)
     one, two = Stream(1), Stream(2)

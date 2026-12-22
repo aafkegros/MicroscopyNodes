@@ -42,7 +42,7 @@ class Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObjec
         return self._children().get(name)
 
     def __iter__(self) -> Iterator[str]:
-        # Keep the original volume, surface, label order for shared source lookup.
+        # Visit default objects in volume, surface, label order.
         children = self._children()
         for name in recipes.DEFAULT_NAMES:
             if name in children:
@@ -228,7 +228,7 @@ class Dataset:
         scene.frame_end = max(scene.frame_end, end)
 
     def update(self, model: DatasetModel, *, update_data: bool = True, update_settings: bool = True) -> None:
-        """Refresh data and/or reapply managed settings. Data alone preserves styled channels."""
+        """Refresh default recipes, preserving independent inputs and their graphs."""
         from .import_pipeline import build_request, run_import
 
         request = build_request(model, holder=self.holder.object,
@@ -257,7 +257,7 @@ class Dataset:
         return result
 
     def _apply_batch(self, dataset_model, visualization, *, slice_cube_mode, update_data,
-                       update_settings, stream, append=False, targets=()):
+                       update_settings, stream, append=False, targets=(), independent=(), converted=None):
         """Create or update this dataset's Blender objects and their node links.
 
         For a data update, prepare_data has already supplied file paths and
@@ -287,12 +287,12 @@ class Dataset:
                 affine.check_writable(node)
         elif not append:
             products = {item.identifier: item.products for item in dataset_model.channels}
-            for node in self._imports():
+            for node in recipes.dataset_imports(self):
                 kind = "grid" if "Grid" in node.outputs else "label_mesh"
                 product = products.get(source_id(node), {}).get(kind)
                 if product is not None and product.constructors:
                     affine.check_writable(node)
-        extending = append and self.holder.DATASET_INPUT_SCALE in self.holder.object
+        extending = (append or bool(independent)) and self.holder.DATASET_INPUT_SCALE in self.holder.object
         if extending:
             self._extend_placement(dataset_model)
         else:
@@ -315,6 +315,10 @@ class Dataset:
             self._apply_recipes(dataset_model, visualization, slice_cube_mode, origin,
                                 append=append, update_settings=update_settings)
 
+        if converted:
+            for node in independent:
+                if source := converted.get(source_id(node)):
+                    geometry.bind_grid_data(node, source.products["grid"])
         if stream is not None:
             stream.attach(self)
         elif self.holder.object.get("_MiN_stream_id") is not None:
@@ -322,7 +326,7 @@ class Dataset:
             detach_stream(self.holder.object)
             self.holder.object.pop("_MiN_stream_id", None)
         # Commit only after the data update succeeds, including modal exports.
-        if not extending:
+        if not append or not extending:
             self.holder.store_reload_settings(dataset_model)
         self._extend_timeline(dataset_model)
 
@@ -374,7 +378,7 @@ class Dataset:
                 continue
             obj.object.parent = self.holder.object
             obj.object.matrix_parent_inverse.identity()
-            if obj is not slicecube:
+            if not isinstance(obj, SliceCubeObject):
                 obj._set_holder(self.holder.object)
 
         if slicecube is not None:

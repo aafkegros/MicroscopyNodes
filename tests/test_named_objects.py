@@ -145,6 +145,9 @@ def test_named_object_example(example):
     assert objects["Membrane"].bundle["Signal"].shader.opacity == pytest.approx(.25)
     assert objects["Fluorescence"].bundle["Signal"].shader.opacity != pytest.approx(.25)
     assert objects["Annotations"].bundle["Nucleus"].inputs["Threshold"].value == pytest.approx(.45)
+    membrane = objects["Membrane"].bundle["Signal"].import_node
+    assert membrane.path == result["sharper"].source
+    assert membrane.affine[0, 3] == 1 and result["nucleus"].affine[0, 3] == 0
 
 
 def test_mapping_resolves_exact_blender_child(sources):
@@ -232,7 +235,7 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
     assert ds.volume.object != original
     assert ds.volume.bundle[name].shader.opacity == pytest.approx(.8)
     assert archived.shader.opacity == pytest.approx(.29)
-    assert archived.included and archived.source.path == ds.volume.bundle[name].source.path
+    assert archived.included and archived.import_node.path == ds.volume.bundle[name].import_node.path
     assert archived.identifier == before
     assert archived.identifier != ds.volume.bundle[name].identifier
 

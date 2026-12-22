@@ -7,12 +7,13 @@ from typing import TYPE_CHECKING
 import bpy
 from nodebpy.builder import FloatSocketGrid
 
+from ..blender_state.sources import source_id
 from ..handle_blender_structs.node_handling import get_socket, insert_slicing, remove_slicing, set_name_socket
 from ..nodes.geometry import builders as geometry
 from ..nodes.shader.builders import BranchDefaults
 from ..nodes.shader.histogram import update_histogram
 from ..ui.preferences import addon_preferences
-from .channels import set_included
+from .channels import associated_input, set_included
 
 if TYPE_CHECKING:
     from .multichannel import MultiChannelObject
@@ -20,6 +21,17 @@ if TYPE_CHECKING:
 
 
 DEFAULT_NAMES = ("volume", "surface", "labelmask")
+
+
+def imports(obj: "MultiChannelObject"):
+    """Only explicit associations with live bundle inputs belong to default recipes."""
+    bundle = obj.node_group.nodes.get("Channel Bundle")
+    return (node for node in obj._import_nodes() if associated_input(bundle, node) is not None)
+
+
+def dataset_imports(dataset):
+    for obj in dataset.objects.values():
+        yield from imports(obj)
 
 
 def frame_color(kind):
@@ -90,18 +102,24 @@ def update_default_channel(obj: "MultiChannelObject", entry, ch, viz):
         remap.inputs["# Objects"].default_value = mesh.metadata["max"]
 
 
+def refresh_histogram(volume: "MultiChannelObject", ch, nodes):
+    """A deferred RAM result may arrive after the volume channel was detached."""
+    if (volume.exists and volume.object.data.materials and volume._import_node(ch) in nodes
+            and volume._channel_bundle_input(ch) is not None):
+        update_histogram(volume.material.node_tree, ch.identifier, ch.products["grid"].metadata["histogram"])
+
+
 def _required_slots(model):
     buffer = int(getattr(addon_preferences(bpy.context), "extra_channel_slots", 2))
     return max(ch.slot for ch in model.channels) + 1 + buffer
 
 
 def refresh_imports(obj: "MultiChannelObject", model, holder, origin, *, enabled: set[str] | None = None):
-    """Rebind scripted imports to prepared data without applying default recipes."""
+    """Refresh recipe bindings, including recipes moved to a renamed tree."""
     sources = {ch.identifier: ch for ch in model.channels}
-    for node in obj._import_nodes():
-        key = node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
-        # A renamed default tree may still use its original grid or label mesh.
-        if enabled is None or _scripted_import(node):
+    for node in imports(obj):
+        key = source_id(node)
+        if enabled is None:
             source = sources.get(key)
             if source is not None and geometry.bind_import(node, source, holder.object, origin):
                 continue
@@ -123,7 +141,7 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
 
     for ch, viz in channels:
         node = obj._import_node(ch)
-        if node is not None and _scripted_import(node):
+        if node is not None and obj._channel_bundle_input(ch) is None:
             continue
         artifact = ch.products["label_mesh" if obj.local_name == "labelmask" else "grid"]
         if artifact.constructors and node is None:
@@ -160,11 +178,10 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
         obj.object.scale = (1.0, 1.0, 1.0)
 
 
-def _scripted_import(node):
-    return "_MiN_source_id" in node and "_MiN_bundle_socket" not in node
-
-
 def update_settings(obj: "MultiChannelObject", dataset_model, channels):
+    channels = [(ch, viz) for ch, viz in channels if obj._channel_bundle_input(ch) is not None]
+    if not channels:
+        return
     obj._ensure_channel_capacity(_required_slots(dataset_model))
     for ch, viz in channels:
         update_channel_settings(obj, ch, viz)
@@ -175,14 +192,14 @@ def update_settings(obj: "MultiChannelObject", dataset_model, channels):
 
 
 def update_channel_settings(obj: "MultiChannelObject", ch, viz):
-    node = obj._import_node(ch)
-    if node is None or node.get("_MiN_unloaded") or _scripted_import(node):
-        return
-    node.label = ch.name
-    set_included(obj, node, getattr(viz, obj.local_name))
     socket = obj._channel_bundle_input(ch)
     if socket is None:
         return
+    node = obj._import_node(ch)
+    if node.get("_MiN_unloaded"):
+        return
+    node.label = ch.name
+    set_included(obj, node, getattr(viz, obj.local_name))
     entry = obj.bundle[socket.name]
     if entry._branch:
         entry.shader.frame["_MiN_bundle_socket"] = socket.identifier
@@ -219,6 +236,8 @@ def slice_cube_target(obj, ch):
 
 
 def set_parent_and_slicer(obj, parent, slice_cube, ch, geometry_mode):
+    if obj._channel_bundle_input(ch) is None:
+        return
     obj.object.parent = parent
     obj.object.matrix_parent_inverse.identity()
     configure_geometry_slicing(obj, ch, slice_cube, geometry_mode)
@@ -234,6 +253,4 @@ def set_parent_and_slicer(obj, parent, slice_cube, ch, geometry_mode):
 
 def configure_geometry_slicing(obj, ch, slice_cube, enabled):
     node = obj._import_node(ch)
-    if node is None or ("_MiN_source_id" in node and "_MiN_bundle_socket" not in node):
-        return
     geometry.configure_slicing(node, ch.identifier, slice_cube_target(obj, ch), slice_cube, enabled)

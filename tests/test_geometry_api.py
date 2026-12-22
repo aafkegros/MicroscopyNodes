@@ -20,13 +20,14 @@ def test_empty_and_mask(sources, storage):
         dna = volume.import_grid(source)
         assert ds.volume.sources["DNA"].node == dna.node and dna.node.get("_MiN_unloaded")
         assert volume.sources["DNA"].node == dna.node
+        with pytest.raises(ValueError, match="Finish the import"):
+            dna.update_source(source)
         signal = volume.import_grid(micn.SourceModel.from_file(sources[1], name="Signal"))
         mask = mg.MaskGrid(grid=signal.o.grid, with_="Grid", mask=dna.o.grid, holder=ds.holder.object)
         a = volume.add_channel("Inside", grid=mask.o.inside_mask,
                                shader=micn.VolumeShader(colormap="inferno", contrast_limits=(0.1, 0.9)))
         b = volume.add_channel("Outside", grid=mask.o.outside_mask)
     assert a.shader_slot == 0 and b.shader_slot == 1
-    assert a.source is None and b.source is None
     assert a.import_node is None and b.import_node is None
     a.visible = False
     assert not a.visible and b.visible and signal.node.inputs["Include"].default_value
@@ -403,8 +404,8 @@ def test_custom_mesh_in_label_tree_survives_default_updates(sources, extra_impor
     assert live.mesh.node == path.node and live.shader.frame == channel.shader.frame
     assert live.inputs["Cutoff"].value == pytest.approx(.47)
     assert attached.labelmask.sources[model.channels[0].source.name].node == node
-    assert bool(node.get("_MiN_unloaded")) == extra_import
-    assert node.inputs["Include"].default_value != extra_import
+    assert not node.get("_MiN_unloaded")
+    assert node.inputs["Include"].default_value
     assert attached.labelmask.node_tree == tree
     assert not any(n.name.startswith("GRID_TO_MESH_") for n in tree.nodes)
 

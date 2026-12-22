@@ -22,12 +22,12 @@ def shared(sources, storage):
 
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
-def test_split_and_rejoin(sources, storage):
+def test_independent_replacement(sources, storage):
     ds = shared(sources, storage)
     holder = ds.holder.object
     vol = ds.volume.bundle["DNA"]
     sibling = ds.surface.bundle["DNA"]
-    original = sibling.source
+    original = sibling.import_node
     count = len(ds.volume.node_tree.nodes)
     assert isinstance(vol.import_node, ImportMicroscopyVolume)
     assert isinstance(sibling.import_node, ImportMicroscopyVolume)
@@ -48,8 +48,8 @@ def test_split_and_rejoin(sources, storage):
     other = micn.SourceModel.from_file(sources[1], name="Signal")
     new = micn.update_source(target, other)
     assert new.node != original.node
-    assert vol.source.node == new.node and new.path == str(sources[1])
-    assert sibling.source.node == original.node and original.path == str(sources[0])
+    assert vol.import_node.node == new.node and new.path == str(sources[1])
+    assert sibling.import_node.node == original.node and original.path == str(sources[0])
     assert vol.import_node.node == target and vol.grid.socket == link
     assert vol.shader.opacity == pytest.approx(.27)
     assert not target.inputs["Normalized"].default_value
@@ -61,13 +61,13 @@ def test_split_and_rejoin(sources, storage):
     micn.update_affine(target, np.diag([2., 2., 2., 1.]))
     assert matrix(target)[0, 0] == 2
     np.testing.assert_allclose(matrix(sibling.import_node.node), before)
-    micn.update_source(target, original)
-    assert len(ds.volume.sources) == 1 and len(ds.surface.sources) == 1
-    np.testing.assert_allclose(matrix(target), before)
-    assert not target.inputs["Normalized"].default_value
-    if storage == "IN_RAM":
-        assert len(stream.channels) == 1
-        assert target.inputs["Vertex Offset"].default_value == sibling.import_node.node.inputs["Vertex Offset"].default_value
+    for invalid in (original, original.node):
+        with pytest.raises(TypeError, match="SourceModel"):
+            micn.update_source(target, invalid)
+        with pytest.raises(TypeError, match="SourceModel"):
+            new.update_source(invalid)
+    assert new.path == str(sources[1])
+    np.testing.assert_allclose(matrix(sibling.import_node.node), before)
 
 
 def test_scripted_node(sources):
@@ -76,12 +76,12 @@ def test_scripted_node(sources):
         imported = vol.import_grid(sources[0], name="Initial")
         a = vol.add_channel("A", grid=imported.o.grid)
         b = vol.add_channel("B", grid=imported.o.grid)
-    old = a.source
+    old = a.import_node
     imported.node.inputs["Include"].default_value = False
     updated = imported.update_source(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Changed"))
     assert not a.included
     assert updated is imported and updated.node == old.node and len(vol.sources) == 1
-    assert a.source.node == b.source.node == updated.node
+    assert a.import_node.node == b.import_node.node == updated.node
     assert len(streams.stream_for_holder(ds.holder.object).channels) == 1
     imported.update_affine(np.diag([3., 1., 1., 1.]))
     assert matrix(imported.node)[0, 0] == 3
@@ -96,7 +96,6 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     ds = shared(sources, "IN_RAM")
     holder = ds.holder.object
     stream = streams.stream_for_holder(holder)
-    channel, = stream.channels
     target = ds.surface.bundle["DNA"].import_node.node
     original = matrix(target)
     original[:3, 3] += ds.holder.dataset_intermediate_bbox[0]
@@ -130,7 +129,6 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
     ds = shared(sources, "IN_RAM")
     stream = streams.stream_for_holder(ds.holder.object)
     target = ds.volume.bundle["DNA"].import_node.node
-    other = ds.surface.bundle["DNA"].import_node.node
     before = matrix(target)
     with pytest.raises(ValueError, match="invertible"):
         micn.update_affine(target, np.diag([0, 1, 1, 1]))
@@ -143,7 +141,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
     monkeypatch.setattr(import_pipeline, "prepare_data", fail)
     with pytest.raises(RuntimeError, match="Read failed"):
         micn.update_source(target, micn.SourceModel.from_file(sources[1]))
-    assert ds.volume.bundle["DNA"].source.path == ds.surface.bundle["DNA"].source.path
+    assert ds.volume.bundle["DNA"].import_node.path == ds.surface.bundle["DNA"].import_node.path
     assert streams.stream_for_holder(ds.holder.object) is stream
     target.inputs["Affine XX"].keyframe_insert("default_value", frame=1)
     with pytest.raises(ValueError, match="animated"):
@@ -159,9 +157,9 @@ def test_update_label_mesh(sources):
     node = ch.import_node
     assert isinstance(node, ImportMicroscopyMeshes)
     assert node.o.geometry.socket == node.node.outputs['Geometry']
-    old = ch.source.path
+    old = ch.import_node.path
     new = node.update_source(micn.SourceModel.from_array(data * 2, name="New"))
-    assert new.path != old and ch.source.node == new.node
+    assert new.path != old and ch.import_node.node == new.node
     assert ch.import_node.node == node.node and ch.name == "Objects"
     node.update_affine(np.diag([2, 3, 4, 1]))
     np.testing.assert_array_equal(matrix(node.node).diagonal(), [2, 3, 4, 1])
@@ -179,8 +177,8 @@ def test_saved_binding_and_offline_calibration(sources, tmp_path):
     restored = micn.Dataset.from_holder(bpy.data.objects[holder_name])
     volume = restored.volume.bundle["DNA"]
     sibling = restored.surface.bundle["DNA"]
-    assert volume.source.path == str(sources[1])
-    assert sibling.source.path == str(sources[0])
+    assert volume.import_node.path == str(sources[1])
+    assert sibling.import_node.path == str(sources[0])
     before = matrix(sibling.import_node.node)
     micn.update_affine(volume.import_node.node, np.diag([5, 5, 5, 1]))
     assert matrix(volume.import_node.node)[0, 0] == 5
@@ -207,6 +205,6 @@ def test_same_file_independent_calibration(sources):
     other = micn.Dataset()
     with other.volume() as volume:
         volume.import_grid(sources[0], name="Other")
-    with pytest.raises(ValueError, match="between datasets"):
+    with pytest.raises(TypeError, match="SourceModel"):
         micn.update_source(target, other.volume.sources["Other"])
     assert len(ds.volume.sources) == len(ds.surface.sources) == 1

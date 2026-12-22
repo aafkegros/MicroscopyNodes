@@ -84,8 +84,17 @@ def _history_changed(*_):
         stream.needs_rebind = True
 
 
+def _views(stream):
+    """Use one representative per compatible demand, across all trees of a holder."""
+    views: dict[tuple, int] = {}
+    for i, channel in enumerate(stream.channels):
+        if channel.visible:
+            views.setdefault(channel.demand, i)
+    return views.values()
+
+
 def _demand(stream):
-    return sum(c.visible for c in stream.channels)
+    return len(_views(stream))
 
 
 def _budgets(streams):
@@ -97,7 +106,7 @@ def _budgets(streams):
 
 def _limits(budgets):
     # Each visible view contributes its share to the worker's bounded cache.
-    return {s.registration: {i: budget // 4 for i, c in enumerate(s.channels) if c.visible}
+    return {s.registration: {i: budget // 4 for i in _views(s)}
             for s, budget in budgets.items()}
 
 

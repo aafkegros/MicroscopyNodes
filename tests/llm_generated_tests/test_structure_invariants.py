@@ -105,7 +105,7 @@ def test_volume_load_builds_expected_geometry_and_shader_structure():
 
     visible_channels = [ch for ch in dataset_model.channels if ch.viz.volume]
     for ch in visible_channels:
-        key = dataset.volume.bundle[ch.name].source.node["_MiN_source_id"]
+        key = dataset.volume.bundle[ch.name].import_node.node["_MiN_source_id"]
         assert gn_nodes.get(f"IMPORT_{key}") is not None
         slicer = gn_nodes.get(f"SLICE_CUBE_{key}")
         if dataset_model.slice_cube_mode == "GEOMETRY":

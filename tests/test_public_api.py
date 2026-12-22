@@ -18,6 +18,10 @@ def test_scripting_signatures():
     assert not hasattr(micn, "Source")
     assert not hasattr(micn, "ImportedSource")
     assert not hasattr(micn.Dataset, "sources")
+    for cls in (micn.VolumeChannel, micn.MeshChannel):
+        assert not hasattr(cls, "source")
+    for update in (micn.update_source, ImportMicroscopyVolume.update_source, ImportMicroscopyMeshes.update_source):
+        assert get_type_hints(update)["source"] is micn.SourceModel
     assert not hasattr(micn.Dataset, "set_state")
     assert not hasattr(micn.MultiChannelObject, "import_node")
     add = micn.MultiChannelObject.add_channel
@@ -87,6 +91,8 @@ def test_generated_reference():
         else:
             assert f"## {name}\n" in reference
     assert "import_node: ImportMicroscopyVolume | ImportMicroscopyMeshes | None" in reference
+    assert "micn.update_source(node: ImportNode, source: SourceModel) -> Import" in reference
+    assert "source: ImportMicroscopyVolume | ImportMicroscopyMeshes | None" not in reference
     assert "add_channel(name: str, *, mesh:" in reference
     assert "add_channel(name: str, *, grid:" in reference
     assert micn.SourceModel.model_fields["affine"].description in reference

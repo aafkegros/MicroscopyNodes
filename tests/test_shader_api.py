@@ -150,7 +150,7 @@ def test_gui_empty_channel(sources):
     bpy.context.view_layer.objects.active = ds.volume.object
     assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}
     empty = ds.volume.bundle["Channel 2"]
-    assert empty.source is None and empty.shader.material == ds.volume.material
+    assert empty.import_node is None and empty.shader.material == ds.volume.material
     assert empty.shader.attribute.attribute_name == empty.name
     target = ds.volume.node_tree.nodes["Channel Bundle"].inputs[empty.name]
     assert not target.is_linked
@@ -235,12 +235,12 @@ def test_explicit_viz_shaders(sources):
         first = volume.import_grid(sources[0], name="DNA")
         second = volume.import_grid(sources[1], name="Signal")
         output = volume.add_channel("Custom", grid=first.o.grid, shader=volume_style)
-    assert output.source.node == ds.volume.sources["DNA"].node
+    assert output.import_node.node == ds.volume.sources["DNA"].node
     assert output.shader.opacity == pytest.approx(.35) and not output.shader.emission
     np.testing.assert_allclose(output.shader.contrast_limits, volume_style.contrast_limits)
     with ds.volume() as volume:
         volume.replace_channel("Custom", grid=second.o.grid)
-    assert output.source.node == ds.volume.sources["Signal"].node
+    assert output.import_node.node == ds.volume.sources["Signal"].node
     assert output.shader.opacity == pytest.approx(.35)
     for rep in (ds.surface, ds.labelmask):
         with rep() as obj:
@@ -249,7 +249,7 @@ def test_explicit_viz_shaders(sources):
         assert mesh.shader.copy().emission is False
         mesh.shader.principled.inputs["Emission Strength"].default_value = 2.
         assert mesh.shader.copy().emission is None
-        assert mesh.source is None
+        assert mesh.import_node is None
 
 
 def test_standalone_shader_paths(sources):

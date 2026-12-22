@@ -4,7 +4,6 @@ from typing import Self, TYPE_CHECKING
 import bpy
 import numpy as np
 
-from ... import geometry
 from ....data_model import Affine
 if TYPE_CHECKING:
     from .... import SourceModel
@@ -31,9 +30,7 @@ class _ImportAccess:
         """Zero-based channel index within the original data."""
         return self.node.inputs["channel_ix"].default_value
 
-    def update_source(
-        self, source: "SourceModel | geometry.ImportMicroscopyVolume | geometry.ImportMicroscopyMeshes",
-    ) -> Self:
+    def update_source(self, source: SourceModel) -> Self:
         """Rebind this instance and return it. Other imports keep their current data."""
         from ....blender_state.node_updates import update_source
         update_source(self.node, source)

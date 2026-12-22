@@ -115,7 +115,7 @@ def test_replacement_and_draining_transfer_are_charged_once(monkeypatch):
 
     class Reader:
         def __init__(self, count, size):
-            self.channels = [SimpleNamespace(visible=True) for _ in range(count)]
+            self.channels = [SimpleNamespace(visible=True, demand=i) for i in range(count)]
             self.last_budget = 4096
             self.resident_bytes = lambda: size
 

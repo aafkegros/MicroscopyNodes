@@ -5,7 +5,7 @@ import bpy
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid
 
-from ..blender_state.sources import _wrap_volume
+from ..blender_state.sources import _wrap_volume, source_id
 from ..io.artifacts import ChannelImportModel
 from ..data_model import SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume
@@ -65,7 +65,7 @@ class _EditSession:
         })
 
     def import_grid(self, source: SourceModel, name: str | None) -> ImportMicroscopyVolume:
-        from ..blender_state.import_pipeline import _reserved_slots, allocate_slot, check_units
+        from ..blender_state.import_pipeline import _reserved_slots, allocate_slot, check_units, retry_import
 
         ds = self.dataset
         holder = ds.holder.object
@@ -75,14 +75,11 @@ class _EditSession:
         name = unique_channel_name(label, names)
         # Retry an interrupted edit with the supplied model. No reader or
         # input configuration survives on the handle after the block.
-        node = next((n for n in self.obj._import_nodes()
-                     if n not in self._pending and n.get("_MiN_unloaded") and "_MiN_bundle_socket" not in n
-                     and n.label == name and n.inputs["original_path"].default_value == source.source
-                     and n.inputs["channel_ix"].default_value == source.ix), None)
+        node = retry_import(self.obj, self._pending, source, name)
         if node is None:
             slot = allocate_slot(source, _reserved_slots(ds))
         else:
-            slot = int(node["_MiN_source_id"].removeprefix("ch_id"))
+            slot = int(source_id(node).removeprefix("ch_id"))
         check_units(ds, source)
         local = SourceImport(data=source, name=name, slot=slot, products={"grid": ChannelImportModel()})
         if node is None:

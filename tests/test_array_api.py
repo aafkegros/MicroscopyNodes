@@ -162,7 +162,7 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     read = multiscale.read_plans
 
     def track(batch):
-        reads.extend((plan.level.source["slot"], frame) for plan, frame, *_ in batch)
+        reads.extend((plan.level.source["channel"], frame) for plan, frame, *_ in batch)
         return read(batch)
 
     monkeypatch.setattr(multiscale, "read_plans", track)

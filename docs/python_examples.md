@@ -48,7 +48,7 @@ Combine two arrays without concatenating their channel axes.
 
 ## Named objects
 
-Place two separate volumes and an annotation mesh under one holder. Both volumes use the same channel name with independent shaders.
+Place two separate volumes and an annotation mesh under one holder. Both volumes use the same channel name with independent shaders. The script replaces the membrane data and shifts just that import.
 
 ```python
 --8<-- "design/python_api/examples/named_objects.py"

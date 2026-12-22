@@ -19,13 +19,13 @@ def parse_blender_ui():
     dataset = None
     if scn.MiN_reload is not None:
         from ..blender_state import Dataset
+        from ..blender_objects import recipes
 
         dataset = Dataset.from_holder(scn.MiN_reload)
-        # The panel builds channel IDs from indices in one file. It cannot
-        # safely rebind a graph assembled from independent files.
+        # The panel edits one file's recipes.
         paths = {
             node.inputs["original_path"].default_value
-            for node in dataset._imports()
+            for node in recipes.dataset_imports(dataset)
             if "original_path" in node.inputs and not node.get("_MiN_unloaded")
         }
         if len(paths) > 1:

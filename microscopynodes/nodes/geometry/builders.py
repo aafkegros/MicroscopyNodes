@@ -78,18 +78,15 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     artifact = source.products.get("grid" if grid else "label_mesh")
     if artifact is None or not artifact.constructors:
         return False
-    inputs = artifact.constructors[0]
     if grid and "Vertex Offset" not in node.inputs:
         affine.check_writable(node)
         ensure_grid_group(node)
     group = ImportMicroscopyVolume if grid else ImportMicroscopyMeshes
     affine.bind(node, group, source.data.holder_affine(origin))
     if grid:
-        # Reset both menus when reusing an existing RAM node for a VDB.
-        inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **inputs}
-        node.inputs["Scale Mode"].hide = artifact.file_backed
-        apply_volume_metadata(node, artifact.metadata)
-    _write_import_inputs(node, inputs)
+        bind_grid_data(node, artifact)
+    else:
+        _write_import_inputs(node, artifact.constructors[0])
     node.label = source.name
     if not node.inputs["Holder"].is_linked:
         node.inputs["Holder"].default_value = holder
@@ -97,19 +94,12 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     return True
 
 
-def reuse_import(node, original, *, preserve_display=False):
-    """Reuse a live product in the same holder without touching local display controls."""
-    affine.check_writable(node)
-    values = affine.read(original)
-    for socket in original.inputs:
-        if socket.name in ("Include", affine.MATRIX, *affine.COEFFICIENTS) or (preserve_display and socket.name == "Normalized"):
-            continue
-        if hasattr(socket, "default_value") and not socket.is_linked:
-            target = node.inputs[socket.name]
-            target.default_value = socket.default_value
-            target.hide = socket.hide
-    affine.write_all([(node, values)])
-    node.pop("_MiN_unloaded", None)
+def bind_grid_data(node, artifact):
+    """Switch storage without changing the instance's affine, label or display controls."""
+    inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **artifact.constructors[0]}
+    node.inputs["Scale Mode"].hide = artifact.file_backed
+    apply_volume_metadata(node, artifact.metadata)
+    _write_import_inputs(node, inputs)
 
 
 def _write_import_inputs(node, inputs):
@@ -138,6 +128,7 @@ def _source(node):
 
 def _box_mask(node, identifier):
     source = _source(node)
+    mask: MaskMesh | MaskGrid
     x, y = node.location
     with TreeBuilder.geometry(node.id_data, clear=False, arrange=None, split_inputs=False):
         if source.type == "GEOMETRY":

@@ -28,6 +28,14 @@ with ds.mesh("Annotations") as annotations:
     outline = annotations.add_channel("Nucleus", mesh=mesher.o.mesh)
     outline.expose_input("Threshold", mesher.i.threshold, min_value=0., max_value=1.)
 
+# Rebind the existing membrane import. Its shader and downstream links survive.
+membrane_input = shell.sources["Membrane signal"]
+sharper = micn.SourceModel.from_array(membrane**2, name="Membrane signal")
+membrane_input.update_source(sharper)
+placement = membrane_input.affine
+placement[0, 3] += 1.0
+membrane_input.update_affine(placement)
+
 # Modifier keys stay local to this dataset even when Blender suffixes object names.
 objects = ds.objects
 signal_shader = objects["Membrane"].bundle["Signal"].shader

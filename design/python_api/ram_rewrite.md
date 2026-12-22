@@ -1,6 +1,6 @@
 # RAM streaming from individual import nodes
 
-**Implementation plan.** Steps 1–6 are complete. The `import_grid()` changes from step 7 are also complete. Step 7 covers the remaining API and GUI changes. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
+**Implementation plan.** Steps 1–7 are complete. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
 
 ## Decision
 
@@ -8,9 +8,9 @@ An import node is one consumer of data. Blender owns the configuration of that i
 
 **Each import node owns its affine.** Both grid and label mesh imports store their calibration in Blender on the individual group instance. Two nodes can start from the same model, read the same chunks and have different transforms. Every output connected to one instance follows its transform. Keep the holder mesh, file cache format and GUI workflow. Evolve the group interface with a migration path for saved trees.
 
-## Target scripting API
+## Scripting API
 
-The following examples describe the intended behavior after the API cutover.
+Create one import for each independent input.
 
 ```python
 from nodebpy import geometry as g
@@ -35,7 +35,7 @@ affine[0, 3] += 2.0
 outline.update_affine(affine)
 ```
 
-Passing the same `SourceModel` twice should eventually give the same result and read count as passing the path twice. Reusing the Python object has no special meaning. Where a mesh should follow the **processed output** of a different tree, keep the explicit graph dependency.
+Passing the same `SourceModel` twice gives the same result and read count as passing the path twice. Reusing the Python object has no special meaning. Where a mesh should follow the **processed output** of a different tree, keep the explicit graph dependency.
 
 ```python
 with ds.mesh("Measurements") as mesh:
@@ -54,13 +54,15 @@ with ds.mesh("Measurements") as mesh:
 | `node.update_source(model)` | Stage the replacement data and its model affine together. On success, change only this instance. Preserve downstream links, Include and display controls. Return the same wrapper. |
 | `ds.add_channel(...)`, `ds.add_channels(...)` | Retain current convenience returns for the first enabled recipe per input. Select any other instance through its object. |
 
-The editor now accepts a path, array or model. Remove the remaining overload accepting another import node as input to `update_source`, including the top-level function, in step 7. Keep raw bpy and typed wrappers as **targets**. Use `surface.import_grid(path, name="DNA")` for a new input. Reconstructing arbitrary original arrays from a saved graph is outside this work.
+### Migration
 
-Retire the redundant runtime `channel.source` accessor once its bound-only checks are migrated. Preserve `ChannelModel.source`. Where callers need to know about pending data, use the existing internal binding check and document when a node can be updated. Keep dataset-wide enumeration private. Do not introduce a public request API or a persistent source registry.
+- Pass a `SourceModel` as the replacement in `node.update_source(model)` or `micn.update_source(node, model)`. Both a raw Blender node and a typed wrapper work as the target.
+- Use `channel.import_node` in place of runtime `channel.source`. The configuration field `ChannelModel.source` remains. Imports created inside a `with` block can be wired immediately. Wait until the block closes successfully before updating them.
+- To fan out an import within a tree, reuse its output or look up `obj.sources[name].o.grid`. Use `read_grid(channel)` for a processed result from another tree.
 
-## Where the current implementation couples nodes
+## Boundaries for sharing
 
-- [Editing](../../microscopynodes/blender_objects/editing.py) creates a slot per scripted import, except when retrying a failed binding. [Node updates](../../microscopynodes/blender_state/node_updates.py) split and rejoin slots.
+- [Editing](../../microscopynodes/blender_objects/editing.py) creates a slot per scripted import, except when retrying a failed binding. [Node updates](../../microscopynodes/blender_state/node_updates.py) change one binding at a time.
 - [StreamingDataset](../../microscopynodes/blender_state/in_memory.py) groups instances into a `ChannelStream`. Each instance contributes a separate request. The planner reads each Scale Mode independently. Requests with the same view and normalization history can share a delivery. An unresolved transform requires a full view only for that instance.
 - [Scene refresh](../../microscopynodes/blender_state/streams.py) divides the limit by active holder, then distinct visible views within each holder. [ReaderPool](../../microscopynodes/io/reader_process.py) queues the planned holders together. [The worker](../../microscopynodes/io/reader_worker.py) shares a bounded cache of decoded blocks across compatible requests.
 - [Multiscale reads](../../microscopynodes/io/multiscale.py) already plan visible blocks and interleave Dask misses. [Holder packing](../../microscopynodes/blender_objects/holder.py) packs three floats per vertex and preserves unchanged ranges during partial updates. Keep these primitives.
@@ -127,7 +129,7 @@ Use the same collector for interactive updates, background loads, rendering and 
 
 ### 4. Plan views and memory across holders
 
-**Complete.** [Scene refresh](../../microscopynodes/blender_state/streams.py) evaluates one camera or viewport projection, collects all holders and plans their views before dispatch. Slice cubes remain holder-specific. Within each source slot, equal frame, Scale Mode and voxel-space clip matrices have one [view plan](../../microscopynodes/blender_state/in_memory.py). Each distinct visible group gets a share of the holder budget. Separate slots still reserve separate allocations for independent dense assembly. Compatible packed ranges can be shared after normalization.
+**Complete.** [Scene refresh](../../microscopynodes/blender_state/streams.py) evaluates one camera or viewport projection, collects all holders and plans their views before dispatch. Slice cubes remain holder-specific. Within each source slot, equal frame, Scale Mode and voxel-space clip matrices have one [view plan](../../microscopynodes/blender_state/in_memory.py). Each distinct visible group gets a share of the holder budget. Step 7 extends the budget and dense result sharing to matching requests on separate slots.
 
 [Level selection](../../microscopynodes/io/multiscale.py) checks the selected extent, aligned XYZ storage, previous holder positions, partial repacking, dense output, transfer and bounded decode batch. Cache limits are trimmed before the next batch. A staging job replaces its holder in the budget while the previous mesh remains charged. The shared reader permits one transfer at a time. These limits cover managed sample buffers, excluding Blender and third-party allocator overhead.
 
@@ -167,9 +169,11 @@ Enable node-local affine edits here. Remove source-ID propagation from `update_a
 
 ### 7. Simplify the API and GUI together
 
-The editor no longer copies imports between trees or matches bound nodes by path, name and channel. Separate calls can now share compatible reads and packed ranges. Today a full reload disables extra slots omitted from the model. Test that independent scripted consumers survive recipe reloads when the reader can collect them directly from Blender. Update [the editor](../../microscopynodes/blender_objects/editing.py), [object methods](../../microscopynodes/blender_objects/multichannel.py), [node methods](../../microscopynodes/nodes/geometry/utilities/_import_access.py), update functions, type contracts, examples and generated reference inputs together. Migrate repeated calls intended to reuse a node to retain the returned wrapper or select `obj.sources[name]`.
+**Complete.** [The shared import pipeline](../../microscopynodes/blender_state/import_pipeline.py) resolves recipe slots and independent inputs from the holder's live trees. An import belongs to a default recipe while its stored bundle socket identifier resolves to a live input. Older files use the channel name recorded on the bundle. A direct wire alone does not establish recipe membership. A full reload can disable omitted recipes and preserves independent inputs, including disconnected or disabled imports. Retrying an interrupted import leaves disabled recipes alone. The one-file panel only checks recipe paths. A staged reload checks the live nodes and RAM registration before applying its result.
 
-Keep default GUI recipes simple. A volume and a surface each create their own import using the same input description. Continue preparing one compatible file artifact when possible. Verify file-backed reuse and offline cache behavior before removing the old reuse path. Keep graph and recipe identifiers needed for reload, material slots, animation and legacy scenes. Remove reader dependence on them. Remove any remaining calibration grouping by source ID. Update the GUI, public signatures, stubs, examples and migration notes to describe node-local edits.
+The reader uses the live instance and its open data for delivery. Graph identifiers still connect new nodes to recipes and resolve legacy graphs, copies and undo. Worker jobs receive the source selection without a Blender slot. Matching channel, sampling, view and normalization requests in one holder share one budget allocation and one dense result. Each import keeps its own controls and calibration.
+
+[Reload tests](../../tests/test_recipe_reload.py) cover scripted inputs created before and after a default recipe, GUI reload with a live anonymous array, offline VDB inputs, reopening a file-based RAM input, switching to file storage, and a replacement during preparation. Existing VDB inputs retain their file links. Switching a packed holder to file storage exports its independent RAM grids before changing the holder. A data reload can reopen accessible files from their path, channel and resolution. A lost anonymous array cannot be reconstructed from a saved graph.
 
 **Exit check** GUI load, `micn.load`, incremental append and independent scripted construction yield equivalent data, read counts and budget behavior. Reopening a file requires no new persistent registry. Raw node access, custom paths and edited shader branches survive.
 
@@ -181,4 +185,4 @@ Keep default GUI recipes simple. A volume and a surface each create their own im
 - Test two nodes reading the same file with different affines. With culling disabled, verify one compatible read and two placements. With culling enabled, verify independent visible regions, one fetch per overlapping chunk and correct replanning when a transform changes during an in-flight read.
 - Update [pipeline parity](../../tests/test_import_pipeline.py), [public contracts](../../tests/test_public_api.py) and [type examples](check_types.py) during the API cutover. Check that the removed node-as-input forms fail clearly and `read_grid` still supports explicit processed dependencies.
 
-Next, simplify API and GUI binding and reload behavior in step 7. Keep checking both physical reads and packed vertices against the [phase 1 measurements](ram_baseline.md).
+Compare both physical reads and packed vertices against the [phase 1 measurements](ram_baseline.md).

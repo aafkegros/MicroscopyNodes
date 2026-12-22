@@ -6,7 +6,7 @@ import bpy
 from ..blender_objects.channel_inputs import is_animated
 from ..data_model import Affine, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..io.artifacts import ChannelImportModel
-from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, affine as calibration, builders as geometry
+from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, affine as calibration
 from . import streams
 from .dataset import Dataset
 from .import_pipeline import _reserved_slots, allocate_slot, bind_pending_imports, check_units
@@ -43,46 +43,19 @@ def update_affine(node: ImportNode, affine: Affine) -> None:
         streams._refresh_scene(ds.scene.scene)
 
 
-def _reuse(ds, node, source):
-    holder = ds.holder.object
-    owner, original = _target(source)
-    if owner.holder.object != holder:
-        raise ValueError("Use a SourceModel to transfer data between datasets")
-    if ("Grid" in node.outputs) != ("Grid" in original.outputs):
-        raise ValueError("Choose an import with the same product type (grid or label mesh)")
-    if source_id(original) == source_id(node):
-        return
-    calibration.check_writable(original)
-    stream = streams.stream_for_holder(holder)
-    if holder["_MiN_cache_option"] == "IN_RAM" and stream is None:
-        raise ValueError("Reload the existing RAM sources before changing bindings")
-    previous = source_id(node)
-    geometry.reuse_import(node, original, preserve_display=True)
-    node.label = original.label
-    node["_MiN_source_id"] = source_id(original)
-    if stream is not None:
-        if next(ds._bound_imports(previous), None) is None:
-            stream.drop_source(previous)
-        streams._refresh_scene(ds.scene.scene)
-
-
-def update_source(node: ImportNode, source: SourceModel | Import) -> Import:
+def update_source(node: ImportNode, source: SourceModel) -> Import:
     """Rebind just this import, preserving the bundle, shader and downstream links.
 
-    A SourceModel prepares data. A typed import reuses an existing product
-    from this holder. All outputs wired to this instance see the change.
+    Supply a SourceModel. All outputs wired to this instance see the change.
     """
+    if not isinstance(source, SourceModel):
+        raise TypeError("Pass a SourceModel to update_source(). To reuse a grid, link its .o.grid output.")
     ds, node = _target(node)
     calibration.check_writable(node)
     for socket in node.inputs:
         if socket.name not in {"Include", "Normalized", "Channel Affine Matrix"} and (
                 socket.is_linked or is_animated(socket, "default_value")):
             raise ValueError(f"Cannot replace linked or animated import input {socket.name!r}")
-    if isinstance(source, Import):
-        _reuse(ds, node, source)
-        return wrap_import(node)
-    if not isinstance(source, SourceModel):
-        raise TypeError("Expected a SourceModel or a typed import node")
     check_units(ds, source)
     SourceModel._validate_affine(source.affine)
     key = source_id(node)

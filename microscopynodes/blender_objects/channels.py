@@ -24,6 +24,20 @@ def find_import_node(tree, source_id: str) -> bpy.types.Node | None:
     return next((n for n in tree.nodes if n.get("_MiN_source_id") == source_id), None)
 
 
+def associated_input(bundle, node):
+    """Resolve an explicit import-to-bundle association, including older name-based files."""
+    if bundle is None:
+        return None
+    key = node.get("_MiN_bundle_socket")
+    if key is not None:
+        return next((socket for socket in bundle.inputs if socket.identifier == key), None)
+    if node.name.startswith("IMPORT_ch_id"):
+        name = bundle.get("channel_" + node.name.removeprefix("IMPORT_"))
+        if name:
+            return bundle.inputs.get(name)
+    return None
+
+
 def inclusion_control(modifier, node):
     """Return the editable control or None for a computed field."""
     socket = node.inputs["Include"]
@@ -94,16 +108,11 @@ class _Channel:
         """Managed source node, if this output has one."""
         tree = self._representation.node_tree
         bundle = tree.nodes["Channel Bundle"]
-        for node in tree.nodes:
-            if node.get("_MiN_bundle_socket") == self._socket_id:
-                return node
-            # Earlier files recorded a socket name on the bundle.
-            if node.name.startswith("IMPORT_ch_id") and "_MiN_bundle_socket" not in node:
-                if bundle.get("channel_" + node.name.removeprefix("IMPORT_")) == self.name:
-                    return node
-        # Scripted outputs have no stored source association. Follow only
-        # direct links and reroutes, never guess through a processing node.
         socket = self._input
+        for node in self._representation._import_nodes():
+            if associated_input(bundle, node) == socket:
+                return node
+        # Without an association, follow only direct links and reroutes.
         seen = set()
         while socket.is_linked:
             node = socket.links[0].from_node
@@ -114,12 +123,6 @@ class _Channel:
             seen.add(node)
             socket = node.inputs[0]
         return None
-
-    @property
-    def source(self) -> ImportMicroscopyVolume | ImportMicroscopyMeshes | None:
-        """The local import when bound to data, or None for pending or derived outputs."""
-        node = self._raw_import
-        return wrap_import(node) if node is not None and not node.get("_MiN_unloaded") else None
 
     @property
     def _branch(self):

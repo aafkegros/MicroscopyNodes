@@ -102,7 +102,7 @@ def test_gui_background_and_direct_parity(scene):
     assert not hasattr(ds, "model")
     first, = ds.volume.sources
     second, = ds.labelmask.sources
-    assert ds.volume.bundle[first].source.node == ds.volume.sources[first].node
+    assert ds.volume.bundle[first].import_node.node == ds.volume.sources[first].node
     assert ds.volume.bundle[first].visible
     assert ds.volume.material == ds.volume.object.data.materials[0]
     assert ds.volume.bundle_socket.node.id_data == ds.volume.node_tree
@@ -381,7 +381,7 @@ def test_data_products_shared_by_default_builders(scene, monkeypatch):
     ds = pipeline.run_import(request)
     assert exported == [grid.identifier]
     name = request.visualization[0].name
-    assert ds.volume.bundle[name].source.path == ds.surface.bundle[name].source.path
+    assert ds.volume.bundle[name].import_node.path == ds.surface.bundle[name].import_node.path
     assert ds.volume.sources[grid.name].node != ds.surface.sources[grid.name].node
 
 

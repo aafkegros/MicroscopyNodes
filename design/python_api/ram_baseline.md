@@ -39,7 +39,11 @@ After the pan, the worker retains three native blocks totaling 1,152 bytes for e
 
 ## Step 6 comparison
 
-Two independent slots sampling the same channel now use **64 vertices** together for the two-block crop, down from 128. They still assemble two private dense results. Swapping the offset views continues to require 128 vertices and zero additional fetches. The [delivery tests](../../tests/test_ram_delivery.py) verify that moving just the surface splits a 64-vertex range into two and that restoring its transform returns to 64 vertices without another read.
+Two independent slots sampling the same channel now use **64 vertices** together for the two-block crop, down from 128. At step 6 they still assembled two private dense results. Swapping the offset views continues to require 128 vertices and zero additional fetches. The [delivery tests](../../tests/test_ram_delivery.py) verify that moving just the surface splits a 64-vertex range into two and that restoring its transform returns to 64 vertices without another read.
+
+## Step 7 comparison
+
+The two independent slots now share both the budget and a single 768-byte dense result when the sampling and normalization agree. The baseline verifies the same 2 / 1 / 0 cold, pan and warm physical fetch counts as a default volume and surface. The offset crops still use separate dense results and fetch 3 / 0 / 0 chunks. The [scripted budget test](../../tests/test_recipe_reload.py) verifies the same allocation when one input uses a path and the other uses an explicit model.
 
 ## Reproduce
 

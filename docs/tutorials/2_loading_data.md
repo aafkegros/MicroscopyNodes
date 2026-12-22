@@ -272,6 +272,12 @@ Turn off **Update settings** when replacing a small working scale with final hig
 without generating files or replacing the live reader. Enable **Update data** to
 load additional channels or create a new representation.
 
+The reload panel updates the default channels for one file. Independent
+inputs added with Python’s `import_grid()` keep their placement, Include
+settings and graph connections. Switching from RAM to a file cache exports
+these grids along with the default channels. Save anonymous arrays to a
+file cache before closing Blender if you need them in another session.
+
 A complete file cache can be reopened without launching a separate Blender
 export process. Use **Overwrite files** to regenerate data changed at the
 same source path.

@@ -65,10 +65,6 @@ class _Channel:
     @property
     def name(self) -> str: ...
     @property
-    def source(self) -> ImportMicroscopyVolume | ImportMicroscopyMeshes | None:
-        """Live source binding. Derived outputs may have no single source."""
-        ...
-    @property
     def included(self) -> bool | None:
         """Current import control, or None for a derived output or computed link."""
         ...

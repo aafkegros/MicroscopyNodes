@@ -108,5 +108,8 @@ if TYPE_CHECKING:
     micn.add_image(micn.SourceModel.from_file("example.zarr").data, channel_axis="first")  # type: ignore[arg-type]
     micn.load(ds)  # type: ignore[arg-type]
 
-    assert_type(imported.update_source(source), mg.ImportMicroscopyVolume)
+    imported.update_source(source)  # type: ignore[arg-type]
+    micn.update_source(imported, source)  # type: ignore[arg-type]
+    output.source  # type: ignore[attr-defined]
+    assert_type(imported.update_source(model.sources["DNA"]), mg.ImportMicroscopyVolume)
     imported.update_affine(model.sources["DNA"].affine)

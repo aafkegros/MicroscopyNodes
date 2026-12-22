@@ -118,7 +118,7 @@ def check_channels(dataset_model, test_render=True):
                 ch_obj = getattr(dataset, min_type)
                 if ch_obj is None:
                     raise ValueError(f"{min_type} not in dataset, while setting is True")
-                source = ch_obj.bundle[ch.name].source
+                source = ch_obj.bundle[ch.name].import_node
                 assert source is not None
                 socket = ch_obj.bundle[ch.name].import_node.node.inputs["Include"]
                 socket.default_value = False

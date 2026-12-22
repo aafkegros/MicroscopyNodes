@@ -8,7 +8,6 @@ from mathutils import Matrix
 
 from ..blender_objects.holder import Holder
 from ..nodes.geometry.builders import apply_volume_metadata
-from ..nodes.shader.histogram import update_histogram
 from ..file_to_array.options import read_source_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
@@ -121,10 +120,26 @@ class ChannelStream:
             if key not in options_by_source:
                 options_by_source[key] = read_source_options(data.source, addon_preferences(), axes_order=key[1])
             choices = [option.sources[data.ix] for option in options_by_source[key]]
-        stream = cls(channel, choices, dynamic)
-        for level in [stream.static_level, *stream.levels]:
-            level.source["slot"] = channel.slot
-        return stream
+        return cls(channel, choices, dynamic)
+
+    def _sampling(self, level):
+        # The worker opens each file/path once per registration. Local arrays
+        # can only be shared when both plans refer to the same live object.
+        data = self.channel.data
+        backing = id(level.array) if data.is_anonymous else data.source
+        return (backing, data.ix, level.source["path"], level.name, level.axes,
+                level.array.dtype.str, tuple(level.layout), level.block_bytes,
+                level.step, level.offset, level.source["stride"])
+
+    @property
+    def demand(self):
+        levels = self.levels if self.mode == "Multiscale" else (self.static_level,)
+        return self.requests[0].demand, self.scale, tuple(self._sampling(level) for level in levels)
+
+    @property
+    def binding(self) -> int:
+        """All split views retain this opening's reference level until replacement."""
+        return id(self.static_level)
 
     def for_replacement(self, channel):
         """Reuse packed samples by offset without modifying the running stream."""
@@ -293,15 +308,6 @@ class StreamingDataset:
             self.placement.translation = offset
         return self.refresh(interactive=interactive)
 
-    def drop_source(self, identifier):
-        """Repack remaining samples when an import joins another live binding."""
-        streams.pool.release(self)
-        self.channels = [c for c in self.channels if c.channel.identifier != identifier]
-        Holder.pack_volume_data(self.holder, self.channels)
-        self.sync_imports()
-        for channel in self.channels:
-            channel.apply_inputs()
-
     def cancel_load(self):
         streams.pool.release(self)
         if streams.pool.limits:
@@ -342,12 +348,12 @@ class StreamingDataset:
     def sync_imports(self, render_graph=None, *, projection=None):
         """Discover consumers without writing to the graph or starting any reads."""
         requests = self._snapshot(render_graph, projection)
-        slots: dict[str, list] = {}
+        bindings: dict[int, list] = {}
         for channel in self.channels:
-            slots.setdefault(channel.channel.identifier, []).append(channel)
+            bindings.setdefault(channel.binding, []).append(channel)
         deliveries = []
-        for slot, siblings in slots.items():
-            groups = self._deliveries(siblings, requests[slot])
+        for binding, siblings in bindings.items():
+            groups = self._deliveries(siblings, requests[binding])
             if len(groups) < len(siblings):
                 self.repack = True
             deliveries.extend(groups)
@@ -407,8 +413,8 @@ class StreamingDataset:
         if self.needs_rebind or streams.stream_for_holder(self.holder) is not self:
             return False
         current = self._snapshot(render_graph, projection)
-        expected = {(c.channel.identifier, r.instance, r.demand) for c in self.channels for r in c.requests}
-        return expected == {(slot, r.instance, r.demand) for slot, group in current.items() for r in group}
+        expected = {(c.binding, r.instance, r.demand) for c in self.channels for r in c.requests}
+        return expected == {(binding, r.instance, r.demand) for binding, group in current.items() for r in group}
 
     def rebind(self):
         """Undo can replace every RNA reference, including the import nodes."""
@@ -478,15 +484,27 @@ class StreamingDataset:
         meta = volume_metadata(hist, lower, 1., channel.scale)
         ch = channel.channel
         ch.products["grid"].metadata = meta
-        # The same grid can feed a surface, a volume or both.
+        from ..blender_objects import recipes
         from .dataset import Dataset
-        volume = Dataset._from_scene(self.scene, self.holder).volume
-        if volume.exists and volume.object.data.materials and volume._import_node(ch) in channel.nodes:
-            update_histogram(volume.material.node_tree, ch.identifier, meta["histogram"])
+        recipes.refresh_histogram(Dataset._from_scene(self.scene, self.holder).volume, ch, channel.nodes)
+
+    def _pending_groups(self):
+        """Share a dense output only for the same sampling and normalization."""
+        groups: dict[tuple, list[ChannelStream]] = {}
+        for channel in self.channels:
+            if channel.pending is None:
+                continue
+            key, _, plan = channel.pending
+            if plan is None:
+                groups[(channel,)] = [channel]
+            else:
+                sample = (channel._sampling(plan.level), key, plan.lo, plan.hi, channel.scale)
+                groups.setdefault(sample, []).append(channel)
+        return groups.values()
 
     def _batch(self):
-        # Culled channels participate in the commit but need no read.
-        batch = [(c, c.pending) for c in self.channels if c.pending is not None]
+        # One waiter per dense output, including clears that need no I/O.
+        batch = [(group[0], group[0].pending) for group in self._pending_groups()]
         reads = [(plan, key[0], budget // 4)
                  for stream, (key, budget, plan) in batch
                  if plan is not None and not stream.channel.data.is_anonymous]
@@ -496,25 +514,27 @@ class StreamingDataset:
         volumes = iter(results)
         # Finish local reads before committing any part of a mixed batch.
         staged = []
-        for stream, (key, budget, plan) in batch:
+        for group, (stream, (key, _, plan)) in zip(self._pending_groups(), batch, strict=True):
             if plan is None:
                 values = None
             elif stream.channel.data.is_anonymous:
                 values = streams.pool.local_result(self, stream, plan)
             else:
                 values = next(volumes)
-            staged.append((stream, key, plan, values))
+            staged.append((group, key, plan, values))
         if staged and not self._current(render_graph, projection):
-            for stream, _ in batch:
-                stream.pending = stream.last_view = None
+            for channel in self.channels:
+                if channel.pending is not None:
+                    channel.pending = channel.last_view = None
             return False
 
-        # Normalize all private outputs before publishing any metadata or offsets.
-        prepared = [(stream, key, plan, stream.normalize(values))
-                    for stream, key, plan, values in staged]
-        for stream, key, plan, normalized in prepared:
-            stream.apply(key, plan, normalized)
-            stream.pending = None
+        # Normalize once, then fan out the finished samples to the actual nodes.
+        prepared = [(group, key, plan, group[0].normalize(values))
+                    for group, key, plan, values in staged]
+        for group, key, plan, normalized in prepared:
+            for stream in group:
+                stream.apply(key, plan, normalized)
+                stream.pending = None
         return True
 
     def loading_status(self):

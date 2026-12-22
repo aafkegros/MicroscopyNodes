@@ -69,7 +69,8 @@ class Holder(MiNObject):
             candidates = ranges.setdefault(key, [])
             values = samples(channel, size)
             for offset, other in candidates:
-                if memoryview(values).cast("B") == memoryview(other).cast("B"):
+                if (values.ctypes.data == other.ctypes.data
+                        or memoryview(values).cast("B") == memoryview(other).cast("B")):
                     break
             else:
                 offset = count

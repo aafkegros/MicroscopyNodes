@@ -49,11 +49,11 @@ def test_live_views(sources, storage):
     assert attached.volume.sources["DNA"].node != attached.surface.sources["DNA"].node
     assert attached.volume.node_tree == ds.volume.node_tree
     assert attached.volume.material == ds.volume.material
-    assert attached.volume.bundle["Signal"].source.node == attached.volume.sources["Signal"].node
+    assert attached.volume.bundle["Signal"].import_node.node == attached.volume.sources["Signal"].node
     for i, path in enumerate(sources):
         entry = ds.volume.bundle[path.stem]
-        assert entry.source.node == ds.volume.sources[path.stem].node
-        assert entry.source.node.name == f"IMPORT_ch_id{i}"
+        assert entry.import_node.node == ds.volume.sources[path.stem].node
+        assert entry.import_node.node.name == f"IMPORT_ch_id{i}"
         assert entry.import_node.node.inputs["channel_ix"].default_value == 0
         assert entry.import_node.node.inputs["original_path"].default_value == str(path)
         assert entry.visible
@@ -70,7 +70,7 @@ def test_live_views(sources, storage):
     bundle = tree.nodes["Channel Bundle"]
     bundle.bundle_items[0].name = "Renamed in Blender"
     assert ds.volume.bundle["Renamed in Blender"].identifier == output_id
-    assert entry.source.node == ds.volume.sources["DNA"].node
+    assert entry.import_node.node == ds.volume.sources["DNA"].node
     shader = ds.volume.material.node_tree
     inputs = shader.nodes["Add Shaders"].inputs
     branch = inputs[0].links[0].from_socket
@@ -83,7 +83,7 @@ def test_live_views(sources, storage):
     bundle.bundle_items.new("FLOAT", "Derived")
     tree.links.new(bundle.inputs[0].links[0].from_socket, bundle.inputs["Derived"])
     derived = attached.volume.bundle["Derived"]
-    assert derived.import_node.node == entry.import_node.node and derived.source.node == attached.volume.sources["DNA"].node
+    assert derived.import_node.node == entry.import_node.node == attached.volume.sources["DNA"].node
     assert derived.grid is not None and derived.shader_slot is None
 
     surface = ds.surface.object
@@ -201,7 +201,7 @@ def test_legacy_recovery_is_read_only(sources):
                 if key.startswith("_MiN_"):
                     del node[key]
     entry = min.Dataset.from_holder(holder).volume.bundle["DNA"]
-    assert entry.source.node.name == "IMPORT_ch_id0"
+    assert entry.import_node.node.name == "IMPORT_ch_id0"
     assert entry.shader_slot == 0
     assert "_MiN_source_id" not in entry.import_node.node
 
@@ -223,7 +223,7 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     node = signal.node
     node.label = "Edited"
     assert signal.node.label == "Edited" and "Signal" not in ds.volume.sources
-    assert ds.volume.bundle["Signal"].source.node.label == "Edited"
+    assert ds.volume.bundle["Signal"].import_node.node.label == "Edited"
     node.inputs["Include"].default_value = False
     extra = [min.SourceModel.from_array(np.ones((4, 4, 4)), name=name) for name in ("X", "Y")]
     with pytest.raises(ValueError, match="units"):
@@ -240,8 +240,8 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     # The orphaned shader frame and affine still own ch_id1.
     another = min.SourceModel.from_array(np.ones((2, 4, 4, 4)), axes_order="czyx", channel=1, name="Z")
     assert attached.add_channel(another).node["_MiN_source_id"] == "ch_id4"
-    assert ds.volume.bundle["Signal"].source is None
-    assert ds.volume.bundle["Z"].source.node == ds.volume.sources["Z"].node
+    assert ds.volume.bundle["Signal"].import_node is None
+    assert ds.volume.bundle["Z"].import_node.node == ds.volume.sources["Z"].node
 
 
 def test_append_preserves_edited_timing(sources):

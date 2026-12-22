@@ -86,7 +86,7 @@ ds = micn.load(model)
 
 Both sources have `ix == 0`. Import assigns a distinct source ID to each. A source may feed multiple representations. Each output is identified by its representation and Blender bundle socket. Shader slots follow the actual links into Add Shaders.
 
-The reload panel works with one file. Keep the Python model for multi-file imports. To reapply it to an existing holder, use `ds.update(model)` with the complete configuration.
+The reload panel manages recipes for one file. It leaves independent scripted inputs in place. Keep the Python model for multi-file imports. To reapply it to an existing holder, use `ds.update(model)` with the complete configuration.
 
 Multi-file progress and RAM status display separate lines for each source.
 
@@ -120,7 +120,7 @@ The editor creates its representation on entry. On successful exit it prepares t
 - `output.visible` mutes or unmutes the shader link for one managed output. Its geometry stays available.
 - `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. An included duplicate keeps the shared buffer active even if it is disconnected. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
 
-Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. A handle from `Dataset.from_holder` can add and replace derived outputs or reuse an unambiguous existing file binding.
+Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.bundle["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. Use `obj.sources[name]` to access the existing import, including from `Dataset.from_holder`. Call `update_source(model.sources[name])` to replace one input. Runtime channels expose `import_node`, while `ChannelModel.source` describes input data before loading.
 
 ### Channel controls
 
@@ -268,7 +268,7 @@ The affine maps voxel centers to physical coordinates in the channel unit. The h
 | `PATH` | integer or omitted | Generate artifacts below the supplied `cache_path`. |
 | `WITH_PROJECT` | integer or omitted | Generate beside the saved .blend. Reject an unsaved project. |
 
-File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. The default volume and surface recipes share a RAM buffer. Separate scripted imports currently reserve separate slots. A single-level RAM source can still be strided in dynamic mode. The dataset owns storage and sampling mode, while each source retains its own reference level. Use separate datasets for different simultaneous storage policies.
+File caches default to the last GUI option and require static resolution. Reject explicit dynamic sampling with file caching. A file source can stream in RAM, and an array can be exported to files. Source format and cache lifetime are separate choices. Matching volume and surface views can share one RAM allocation across both default recipes and scripted trees. A single-level RAM source can still be strided in dynamic mode. The dataset owns storage and sampling mode, while each source retains its own reference level. Use separate datasets for different simultaneous storage policies.
 
 ## Inline sources
 
@@ -400,7 +400,7 @@ The GUI and Python API share the import pipeline. Blender owns the resulting gra
 
 ## Validation
 
-Run these checks from this directory. The syntax and signature check uses Python 3.9+ and optionally checks the local nodebpy wheel. For type checking, use mypy, Pydantic 2 and the extension's pinned nodebpy. Include the repository root after the prototype stubs so the checker reads the native node declarations directly. Mypy targets Python 3.13. Missing third-party imports are treated as untyped. The five intentional mistakes in [check_types.py](check_types.py) each require a specific diagnostic. If one disappears, the unused-ignore check fails. These static checks run outside Blender.
+Run these checks from this directory. The syntax and signature check uses Python 3.9+ and optionally checks the local nodebpy wheel. For type checking, use mypy, Pydantic 2 and the extension's pinned nodebpy. Include the repository root after the prototype stubs so the checker reads the native node declarations directly. Mypy targets Python 3.13. Missing third-party imports are treated as untyped. The intentional mistakes in [check_types.py](check_types.py) each require a specific diagnostic. If one disappears, the unused-ignore check fails. These static checks run outside Blender.
 
 ```sh
 python3 check_contract.py

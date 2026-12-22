@@ -129,7 +129,7 @@ def test_script_edits_are_validated_on_load(source):
     from cmap import Colormap
     ramp = ds.volume.bundle["DNA"].shader.colormap
     np.testing.assert_allclose(ramp.lut(2), Colormap("viridis").lut(2), atol=1e-4)
-    assert ds.surface.bundle["DNA"].source.path == ds.volume.bundle["DNA"].source.path
+    assert ds.surface.bundle["DNA"].import_node.path == ds.volume.bundle["DNA"].import_node.path
     assert channel.viz.cmap == "viridis"
 
 

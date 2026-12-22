@@ -57,12 +57,16 @@ def _required_trees(holder, deps, render):
             yield obj, mod
 
 
-def _channel(node, sources, pending):
+def _channel(node, sources, pending, bound):
     if node in pending:
         return sources[pending[node]]
     if node.get("_MiN_unloaded") or node.inputs["Source"].default_value != "In RAM":
         return None
-    channel = sources.get(source_id(node))
+    # Use the actual instance on ordinary refreshes. Graph IDs resolve a
+    # recipe on attachment, a new duplicate, or a fresh tree after undo.
+    channel = bound.get(node.as_pointer())
+    if channel is None:
+        channel = sources.get(source_id(node))
     if channel is None and "_MiN_source_id" not in node:
         # Only adopt manually added groups when the file and index are unambiguous.
         path, index = node.inputs.get("original_path"), node.inputs.get("channel_ix")
@@ -74,7 +78,7 @@ def _channel(node, sources, pending):
     return channel
 
 
-def _instances(holder, deps, render, sources, pending, incoming):
+def _instances(holder, deps, render, sources, pending, incoming, bound):
     seen = set()
     for obj, mod in _required_trees(holder, deps, render):
         tree = mod.node_group
@@ -85,7 +89,7 @@ def _instances(holder, deps, render, sources, pending, incoming):
                     or any(key not in node.inputs for key in ("Vertex Offset", "Include", "Holder", "Source", "Scale Mode"))
                     or node.inputs["Holder"].default_value != holder):
                 continue
-            channel = _channel(node, sources, pending)
+            channel = _channel(node, sources, pending, bound)
             # A copy can carry the prospective ID, but only the queued instance
             # is allowed to request that binding before the import commits.
             if channel is None or (node not in pending and channel.channel.identifier in incoming):
@@ -102,7 +106,8 @@ def _instances(holder, deps, render, sources, pending, incoming):
 def collect(channels, *, holder, deps, render, placement, clips, offset, origin, pending, recipes):
     """Snapshot controls and transforms. Binding, budgeting and delivery happen elsewhere."""
     sources = {c.channel.identifier: c for c in channels}
-    requests: dict[str, list[GridRequest]] = {slot: [] for slot in sources}
+    bound = {r.instance: c for c in channels for r in c.requests if r.node is not None}
+    requests: dict[int, list[GridRequest]] = {c.binding: [] for c in channels}
 
     def add(channel, node, recipe, world, mode, affine):
         data = channel.channel.data
@@ -114,12 +119,12 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
             levels = channel.levels if mode == "Multiscale" else [channel.static_level]
             visible = any(view.classify(*level.bounds) >= 0 for level in levels)
         instance = node.as_pointer() if node is not None else recipe
-        requests[channel.channel.identifier].append(
+        requests[channel.binding].append(
             GridRequest(node, recipe, frame, mode, affine, view, visible, instance))
 
     if holder is not None:
         incoming = set(pending.values()) | {key for key, _ in recipes}
-        for channel, node, current, world in _instances(holder, deps, render, sources, pending, incoming):
+        for channel, node, current, world in _instances(holder, deps, render, sources, pending, incoming, bound):
             if node in pending:
                 # The prospective binding has not yet been written to this exact node.
                 affine = channel.channel.data.holder_affine(origin)

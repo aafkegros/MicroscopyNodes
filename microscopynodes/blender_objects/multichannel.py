@@ -27,7 +27,7 @@ from ..nodes.geometry import ImportMicroscopyVolume, builders as geometry
 from ..nodes.shader import builders as shaders
 from .base import MiNObject
 from .channel_inputs import sort_panels
-from .channels import MeshChannel, VolumeChannel, find_import_node
+from .channels import MeshChannel, VolumeChannel, associated_input, find_import_node
 from .editing import _EditSession, _edit_representation
 
 
@@ -315,7 +315,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
         unit: str | float | None = None,
     ) -> ImportMicroscopyVolume:
-        """Create a grid import for one zero-based channel. Reuse its output for multiple links.
+        """Create an independent import for one zero-based channel. Reuse its output for multiple links.
 
         Files use reader calibration. Arrays accept XYZ pixel_size or affine, or spatial
         scale and translate in array order. A SourceModel already specifies these settings.
@@ -327,7 +327,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
                 raise TypeError("Only name can override a configured SourceModel")
             return session.import_grid(source, name)
 
-        if isinstance(source, Import):
+        if isinstance(source, (Import, bpy.types.Node)):
             raise TypeError("Pass a file, array or SourceModel. Use an existing import's .o.grid directly.")
         index = 0 if channel is None else channel
         if isinstance(source, (str, PathLike)):
@@ -428,10 +428,5 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
 
     def _channel_bundle_input(self, ch):
         channel_bundle = self.node_group.nodes.get("Channel Bundle")
-        if channel_bundle is None:
-            return None
         node = self._import_node(ch)
-        if node is not None and "_MiN_bundle_socket" in node:
-            key = node["_MiN_bundle_socket"]
-            return next((s for s in channel_bundle.inputs if s.identifier == key), None)
-        return channel_bundle.inputs.get(channel_bundle.get(f"channel_{ch.identifier}", ch.name))
+        return associated_input(channel_bundle, node) if node is not None else None

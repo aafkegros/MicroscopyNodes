@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Literal
 
 import bpy
 
+from ..blender_objects import recipes
 from ..data_model import (
     ChannelModel, ChannelVizModel, DatasetModel, ImportBatch, SourceImport, SourceModel,
     unique_channel_name,
@@ -41,11 +42,14 @@ class ImportRequest:
     overwrite_background_color: bool
     overwrite_render_settings: bool
     append: bool = False
-    # Scripted imports already have sockets wired into a live graph. Keep
-    # these targets on the main thread, in the same order as the batch.
+    # Keep explicit node targets on the main thread in batch order.
     targets: tuple[bpy.types.Node, ...] = ()
     # Replacing one use of a shared source can change its ID on commit.
     original_ids: tuple[str, ...] = ()
+    # Independent inputs are owned by Blender. Hold only job-local references
+    # so a modal reload can verify that the same graph is still present.
+    independent: tuple[bpy.types.Node, ...] = ()
+    registration: int | None = None
 
     def validate_target(self, context):
         if context.scene != self.scene:
@@ -66,6 +70,7 @@ def build_request(
         raise ValueError("Import requires at least one source channel")
     if holder is None and update_settings and not update_data:
         raise ValueError("A settings-only update requires a reload holder")
+    independent = ()
     visualization: tuple[ChannelVizModel, ...] = ()
     slice_cube_mode = "SHADER"
     if isinstance(model, DatasetModel):
@@ -77,10 +82,34 @@ def build_request(
         visualization = tuple(ch.viz for ch in config.channels)
         slice_cube_mode = config.slice_cube_mode
         used = set(reserved_slots)
+        recipe_slots: dict[int, set[int]] = {}
+        if holder is not None and not append:
+            ds = Dataset.from_holder(holder)
+            managed = set(recipes.dataset_imports(ds))
+            preserved = []
+            for node in ds._imports():
+                index = source_id(node).removeprefix("ch_id")
+                if not index.isdigit():
+                    continue
+                if node not in managed:
+                    used.add(int(index))
+                    if not node.get("_MiN_unloaded"):
+                        preserved.append(node)
+                elif "channel_ix" in node.inputs:
+                    recipe_slots.setdefault(node.inputs["channel_ix"].default_value, set()).add(int(index))
+            independent = tuple(preserved)
+            if independent and update_data:
+                check_units(ds, config.channels[0].source)
         imports = []
         for name, ch in zip(config.sources, config.channels):
             source = ch.source
-            slot = allocate_slot(source, used)
+            # Reuse the recipe's slot even if another import occupies the file index.
+            existing = recipe_slots.get(source.ix, set()) - used
+            if existing:
+                slot = min(existing)
+                used.add(slot)
+            else:
+                slot = allocate_slot(source, used)
             products: dict[Literal["grid", "label_mesh"], ChannelImportModel] = {}
             if ch.viz.volume or ch.viz.surface:
                 products["grid"] = ChannelImportModel()
@@ -101,7 +130,8 @@ def build_request(
         update_data=update_data, update_settings=update_settings,
         overwrite_background_color=overwrite_background_color,
         overwrite_render_settings=overwrite_render_settings, append=append or holder is None,
-        targets=targets, original_ids=tuple(source_id(node) for node in targets),
+        targets=targets, independent=independent, original_ids=tuple(source_id(node) for node in targets),
+        registration=holder.get("_MiN_stream_id") if holder is not None else None,
     )
     request.validate_target(context)
     if update_data:
@@ -111,8 +141,6 @@ def build_request(
 
 def _reserved_slots(dataset: Dataset) -> set[int]:
     """Reserve orphaned helpers and shader branches as well as unloaded nodes."""
-    from .streams import stream_for_holder
-
     keys = {source_id(node) for node in dataset._imports()}
     for obj in dataset.objects.values():
         keys.update(node.name.removeprefix("channel_affine_") for node in obj.node_tree.nodes
@@ -120,9 +148,6 @@ def _reserved_slots(dataset: Dataset) -> set[int]:
         for mat in obj.object.data.materials:
             if mat and mat.node_tree:
                 keys.update(node["_MiN_source_id"] for node in mat.node_tree.nodes if "_MiN_source_id" in node)
-    stream = stream_for_holder(dataset.holder.object)
-    if stream:
-        keys.update(c.channel.identifier for c in stream.channels)
     return {int(key[5:]) for key in keys if key.startswith("ch_id") and key[5:].isdigit()}
 
 
@@ -184,6 +209,16 @@ def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | Ch
     )
     return build_request(model, holder=holder, update_settings=False, append=True,
                          reserved_slots=_reserved_slots(dataset))
+
+
+def retry_import(obj, pending, source, name):
+    """Reuse an interrupted grid binding, leaving disabled recipe channels alone."""
+    managed = set(recipes.imports(obj))
+    return next((node for node in obj._import_nodes()
+                 if node not in pending and node not in managed and node.get("_MiN_unloaded")
+                 and node.label == name and "Grid" in node.outputs
+                 and node.inputs["original_path"].default_value == source.source
+                 and node.inputs["channel_ix"].default_value == source.ix), None)
 
 
 def bind_pending_imports(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport]):
@@ -248,6 +283,30 @@ class ImportJob:
             self.stream.cancel_load()
 
 
+def _include_independent_grids(request, previous, nodes):
+    """Reopen saved RAM inputs, or export them before replacing a packed holder."""
+    channels = request.model.channels.copy()
+    opened = {c.channel.identifier: c.channel.data for c in previous.channels} if previous else {}
+    used = {c.identifier for c in channels}
+    for node in nodes:
+        key = source_id(node)
+        if key in used:
+            continue
+        data = opened.get(key)
+        if data is None:
+            path = node.inputs["original_path"].default_value
+            if path.startswith("array://"):
+                raise ValueError(f"Cannot reopen the anonymous array for {node.label!r} outside its original session")
+            data = SourceModel.from_file(path, channel=node.inputs["channel_ix"].default_value,
+                                         resolution=node.inputs["scale"].default_value)
+        channels.append(SourceImport(data=data, slot=int(key[5:]), name=node.label,
+                                     products={"grid": ChannelImportModel()}))
+        used.add(key)
+    model = request.model.model_copy(update={"channels": channels})
+    resolve_cache(model)
+    return model
+
+
 def prepare_data(request: ImportRequest, *, context=None, modal=False) -> ImportJob:
     """Obtain the data needed for this update before editing the dataset's nodes.
 
@@ -273,29 +332,38 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False) -> Import
     model = request.model
     job = ImportJob(request, model)
     try:
+        retained = [n for n in request.independent if "Source" in n.inputs
+                    and n.inputs["Source"].default_value == "In RAM"]
+        previous = None
+        if request.update_data and (request.append or retained) and request.holder is not None:
+            from .streams import stream_for_holder
+            previous = stream_for_holder(request.holder)
+            if retained and (previous is None or model.cache_option != "IN_RAM"):
+                model = job.model = _include_independent_grids(request, previous, retained)
+
         if not request.update_data:
             job.ready = True
         elif model.cache_option == "IN_RAM":
             from .in_memory import StreamingDataset
 
-            previous = None
-            if request.append and request.holder is not None:
-                from .streams import stream_for_holder
-                previous = stream_for_holder(request.holder)
-                if previous is None and any(
-                        not node.get("_MiN_unloaded") and "Source" in node.inputs
-                        and node.inputs["Source"].default_value == "In RAM"
-                        for node in Dataset.from_holder(request.holder)._imports()):
-                    raise ValueError("Reload the existing RAM sources before adding channels")
+            if request.append and request.holder is not None and previous is None and any(
+                    not node.get("_MiN_unloaded") and "Source" in node.inputs
+                    and node.inputs["Source"].default_value == "In RAM"
+                    for node in Dataset.from_holder(request.holder)._imports()):
+                raise ValueError("Reload the existing RAM sources before adding channels")
             pending = {node: ch.identifier for node, ch in zip(request.targets, model.channels)}
-            recipes = tuple(
+            planned_recipes = tuple(
                 (ch.identifier, kind)
                 for ch, viz in zip(model.channels, request.visualization)
                 for kind in ("volume", "surface") if getattr(viz, kind)
             )
-            job.stream = StreamingDataset(context, model, previous=previous, replacing=pending)
+            replacing = set(pending)
+            if retained:
+                replacing = set(Dataset.from_holder(request.holder)._imports()).difference(retained)
+            job.stream = StreamingDataset(context, model, previous=previous, replacing=replacing)
             job.ready = job.stream.begin_load(
-                request.holder, model, interactive=modal, pending_imports=pending, recipes=recipes, append=request.append,
+                request.holder, model, interactive=modal, pending_imports=pending, recipes=planned_recipes,
+                append=request.append or bool(retained),
             )
         elif model.local_files_exist and not any(ch.force_remaking_files for ch in model.channels):
             job.ready = True
@@ -360,6 +428,11 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         dataset = Dataset._from_scene(request.scene, request.holder)
     if not request.visualization and not request.targets:
         raise ValueError("Applying a data batch requires explicit import nodes")
+    if dataset is not None and not request.append and request.update_data:
+        current = {n for n in dataset._imports() if not n.get("_MiN_unloaded")}
+        current.difference_update(recipes.dataset_imports(dataset))
+        if current != set(request.independent) or dataset.holder.object.get("_MiN_stream_id") != request.registration:
+            raise ValueError("The dataset changed during preparation. Retry the reload.")
     if request.targets:
         if dataset is None:
             raise ValueError("Explicit targets require an existing dataset")
@@ -381,9 +454,13 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     with _preserve_selection(context):
         if dataset is None:
             dataset = Dataset._from_scene(request.scene)
-        dataset._apply_batch(job.model, request.visualization, slice_cube_mode=request.slice_cube_mode,
+        # Extra products belong to existing nodes, never to the recipe builder.
+        extra = job.model.channels[len(request.model.channels):]
+        converted = {ch.identifier: ch for ch in extra if ch.products["grid"].file_backed}
+        dataset._apply_batch(request.model, request.visualization, slice_cube_mode=request.slice_cube_mode,
                                update_data=request.update_data, update_settings=request.update_settings,
-                               stream=job.stream, append=request.append, targets=request.targets)
+                               stream=job.stream, append=request.append, targets=request.targets,
+                               independent=request.independent, converted=converted)
         job.stream = None  # The scene now owns the attached stream.
     job.close()
     return dataset

@@ -26,8 +26,9 @@ def test_source_file(sources):
             volume.import_grid(path, pixel_size=2)
         with pytest.raises(TypeError, match="SourceModel"):
             volume.import_grid(explicit, channel=0)
-        with pytest.raises(TypeError):
-            volume.import_grid(first)
+        for node in (first, first.node):
+            with pytest.raises(TypeError, match="SourceModel"):
+                volume.import_grid(node)
     assert list(volume.sources) == ["DNA", "DNA_001", "DNA_002"]
     assert len({first.node, second.node, third.node}) == 3
     for node in (first, second, third):
@@ -68,7 +69,7 @@ def test_inline_sources(sources, storage):
         raw = volume.import_grid(sources[0], name="Raw")
         volume.add_channel("Processed", grid=filtered.o.grid)
         volume.add_channel("Original", grid=raw.o.grid)
-    assert ds.volume.bundle["Processed"].source.node == ds.volume.sources["Filtered"].node
+    assert ds.volume.bundle["Processed"].import_node.node == ds.volume.sources["Filtered"].node
     assert ds.volume.sources["Filtered"].channel_index == 0
     assert ds.volume.sources["Raw"].path == str(sources[0])
     if storage == "IN_RAM":
@@ -115,7 +116,7 @@ def test_separate_source_and_channel_names_and_palette(sources):
     viz = micn.ChannelVizModel(name="DNA", surface=True, emission=False)
     added = ds.add_channel(raw, viz=viz)
     assert added.node == ds.volume.sources["Raw"].node
-    assert ds.surface.bundle["DNA"].source.path == ds.volume.bundle["DNA"].source.path == added.path
+    assert ds.surface.bundle["DNA"].import_node.path == ds.volume.bundle["DNA"].import_node.path == added.path
     assert not ds.volume.bundle["DNA"].shader.emission
     reader, = streams.stream_for_holder(ds.holder.object).channels
     assert not hasattr(reader.channel, "viz")

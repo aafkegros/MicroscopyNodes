@@ -137,7 +137,7 @@ def verify(stream, requested, reference, level="0"):
 
 @pytest.mark.parametrize("case, fetches, dense_count", [
     ("shared", (2, 1, 0), 1),       # One grid packed once, consumed by volume and surface.
-    ("independent", (2, 1, 0), 2),  # Same channel in two slots, submitted together.
+    ("independent", (2, 1, 0), 1),  # Same channel in two slots, submitted together.
     ("overlap", (3, 0, 0), 2),      # Same channel with offset views, then swap views.
     ("channels", (2, 1, 0), 2),     # Two channels inside each physical chunk.
     ("holders", (2, 1, 0), 2),      # Identical requests across registrations.
@@ -185,7 +185,7 @@ def test_ram_baseline(image, case, fetches, dense_count, monkeypatch, tmp_path):
         assert metrics["hits"] == expected_hits
         assert metrics["assembled"] == dense_count
         assert metrics["dense"] == dense_count * 768
-        assert metrics["packed"] == (1 if case == "independent" else dense_count) * 64
+        assert metrics["packed"] == dense_count * 64
         assert metrics["cache"] == (768 if phase == "cold" and case != "overlap" else 1152)
         assert metrics["peak"] >= metrics["cache"] + metrics["dense"] * 2
         assert metrics["deliveries"] == 2
