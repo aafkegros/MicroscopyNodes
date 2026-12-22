@@ -105,8 +105,10 @@ on the first load and on reload. Static Scale stays on its chosen level.
 All datasets queue interactive reads
 in one shared Python process using Blender's bundled interpreter. Each
 dataset keeps only its latest requested view. A superseded read goes to
-the back of the queue. Dask schedules missing
-blocks across channels together, up to 32 blocks per batch. For HTTP and S3
+the back of the queue. The worker can read overlapping views from multiple
+datasets together. It caches decoded blocks before selecting channels and
+sampling strides. Compatible views of the same local data can reuse these
+blocks across datasets. Dask schedules missing blocks together, up to 32 blocks per batch. For HTTP and S3
 sources, up to 16 tasks can run at once across all selected channels, even
 when only one channel is enabled. Local reads use up to four tasks.
 The worker transfers the
@@ -116,7 +118,9 @@ so no partial channel update appears. The previous grid stays visible while
 reading. Fully cached selections skip the 40 ms settling delay. During
 navigation Blender checks for changes every 10 ms, subject to its event loop.
 Moving within the same blocks keeps an active read. Changing the selection
-discards the old result and stops further work between Dask batches. A read
+discards that dataset’s old result. A shared read continues for other
+datasets that still need it. Once the last requester leaves, the worker
+stops between Dask batches. A read
 already in progress can finish and populate the cache. Blender allows one
 second for an active read to acknowledge cancellation, or up to 15 seconds
 if the worker has yet to start the batch. After that it stops the worker

@@ -70,8 +70,7 @@ def reader_stopped():
 def restart_reader():
     """Keep the displayed grids and replan interrupted reads on the next tick."""
     _ensure_timer()
-    if pool.owner is not None:
-        pool.release(pool.owner)
+    pool.clear()
     pool.reader.restart()
     for stream in _streams:
         stream.retrying_read = False
@@ -109,12 +108,7 @@ def _reserve(budgets):
         return
     # Inactive holders can still contain the previous frame until the clear commits.
     idle = sum(s.resident_bytes() for s, b in budgets.items() if not b)
-    # The worker may still be draining a cancelled or replaced transfer.
-    # An unchanged owner's transfer already fits its selected plan.
-    owner = pool.owner
-    if pool.reader.buffer is not None and (
-            owner is None or not budgets.get(owner) or budgets[owner] != owner.last_budget):
-        idle += pool.reader.buffer.size
+    idle += pool.unbudgeted_bytes(budgets)
     for stream in budgets:
         count = _demand(stream)
         if count:
@@ -250,6 +244,8 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
             _refresh_failed(stream, error)
 
     # No reader submission or mesh update until every holder has been planned.
+    for stream in planned:
+        pool.queue(stream, *stream._batch())
     for stream in planned:
         try:
             stream.pump(interactive=interactive)

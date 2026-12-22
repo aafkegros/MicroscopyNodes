@@ -11,7 +11,6 @@ from nodebpy import geometry as g
 
 import microscopynodes as micn
 from microscopynodes.blender_state import import_pipeline, streams
-from microscopynodes.io.multiscale import Plan
 from microscopynodes.ui.preferences import addon_preferences
 from .test_dataset_state import sources
 
@@ -159,13 +158,14 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     scene = bpy.context.scene
     scene.frame_set(0)
     reads = []
-    read = Plan.read
+    from microscopynodes.io import multiscale
+    read = multiscale.read_plans
 
-    def track(self, frame, *args):
-        reads.append((self.level.source["slot"], frame))
-        return read(self, frame, *args)
+    def track(batch):
+        reads.extend((plan.level.source["slot"], frame) for plan, frame, *_ in batch)
+        return read(batch)
 
-    monkeypatch.setattr(Plan, "read", track)
+    monkeypatch.setattr(multiscale, "read_plans", track)
     data = da.ones((2, 2, 8, 8, 8), chunks=(1, 1, 4, 4, 4), dtype="f4")
     model = micn.DatasetModel.from_image(data, axes_order="tczyx", channel_names=["A", "B"])
     model.channels[0].viz.surface = True

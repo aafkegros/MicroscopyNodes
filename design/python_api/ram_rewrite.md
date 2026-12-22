@@ -1,6 +1,6 @@
 # RAM streaming from individual import nodes
 
-**Implementation plan.** Steps 1–4 are complete. The `import_grid()` changes from step 7 are also complete. Steps 5–7 cover shared reads, delivery and the remaining API changes. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
+**Implementation plan.** Steps 1–5 are complete. The `import_grid()` changes from step 7 are also complete. Steps 6–7 cover delivery and the remaining API changes. This follows the [Python API implementation](implementation.md) and [node rewrite](node_rewrite.md).
 
 ## Decision
 
@@ -62,7 +62,7 @@ Retire the redundant runtime `channel.source` accessor once its bound-only check
 
 - [Editing](../../microscopynodes/blender_objects/editing.py) creates a slot per scripted import, except when retrying a failed binding. [Node updates](../../microscopynodes/blender_state/node_updates.py) split and rejoin slots.
 - [StreamingDataset](../../microscopynodes/blender_state/in_memory.py) groups instances into a `ChannelStream`. Each instance contributes a separate request. The planner reads each Scale Mode independently. The current reader writes one packed view to all enabled siblings. Different clip matrices or an unresolved transform require a full view within budget.
-- [Scene refresh](../../microscopynodes/blender_state/streams.py) divides the limit by active holder, then distinct visible views within each holder. [ReaderPool](../../microscopynodes/io/reader_process.py) schedules one client at a time. [The worker](../../microscopynodes/io/reader_worker.py) namespaces caches by registration and slot.
+- [Scene refresh](../../microscopynodes/blender_state/streams.py) divides the limit by active holder, then distinct visible views within each holder. [ReaderPool](../../microscopynodes/io/reader_process.py) queues the planned holders together. [The worker](../../microscopynodes/io/reader_worker.py) shares a bounded cache of decoded blocks across compatible requests.
 - [Multiscale reads](../../microscopynodes/io/multiscale.py) already plan visible blocks and interleave Dask misses. [Holder packing](../../microscopynodes/blender_objects/holder.py) packs three floats per vertex and preserves unchanged ranges during partial updates. Keep these primitives.
 - [Geometry builders](../../microscopynodes/nodes/geometry/builders.py) now store calibration per instance. [Origin shifts](../../microscopynodes/blender_state/dataset.py) compensate each transform. `update_affine` still propagates edits by shared source ID until step 6.
 
@@ -141,6 +141,10 @@ Reserve space for resident packed ranges, dense outputs, in-flight transfer buff
 
 ### 5. Share reads below the node layer
 
+**Complete.** [The shared read tests](../../tests/test_shared_reads.py) exercise one worker transfer across registrations, late identical local requests, cancellation, reload, independent channel and stride selections, and local Dask arrays. The pool holds pending requests only. Blender still supplies the live selection on each refresh. A cancelled client detaches from its transfer. Late partial overlaps queue behind the running transfer and can reuse its cached blocks.
+
+The worker keys decoded blocks by source, array path, axes, layout, dtype, native block index and revision. Single-file readers use file stats. Local Zarr v2 arrays with one storage chunk per Dask block also check the metadata and individual chunk file, including missing chunks. Otherwise the cache key includes the opening's registration. Anonymous arrays share only within the queued batch by array identity. The [measurements](ram_baseline.md) compare physical reads before and after this change.
+
 Start with identical planned reads within one holder. Extend `ReaderPool` to queue work across registrations and route a batch back to multiple consumers. Keep one worker initially. Replace slot-local cache ownership with bounded entries keyed by compatible reads. Attach waiters to queued and in-flight misses. A cancelled waiter leaves other waiters intact. Cancel the underlying work only when nobody still needs it.
 
 First deduplicate identical selected blocks. Then coalesce overlapping requests at the native chunk boundary, before channel slicing or stride where supported. Verify reader-specific chunk geometry. Fall back to independent reads for readers that cannot establish safe equivalence. Keep local NumPy and Dask reads in process and use the same result-routing rules. Preserve synchronous render and initial-load completion, interactive debounce, restart and histogram work.
@@ -173,4 +177,4 @@ Keep default GUI recipes simple. A volume and a surface each create their own im
 - Test two nodes reading the same file with different affines. With culling disabled, verify one compatible read and two placements. With culling enabled, verify independent visible regions, one fetch per overlapping chunk and correct replanning when a transform changes during an in-flight read.
 - Update [pipeline parity](../../tests/test_import_pipeline.py), [public contracts](../../tests/test_public_api.py) and [type examples](check_types.py) during the API cutover. Check that the removed node-as-input forms fail clearly and `read_grid` still supports explicit processed dependencies.
 
-Next, collect requests from individual import instances in step 3. Compare against the [phase 1 measurements](ram_baseline.md) before changing allocation or worker policy.
+Next, separate delivery per import in step 6. Keep checking both physical reads and packed vertices against the [phase 1 measurements](ram_baseline.md).

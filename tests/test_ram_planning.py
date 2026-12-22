@@ -117,7 +117,10 @@ def test_replacement_and_draining_transfer_are_charged_once(monkeypatch):
     active = Reader(2, 1200)
     inactive = Reader(0, 120)
     budgets = {active: 4096, inactive: 0}
-    pool = SimpleNamespace(owner=active, reader=SimpleNamespace(buffer=SimpleNamespace(size=480)))
+    from microscopynodes.io.reader_process import ReaderPool
+    pool = ReaderPool()
+    pool.reader = SimpleNamespace(buffer=SimpleNamespace(size=480), shapes=[(120,)])
+    pool.inflight[active] = SimpleNamespace(indices=(0,))
     monkeypatch.setattr(streams, "pool", pool)
     streams._reserve(budgets)
     assert active.resident_per_view == (1200 + 120) // 2
@@ -126,6 +129,9 @@ def test_replacement_and_draining_transfer_are_charged_once(monkeypatch):
     replacement = Reader(2, 1200)
     streams._reserve({replacement: 4096, inactive: 0})
     assert replacement.resident_per_view == (1200 + 120 + 480) // 2
-    pool.owner = None
+    pool.reader.shapes = [(60,), (60,)]
+    streams._reserve(budgets)
+    assert active.resident_per_view == (1200 + 120 + 240) // 2
+    pool.inflight.clear()
     streams._reserve(budgets)
     assert active.resident_per_view == replacement.resident_per_view

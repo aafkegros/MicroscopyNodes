@@ -1,5 +1,6 @@
 """One persistent Dask reader shared by all RAM imports."""
 import atexit
+from dataclasses import dataclass, field
 import json
 from math import prod
 from multiprocessing.shared_memory import SharedMemory
@@ -44,13 +45,14 @@ class ReaderProcess:
         return python
 
     def _launch(self):
-        wheels = dict.fromkeys(str(Path(m.__file__).resolve().parents[1]) for m in (dask, zarr))
+        wheels = dict.fromkeys(str(Path(m.__file__).resolve().parents[1]) for m in (dask, zarr) if m.__file__)
         script = Path(__file__).with_name("reader_worker.py")
         self.process = subprocess.Popen(
             [str(self._python()), "-I", str(script), *wheels],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        assert self.process.stdin and self.process.stdout
         os.set_blocking(self.process.stdin.fileno(), False)
         os.set_blocking(self.process.stdout.fileno(), False)
 
@@ -79,11 +81,12 @@ class ReaderProcess:
         """Allocate one result buffer for the entire view. Only Blender unlinks it."""
         jobs = []
         self.shapes = []
-        for plan, frame, limit in reads:
+        registrations = dataset if isinstance(dataset, list) else [dataset] * len(reads)
+        for registration, (plan, frame, limit) in zip(registrations, reads, strict=True):
             level = plan.level
             shape = tuple(b-a for a, b in zip(plan.lo, plan.hi))
             self.shapes.append(shape)
-            jobs.append(dict(**level.source, name=level.name, lo=plan.lo, hi=plan.hi,
+            jobs.append(dict(**level.source, dataset=registration, layout=level.layout, name=level.name, lo=plan.lo, hi=plan.hi,
                              blocks=plan.blocks, frame=frame, limit=limit, batch_size=plan.batch_size))
         size = sum(prod(shape) for shape in self.shapes) * np.dtype("f4").itemsize
         self._submit(owner, size, dict(dataset=dataset, jobs=jobs, ready_at=ready_at))
@@ -101,6 +104,7 @@ class ReaderProcess:
         # Independently launched interpreters must not race to unlink the segment.
         # Separate flags so the worker cannot overwrite an early cancellation.
         self.buffer = SharedMemory(create=True, size=size + 2, track=False)
+        assert self.buffer.buf is not None
         self.cancel_offset = size
         self.buffer.buf[size:size + 2] = b"\x00\x00"
         atexit.register(self._release)
@@ -128,6 +132,7 @@ class ReaderProcess:
     def _results(self):
         # Detach each array before closing the mapping. Channel normalization
         # mutates these arrays and the holder may retain them until the commit.
+        assert self.buffer is not None
         if self.bins:
             return np.ndarray(self.bins, dtype="i8", buffer=self.buffer.buf).copy()
         results = []
@@ -139,6 +144,7 @@ class ReaderProcess:
         return results
 
     def _send(self):
+        assert self.process and self.process.stdin and self.request is not None
         try:
             count = self.process.stdin.write(self.request)
         except BlockingIOError:
@@ -149,6 +155,7 @@ class ReaderProcess:
     def supersede(self):
         """Stop the obsolete batch without losing the worker's open arrays or LRU."""
         if self.active is not None:
+            assert self.buffer is not None
             self.buffer.buf[self.cancel_offset] = 1
             self.active = None
             # Cold imports can take longer than the timeout for a blocked read.
@@ -175,6 +182,7 @@ class ReaderProcess:
                 if self.request:
                     self._send()
                     return
+                assert self.process and self.process.stdout
                 chunk = self.process.stdout.read(8192)
                 if chunk is None:
                     return
@@ -229,60 +237,230 @@ class ReaderProcess:
         self.failed = False
 
 
+@dataclass
+class _Ticket:
+    """Pending objects are the generation tokens for this client's planned views."""
+    registration: int
+    batch: list
+    reads: list
+    indices: tuple = ()
+    retry_alone: bool = False
+    result: list | Exception | None = None
+    local: dict = field(default_factory=dict)
+
+    def matches(self, batch):
+        return len(self.batch) == len(batch) and all(
+            previous is request for (_, previous), (_, request) in zip(self.batch, batch)
+        )
+
+
+def _same_view(left, right):
+    a, af, _ = left
+    b, bf, _ = right
+    return (af == bf and a.level.name == b.level.name and a.level.stride == b.level.stride
+            and a.level.layout == b.level.layout and a.level.array.dtype == b.level.array.dtype
+            and "://" not in a.level.source["source"]
+            and a.lo == b.lo and a.hi == b.hi and a.blocks == b.blocks
+            and all(a.level.source.get(k) == b.level.source.get(k)
+                    for k in ("source", "path", "axes", "channel", "stride")))
+
+
 class ReaderPool:
-    """FIFO access to a single worker. Queued views own no shared memory."""
+    """One bounded worker transfer, with separate waiters for each registration."""
 
     def __init__(self):
         self.reader = ReaderProcess()
         self.waiting = {}
         self.owner = None
         self.limits = {}
+        self.tickets: dict[object, _Ticket] = {}
+        self.inflight = {}
+        self._registrations = set()
 
     def configure(self, limits):
         if limits != self.limits:
             self.limits = limits
             self.reader.configure(limits)
 
+    def queue(self, client, batch, reads):
+        """Collect the full scene before dispatch. Replace only this client's obsolete work."""
+        current = self.tickets.get(client)
+        if current and current.matches(batch):
+            return
+        if current:
+            self.release(client)
+        if not batch:
+            return
+        if self.owner is not None and not self.inflight:
+            self.release(self.owner)  # Volume reads take priority over histogram refinement.
+        ticket = self.tickets[client] = _Ticket(client.registration, batch, reads)
+        if not reads:
+            return
+        # A late identical waiter may join the current transfer. Never attach a
+        # newly opened registration to bytes from before its reload.
+        if client.registration in self._registrations:
+            for active in list(self.inflight.values()):
+                if (active.registration in self._registrations and len(reads) == len(active.reads)
+                        and all(_same_view(a, b) for a, b in zip(reads, active.reads))):
+                    ticket.indices = active.indices
+                    self.inflight[client] = ticket
+                    return
+        self.waiting[client] = None
+
+    def _start(self, *, blocking):
+        if self.owner is not None or not self.waiting or not self.reader.drain():
+            return
+        reads: list = []
+        registrations: list[int] = []
+        ready_at = 0.
+        for client in list(self.waiting):
+            ticket = self.tickets[client]
+            if ticket.retry_alone and reads:
+                break
+            start = len(reads)
+            reads.extend(ticket.reads)
+            registrations.extend([ticket.registration] * len(ticket.reads))
+            ticket.indices = tuple(range(start, len(reads)))
+            self.inflight[client] = ticket
+            del self.waiting[client]
+            if not blocking:
+                ready_at = max(ready_at, *(c.ready_at for c, _ in ticket.batch))
+            if ticket.retry_alone:
+                break
+        self.owner = next(iter(self.inflight))
+        if not ticket.retry_alone:
+            self._registrations = set(self.limits)
+        try:
+            self.reader.start(self, reads, ready_at=ready_at, dataset=registrations)
+        except Exception as error:
+            self._finish(error)
+
+    def _finish(self, results):
+        used = set()
+        # A broken source should not prevent unrelated holders from updating.
+        isolate = isinstance(results, RuntimeError) and len(self.inflight) > 1
+        for client, ticket in self.inflight.items():
+            if isolate:
+                ticket.retry_alone = True
+                self.waiting[client] = None
+            elif isinstance(results, Exception):
+                ticket.result = results
+            else:
+                # Downstream normalization writes in place. A late fan-out
+                # therefore needs a private copy before any client sees it.
+                ticket.result = [results[i].copy(order="F") if i in used else results[i]
+                                 for i in ticket.indices]
+                used.update(ticket.indices)
+        self.inflight.clear()
+        self._registrations.clear()
+        self.owner = None
+
+    def poll(self, client, *, blocking=False):
+        ticket = self.tickets[client]
+        if ticket.result is None:
+            if self.inflight and (blocking or client in self.inflight):
+                try:
+                    results = self.reader.poll()
+                except Exception as error:
+                    self._finish(error)
+                else:
+                    if results is not None:
+                        self._finish(results)
+            if ticket.result is None:
+                self._start(blocking=blocking)
+        if isinstance(ticket.result, Exception):
+            raise ticket.result
+        return ticket.result
+
     def read_sync(self, client, reads):
-        """Give blocking imports and renders priority over viewport reads."""
-        if self.owner is not None:
-            self.release(self.owner)  # Its pending view resumes on the next timer tick.
-        while not self.reader.drain():
-            time.sleep(.002)
-        self.reader.start(client, reads, dataset=client.registration)
-        deadline = time.monotonic() + 120
-        while (result := self.reader.poll()) is None:
-            if time.monotonic() >= deadline:
-                self.reader.cancel()
-                raise TimeoutError("Timed out reading volume data")
-            time.sleep(.002)
-        return result
+        """Renders and imports wait for their own results, including any queued peers."""
+        if self.owner is not None and not self.inflight:
+            self.release(self.owner)  # low priority histogram
+        # Standalone callers can submit plans without a Blender stream.
+        standalone = not any(c is client for c in self.tickets)
+        if standalone:
+            registration, client = client.registration, object()
+            self.tickets[client] = _Ticket(registration, [], reads)
+            self.waiting[client] = None
+        try:
+            deadline = time.monotonic() + 120
+            while (result := self.poll(client, blocking=True)) is None:
+                if time.monotonic() >= deadline:
+                    self.reader.cancel()
+                    error = TimeoutError("Timed out reading volume data")
+                    self._finish(error)
+                    raise error
+                time.sleep(.002)
+            return result
+        finally:
+            if standalone:
+                self.release(client)
+
+    def local_result(self, client, channel, plan):
+        """Only identical local array objects can share a computation in this batch."""
+        from .multiscale import BlockCache, read_plans
+
+        current = self.tickets[client]
+        if channel not in current.local:
+            reads, destinations = [], []
+            cache = BlockCache()
+            for ticket in self.tickets.values():
+                for stream, (key, _, other) in ticket.batch:
+                    if (other is None or stream in ticket.local or not stream.channel.data.is_anonymous
+                            or other.level.array is not plan.level.array):
+                        continue
+                    shape = tuple(b - a for a, b in zip(other.lo, other.hi))
+                    output = np.zeros(shape, dtype="f4", order="F")
+                    reads.append((other, key[0], cache, 0, output))
+                    destinations.append((ticket, stream, output))
+            read_plans(reads)
+            for ticket, stream, output in destinations:
+                ticket.local[stream] = output
+        return current.local[channel]
+
+    def unbudgeted_bytes(self, budgets):
+        """Transfer ranges no longer covered by an unchanged consumer's plan."""
+        if self.reader.buffer is None:
+            return 0
+        if not self.inflight:
+            return self.reader.buffer.size  # draining or histogram
+        covered = {index for client, ticket in self.inflight.items()
+                   if budgets.get(client) and budgets[client] == client.last_budget
+                   for index in ticket.indices}
+        return sum(prod(shape) * 4 for i, shape in enumerate(self.reader.shapes) if i not in covered)
 
     def acquire(self, client):
+        """Histograms run only while no volume transfers are waiting."""
         if self.owner is client:
             return True
-        self.waiting[client] = None
-        if self.owner is not None or next(iter(self.waiting)) is not client:
+        if self.waiting or self.owner is not None or not self.reader.drain():
             return False
-        if not self.reader.drain():
-            return False
-        del self.waiting[client]
         self.owner = client
         return True
 
     def release(self, client):
         self.waiting.pop(client, None)
+        self.tickets.pop(client, None)
+        self.inflight.pop(client, None)
         if self.owner is client:
-            self.reader.supersede()
-            self.owner = None
+            self.owner = next(iter(self.inflight), None)
+            if self.owner is None:
+                self.reader.supersede()
+                self._registrations.clear()
 
     def tick(self):
         self.reader.reap()
         if self.owner is None and self.reader.drain():
             self.reader.flush_controls()
 
-    def close(self):
+    def clear(self):
         self.waiting.clear()
+        self.tickets.clear()
+        self.inflight.clear()
+        self._registrations.clear()
         self.owner = None
+
+    def close(self):
+        self.clear()
         self.limits = {}
         self.reader.close()

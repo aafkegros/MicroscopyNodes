@@ -12,6 +12,51 @@ def worker_limit(jobs):
     return 4
 
 
+def _revision(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _block_keys(source, path, axes, array, registration):
+    """Only share across openings when the physical data can be identified."""
+    identity = (source, path, axes, array.shape, array.chunksize, array.dtype.str)
+    def fallback(part):
+        return identity, registration, part
+
+    if "://" in source:
+        return fallback
+    local = Path(source)
+    if local.is_file() and local.suffix.lower() in {".tif", ".tiff", ".mrc", ".map", ".nd2", ".ims"}:
+        revision = _revision(local)
+        return lambda part: (identity, revision, part)
+    # A directory timestamp cannot detect an in-place chunk rewrite. For
+    # ungrouped local v2 arrays validate the actual storage key as well.
+    folder = local / str(path or "").lstrip("/")
+    metadata = folder / ".zarray"
+    if local.is_dir() and metadata.is_file():
+        description = json.loads(metadata.read_text())
+        chunks = tuple(description["chunks"])
+        if all(all(n == size for n in axis[:-1]) and axis[-1] <= size
+               for size, axis in zip(chunks, array.chunks, strict=True)):
+            revision = _revision(metadata)
+            separator = description.get("dimension_separator") or "."
+
+            if separator not in (".", "/"):
+                return fallback
+
+            def key(part):
+                try:
+                    chunk = _revision(folder / separator.join(map(str, part)))
+                except FileNotFoundError:
+                    chunk = None  # An absent chunk reads as the fill value.
+                return identity, revision, part, chunk
+
+            return key
+    # Remote stores, grouped/sharded arrays and compound files can be
+    # shared within this opening. A new registration always reopens them.
+    return fallback
+
+
 def main():
     # Use Blender's bundled interpreter and installed wheels without importing bpy.
     root = Path(__file__).resolve().parents[1]
@@ -19,40 +64,37 @@ def main():
     output = sys.stdout.buffer
     sys.stdout = sys.stderr
     import numpy as np
-    from multiscale import BlockCache, Level, Plan, as_txyz, read_plans
+    from multiscale import BlockCache, Level, Plan, read_plans
     from sources import open_source_array
 
-    # Each registration has its own identity, even after reloading the same
-    # path. Never reuse sample blocks or Dask graphs across registrations.
-    datasets = {}
+    # Keep graphs only as long as their registration. Cache entries hold
+    # immutable storage keys and decoded native blocks, never open readers.
+    datasets: dict[int, dict] = {}
+    cache = BlockCache()
+    cache_limit = 0
 
     def configure(limits):
+        nonlocal cache_limit
+        cache_limit = sum(sum(slots.values()) for slots in limits.values())
+        cache.trim(cache_limit)
         for dataset in list(datasets):
             if str(dataset) not in limits:
                 del datasets[dataset]
-                continue
-            # Culled channels give their cache space back to the active ones.
-            for channel, cache in datasets[dataset][2].items():
-                cache.trim(limits[str(dataset)].get(str(channel), 0))
 
-    def prepare(job, sources, levels, caches):
-        channel = job["channel"]
-        name = job["name"]
+    def prepare(job, registration):
+        sources = datasets.setdefault(registration, {})
         source = job["source"], job["path"], job["axes"]
-        # Keep just one Dask graph per channel and source level. Sample
-        # cache keys still include the stride, so zooming back is safe.
-        key = channel, source
-        if key not in levels or levels[key].name != name:
-            if source not in sources:
-                sources[source] = open_source_array(*source[:2], axes_order=job["axes"])
-            array = as_txyz(sources[source], job["axes"], channel)
-            stride = job.get("stride", (1, 1, 1))
-            array = array[:, ::stride[0], ::stride[1], ::stride[2]]
-            levels[key] = Level(name, array, (1.,)*3, (0.,)*3, 0)
-        plan = Plan(levels[key], job["lo"], job["hi"],
-                    tuple(map(tuple, job["blocks"])), job["batch_size"])
-        cache = caches.setdefault(job.get("slot", channel), BlockCache())
-        return plan, job["frame"], cache, job["limit"]
+        if source not in sources:
+            array = open_source_array(*source[:2], axes_order=job["axes"])
+            sources[source] = array, _block_keys(*source, array, registration)
+        array, key = sources[source]
+        # Retain all original axes until a backing block has been decoded.
+        level = Level(job["name"], array, (1.,)*3, (0.,)*3, 0,
+                      source={"channel": job["channel"]}, axes=job["axes"],
+                      stride=tuple(job.get("stride", (1, 1, 1))), block_key=key)
+        if level.layout != job["layout"]:
+            raise ValueError("Source chunk layout changed. Reload the dataset.")
+        return Plan(level, job["lo"], job["hi"], tuple(map(tuple, job["blocks"])), job["batch_size"])
 
     def transfer(batch, buffer):
         def cancelled():
@@ -68,10 +110,8 @@ def main():
             hist[0 if lower == 0 else bins // 2] = 0
             np.ndarray(bins, dtype="i8", buffer=buffer.buf)[:] = hist
             return
-        sources, levels, caches = datasets.setdefault(batch["dataset"], ({}, {}, {}))
         jobs = batch["jobs"]
-        for item in caches.values():
-            item.trim(jobs[0]["limit"])
+        limit = cache_limit or sum(job["limit"] for job in jobs)
         # The parent allocates a fresh zeroed segment for every request.
         # Write into its channel ranges directly, keeping culled holes zero.
         offset = 0
@@ -79,10 +119,10 @@ def main():
         for job in jobs:
             if cancelled():
                 return
-            plan, frame, cache, limit = prepare(job, sources, levels, caches)
+            plan = prepare(job, job["dataset"])
             shape = tuple(b-a for a, b in zip(plan.lo, plan.hi))
             values = np.ndarray(shape, dtype="f4", buffer=buffer.buf, offset=offset, order="F")
-            reads.append((plan, frame, cache, limit, values))
+            reads.append((plan, job["frame"], cache, limit, values))
             offset += values.nbytes
 
         workers = worker_limit(jobs)

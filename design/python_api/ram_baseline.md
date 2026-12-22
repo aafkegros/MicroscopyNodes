@@ -25,6 +25,18 @@ Each cell with three numbers gives **cold / pan / warm**. All cases delivered tw
 
 The shared slot assembled one 768-byte float32 array and wrote 64 vertices each step. Every other case assembled two arrays totaling 1,536 bytes and wrote 128 vertices per step across its holders. The two-holder case staged one holder at a time, lowering its simultaneous buffer requirement.
 
+## Step 5 comparison
+
+The table above records the original measurements. Running the same fixture now gives the following physical fetch counts.
+
+| Consumer layout | Phase 1 cold / pan / warm | Step 5 cold / pan / warm |
+| --- | ---: | ---: |
+| Same channel, two holders | 4 / 2 / 0 | 2 / 1 / 0 |
+| Same channel, offset crops swapped | 3 / 2 / 0 | 3 / 0 / 0 |
+| Different channels, same chunks | 2 / 1 / 0 | 2 / 1 / 0 |
+
+After the pan, the worker retains three native blocks totaling 1,152 bytes for each case. Each holder still receives its own mutable samples. The [shared read tests](../../tests/test_shared_reads.py) also submit both holders in one transfer and check the values after one waiter cancels.
+
 ## Reproduce
 
 From the repository root in the Blender test environment, run the focused fixture with output enabled.

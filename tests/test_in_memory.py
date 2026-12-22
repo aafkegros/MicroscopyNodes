@@ -448,7 +448,7 @@ def test_joint_reads_interleave_channels_skip_hits_and_bound_tasks(monkeypatch):
 
     def track(*tasks, **kwargs):
         result = actual(*tasks, **kwargs)
-        calls.append([int(block[0, 0, 0]) for block in result])
+        calls.append([int(block.flat[0]) for block in result])
         return result
 
     monkeypatch.setattr(ms.dask, "compute", track)
@@ -460,7 +460,7 @@ def test_joint_reads_interleave_channels_skip_hits_and_bound_tasks(monkeypatch):
         blocks = tuple((i, 0, 0) for i in range(length) if i != 3)
         plan = ms.Plan(level, (0, 0, 0), (length, 1, 1), blocks)
         cache = BlockCache()
-        cache.store(("s0", 0, (1, 0, 0)), np.full((1,)*3, -1., dtype="f4"), 1024)
+        cache.store((id(array), (0, 1, 0, 0)), np.full((1,)*4, -1., dtype="f4"), 1024)
         reads.append((plan, 0, cache, 1024, np.zeros((length, 1, 1), dtype="f4")))
 
     assert not ms.read_plans(reads, cancelled=lambda: bool(calls))

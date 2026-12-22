@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from functools import cached_property
 from itertools import product
 from math import prod
+from typing import Callable
 import time
+import zlib
 
 import numpy as np
 import dask
@@ -57,10 +59,13 @@ class Level:
     # synchronous read. Interactive requests build the graph in the worker.
     stride: tuple = (1, 1, 1)
     axes: str = "txyz"
+    # Supplied by the file reader. Local batches share only an identical array object.
+    block_key: Callable[[tuple], tuple] | None = None
 
     def __post_init__(self):
         # Dask supports ragged chunks, including interior chunks after slicing.
         self.edges = []
+        self.storage_edges = [np.cumsum((0, *chunks)) for chunks in self.array.chunks]
         # Planning only needs chunk sizes. Avoid building a selection and
         # transpose graph for every channel of every unopened pyramid level.
         by_axis = dict(zip(self.axes, self.array.chunks))
@@ -86,7 +91,35 @@ class Level:
         step = tuple(s * k for s, k in zip(self.step, stride))
         source = dict(self.source, stride=stride) if self.source else None
         return Level(f"{self.name}@{stride}", self.array, step, self.offset,
-                     self.block_bytes, source, stride, self.axes)
+                     self.block_bytes, source, stride, self.axes, self.block_key)
+
+    @cached_property
+    def layout(self):
+        # The worker may reopen a different chunk grid after a file replacement.
+        return [zlib.crc32(edge.tobytes()) for edge in self.edges]
+
+    def native_block(self, frame, index):
+        """Map one planned XYZ block to its unsliced backing array and local selection."""
+        positions = {"t": frame, "c": self.source["channel"] if self.source else 0}
+        steps = dict(zip("xyz", self.stride))
+        for axis, edges, i in zip("xyz", self.edges, index):
+            positions[axis] = int(edges[i]) * steps[axis]
+        block, selection = [], []
+        for axis, edges in zip(self.axes, self.storage_edges, strict=True):
+            start = positions[axis]
+            if not 0 <= start < edges[-1]:
+                raise IndexError(f"{axis} index {start} is out of bounds")
+            part = int(edges.searchsorted(start, side="right")) - 1
+            block.append(part)
+            offset = start - int(edges[part])
+            selection.append(slice(offset, None, steps[axis]) if axis in steps else offset)
+        return tuple(block), tuple(selection)
+
+    @cached_property
+    def spatial_order(self):
+        axes = "".join(a for a in self.axes if a in "xyz")
+        axes += "".join(a for a in "xyz" if a not in axes)
+        return tuple(axes.index(a) for a in "xyz")
 
     @cached_property
     def txyz(self):
@@ -120,7 +153,7 @@ class Level:
 
 
 class BlockCache:
-    """One bounded cache per channel, shared by volume and surface outputs."""
+    """Bounded LRU of decoded blocks in storage order, before slicing."""
     def __init__(self):
         self.items = OrderedDict()
         self.nbytes = 0
@@ -131,6 +164,9 @@ class BlockCache:
 
     def store(self, key, block, limit):
         if block.nbytes <= limit:
+            previous = self.items.pop(key, None)
+            if previous is not None:
+                self.nbytes -= previous.nbytes
             self.trim(limit - block.nbytes)
             self.items[key] = block
             self.nbytes += block.nbytes
@@ -156,26 +192,42 @@ class Plan:
         values[dst] = block
 
 
+def _scatter(raw, targets):
+    for plan, values, index, selection in targets:
+        block = raw[selection]
+        while block.ndim < 3:
+            block = block[..., None]
+        plan.copy_block(values, index, block.transpose(plan.level.spatial_order))
+
+
 def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
-    """Fill zeroed XYZ buffers with visible blocks, interleaving misses across channels."""
+    """Read each backing block once and distribute slices to independent XYZ outputs."""
     pending: deque = deque()
+    misses: dict[tuple, list] = {}
     batch_size = 32
     for plan, frame, cache, limit, values in reads:
         if cancelled and cancelled():
             return False
         cache.trim(limit)
         missing: deque = deque()
+        level = plan.level
         for index in plan.blocks:
-            key = (plan.level.name, frame, index)
+            part, selection = level.native_block(frame, index)
+            key = level.block_key(part) if level.block_key else (id(level.array), part)
+            target = (plan, values, index, selection)
+            if key in misses:
+                misses[key].append(target)
+                continue
             block = cache.items.get(key)
             if block is None:
-                missing.append(key)
+                misses[key] = [target]
+                missing.append((key, part))
             else:
                 cache.items.move_to_end(key)
-                plan.copy_block(values, index, block)
+                _scatter(block, [target])
         if missing:
             batch_size = min(batch_size, plan.batch_size)
-            pending.append((plan.level.frame(frame), missing, plan, cache, limit, values))
+            pending.append((level.array, missing, cache, limit))
 
     # Debounce only misses. A fully cached view is already in the output buffers.
     while pending and (remaining := ready_at - time.monotonic()) > 0:
@@ -183,29 +235,28 @@ def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
             return False
         time.sleep(min(remaining, .005))
 
-    # Bound total tasks across all channels so cancellation and memory use
-    # do not scale with the number of enabled channels.
     while pending:
         if cancelled and cancelled():
             return False
         tasks: list[da.Array] = []
-        targets = []
+        batches = []
         while pending and len(tasks) < batch_size:
             item = pending.popleft()
-            xyz, missing, plan, cache, limit, values = item
-            key = missing.popleft()
-            tasks.append(xyz.blocks[key[2]])
-            targets.append((plan, cache, limit, values, key))
+            array, missing, cache, limit = item
+            key, part = missing.popleft()
+            tasks.append(array.blocks[part])
+            batches.append((cache, limit, key))
             if missing:
                 pending.append(item)
         if workers == 1:
             results = dask.compute(*tasks, scheduler="synchronous")
         else:
             results = dask.compute(*tasks, scheduler="threads", num_workers=workers)
-        for (plan, cache, limit, values, key), raw in zip(targets, results):
-            block = np.array(raw, dtype="f4", copy=True)
-            plan.copy_block(values, key[2], block)
-            cache.store(key, block, limit)
+        for (cache, limit, key), raw in zip(batches, results, strict=True):
+            _scatter(raw, misses.pop(key))
+            # A view into a mapped array can retain more than its reported size.
+            if raw.nbytes <= limit:
+                cache.store(key, raw if raw.flags.owndata else raw.copy(), limit)
         del results
     return True
 

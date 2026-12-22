@@ -17,7 +17,7 @@ from ..handle_blender_structs.keyframe_handling import (
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
-    BlockCache, Level, Plan, ViewBudgetExceeded, plan_dynamic, plan_view,
+    Level, Plan, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
 from ..io.volume import NR_HIST_BINS, HISTOGRAM_SAMPLE_SIZE, normalize_volume, ram_import, volume_metadata
 from ..ui.preferences import addon_preferences
@@ -453,8 +453,7 @@ class StreamingDataset:
                  if plan is not None and not stream.channel.data.is_anonymous]
         return batch, reads
 
-    @staticmethod
-    def _apply_batch(batch, results):
+    def _apply_batch(self, batch, results):
         volumes = iter(results)
         # Finish local reads before committing any part of a mixed batch.
         staged = []
@@ -462,7 +461,7 @@ class StreamingDataset:
             if plan is None:
                 values = None
             elif stream.channel.data.is_anonymous:
-                values = plan.read(key[0], BlockCache(), budget // 4)
+                values = streams.pool.local_result(self, stream, plan)
             else:
                 values = next(volumes)
             staged.append((stream, key, plan, values))
@@ -480,16 +479,25 @@ class StreamingDataset:
 
     def _read_now(self):
         """Renders and background imports must finish before Blender continues."""
-        streams.pool.release(self)
+        pool = streams.pool
         batch, reads = self._batch()
-        results = streams.pool.read_sync(self, reads) if reads else []
-        self._apply_batch(batch, results)
+        pool.queue(self, batch, reads)
+        try:
+            results = pool.read_sync(self, reads) if reads else []
+            self._apply_batch(batch, results)
+        finally:
+            pool.release(self)
 
     def resident_bytes(self):
         """Actual packed positions and arrays retained across a refresh."""
         packed = len(self.holder.data.vertices) * 12 if self.holder is not None else 0
         # A deferred histogram can retain the same array as a staged result.
-        arrays = {}
+        arrays: dict[int, int] = {}
+        ticket = streams.pool.tickets.get(self)
+        if ticket:
+            arrays.update((id(a), a.nbytes) for a in ticket.local.values())
+            if isinstance(ticket.result, list):
+                arrays.update((id(a), a.nbytes) for a in ticket.result)
         for channel in self.channels:
             if channel.values is not None:
                 arrays[id(channel.values)] = channel.values.nbytes
@@ -531,54 +539,31 @@ class StreamingDataset:
         return True
 
     def _poll_reads(self):
-        reader = self.reader
         pool = streams.pool
         pool.tick()
         batch, reads = self._batch()
-        if pool.owner is self and isinstance(reader.active, ChannelStream):
-            if not batch:
-                self.refine_histogram()
-                return
-            pool.release(self)
-        if pool.owner is self and reader.active is not None:
-            # Superseding a view returns this dataset to the back of the queue.
-            if len(batch) != len(reader.active) or any(
-                    channel.pending is not request for channel, request in reader.active):
-                pool.release(self)
+        pool.queue(self, batch, reads)
         if not batch:
             self.retrying_read = False
-            pool.release(self)
             self.refine_histogram()
             return
-
-        if not reads:
+        try:
+            results = pool.poll(self) if reads else []
+            if results is None:
+                return
+            self._apply_batch(batch, results)
+        except ConnectionError:
             pool.release(self)
-            results = []
-        else:
-            if not pool.acquire(self):
-                return
-            try:
-                if reader.active is None:
-                    reader.start(batch, reads, ready_at=max(c.ready_at for c, _ in batch),
-                                 dataset=self.registration)
-                    return
-                results = reader.poll()
-                if results is None:
-                    return
-            except ConnectionError:
-                # The pipe closed mid-read. Keep the pending view for one fresh worker.
-                pool.release(self)
-                if self.retrying_read:
-                    self.retrying_read = False
-                    raise
-                self.retrying_read = True
-                return
-            except Exception:
-                pool.release(self)
+            if self.retrying_read:
+                self.retrying_read = False
                 raise
+            self.retrying_read = True
+            return
+        except Exception:
             pool.release(self)
+            raise
+        pool.release(self)
         self.retrying_read = False
-        self._apply_batch(batch, results)
 
     def _world_to_cube(self, deps):
         # A reload can plan a read before the new stream is attached.
