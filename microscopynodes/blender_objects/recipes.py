@@ -195,7 +195,7 @@ def update_channel_settings(obj: "MultiChannelObject", ch, viz):
         return
     node.label = ch.name
     set_included(obj, node, getattr(viz, obj.local_name))
-    entry = obj.bundle[socket.name]
+    entry = obj.channels[socket.name]
     if entry._branch:
         entry.shader.frame["_MiN_bundle_socket"] = socket.identifier
     name = viz.name.replace("-", "_")

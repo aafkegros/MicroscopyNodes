@@ -101,13 +101,13 @@ def test_gui_background_and_direct_parity(scene):
     assert not hasattr(ds, "model")
     first, = ds.volume.sources
     second, = ds.labelmask.sources
-    assert ds.volume.bundle[first].import_node.node == ds.volume.sources[first].node
-    assert ds.volume.bundle[first].visible
+    assert ds.volume.channels[first].import_node.node == ds.volume.sources[first].node
+    assert ds.volume.channels[first].visible
     assert ds.volume.material == ds.volume.object.data.materials[0]
     assert ds.volume.bundle_socket.node.id_data == ds.volume.node_tree
-    assert ds.volume.bundle[first].grid.node.id_data == ds.volume.node_tree
-    assert ds.surface.bundle[first].mesh.node.id_data == ds.surface.node_tree
-    assert ds.labelmask.bundle[second].mesh.node.id_data == ds.labelmask.node_tree
+    assert ds.volume.channels[first].grid.node.id_data == ds.volume.node_tree
+    assert ds.surface.channels[first].mesh.node.id_data == ds.surface.node_tree
+    assert ds.labelmask.channels[second].mesh.node.id_data == ds.labelmask.node_tree
 
 
 def test_cache_hit_and_panel_changes(scene, monkeypatch):
@@ -298,7 +298,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
     assert tree.nodes["IMPORT_ch_id0"].inputs["Affine XT"].default_value == pytest.approx(old_translation + 2)
     assert tree.nodes["IMPORT_ch_id0"] == first and not first.inputs["Normalized"].default_value
     assert tree.nodes["IMPORT_ch_id1"].inputs["original_path"].default_value == str(other)
-    assert dataset.volume.bundle["Second"].import_node.node == added.node
+    assert dataset.volume.channels["Second"].import_node.node == added.node
     assert dataset.volume.object.data.materials[0] == material
     assert shader.inputs[0].links[0].from_node == original
     assert original.inputs["Emission / Scattering"].default_value == pytest.approx(0.37)
@@ -316,7 +316,7 @@ def test_add_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypa
     duplicate = dataset.add_channel(source)
     assert duplicate.node.label == "Second_001" and source.name == "Second"
     assert dataset.volume.sources[duplicate.node.label].node == duplicate.node
-    assert dataset.volume.bundle[duplicate.node.label].shader_slot != dataset.volume.bundle["Second"].shader_slot
+    assert dataset.volume.channels[duplicate.node.label].shader_slot != dataset.volume.channels["Second"].shader_slot
 
 
 def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
@@ -380,7 +380,7 @@ def test_data_products_shared_by_default_builders(scene, monkeypatch):
     ds = pipeline.run_import(request)
     assert exported == [grid.identifier]
     name = request.visualization[0].name
-    assert ds.volume.bundle[name].import_node.path == ds.surface.bundle[name].import_node.path
+    assert ds.volume.channels[name].import_node.path == ds.surface.channels[name].import_node.path
     assert ds.volume.sources[grid.name].node != ds.surface.sources[grid.name].node
 
 

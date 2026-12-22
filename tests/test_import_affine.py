@@ -86,7 +86,7 @@ def test_local_affine_and_legacy_reload(sources, monkeypatch, labels):
     assert node.inputs["Include"].keyframe_delete("default_value", frame=1)
     assert not node.inputs["Channel Affine Matrix"].is_linked
     assert obj.node_tree.nodes.get("channel_affine_ch_id0") is None
-    assert obj.bundle["DNA"].import_node.node == node
+    assert obj.channels["DNA"].import_node.node == node
     assert any(output.is_linked for output in node.outputs)
     np.testing.assert_array_equal(source.affine, CALIBRATION)
 

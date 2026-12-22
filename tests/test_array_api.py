@@ -133,7 +133,7 @@ def test_label_export_and_ram_rejection(sources):
     ds = micn.add_labels(data, channel_names=["Objects"], colormap="viridis")
     assert ds.holder.object["_MiN_cache_option"] == "TEMPORARY"
     assert ds.labelmask.exists and not ds.volume.exists and not ds.surface.exists
-    assert ds.labelmask.sources["Objects"].node == ds.labelmask.bundle["Objects"].import_node.node
+    assert ds.labelmask.sources["Objects"].node == ds.labelmask.channels["Objects"].import_node.node
     assert streams.stream_for_holder(ds.holder.object) is None
 
 
@@ -175,8 +175,8 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     assert len(a.nodes) == 2 and len(b.nodes) == 1
     assert reads == [(0, 0), (1, 0)]
     initial = stream.last_budget
-    node = ds.volume.bundle["A"].import_node.node
-    ds.surface.bundle["A"].import_node.node.inputs["Include"].default_value = False
+    node = ds.volume.channels["A"].import_node.node
+    ds.surface.channels["A"].import_node.node.inputs["Include"].default_value = False
     node.inputs["Include"].default_value = False
     with ds.volume() as volume:
         # A disconnected but included duplicate remains a consumer.
@@ -207,7 +207,7 @@ def test_array_lifetime_and_cross_object_reads(sources):
     ds = micn.add_image(data)
     holder = ds.holder.object
     with ds.surface() as surface:
-        grid = surface.read_grid(ds.volume.bundle["Channel 0"])
+        grid = surface.read_grid(ds.volume.channels["Channel 0"])
         surface.add_channel("Shape", mesh=g.GridToMesh(grid=grid).o.mesh)
     ds.volume.object.hide_set(True)
     del ds, data, surface
@@ -333,7 +333,7 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
         with attached.volume("Processed data") as volume:
             volume.import_grid(extra.source)
         added = ds.objects["Processed data"].sources["Processed"]
-        assert not volume.bundle
+        assert not volume.channels
     else:
         added = attached.add_channel(extra)
     bpy.context.view_layer.update()

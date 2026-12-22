@@ -38,7 +38,7 @@ membrane_input.update_affine(placement)
 
 # Modifier keys stay local to this dataset even when Blender suffixes object names.
 objects = ds.objects
-signal_shader = objects["Membrane"].bundle["Signal"].shader
+signal_shader = objects["Membrane"].channels["Signal"].shader
 assert isinstance(signal_shader, micn.VolumeBranch)
 signal_shader.opacity = .25
 print(list(objects))

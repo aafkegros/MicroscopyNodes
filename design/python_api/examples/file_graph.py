@@ -32,7 +32,7 @@ def masked_signal(image_path: str, mask_path: str) -> micn.Dataset:
         )
         volume.add_channel("Inside", grid=split.o.inside_mask, shader=micn.VolumeShader(colormap="inferno"))
         volume.add_channel("Outside", grid=split.o.outside_mask)
-    volume.bundle["Outside"].visible = False
+    volume.channels["Outside"].visible = False
     return ds
 
 

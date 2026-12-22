@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     import microscopynodes as micn
     from microscopynodes.nodes import geometry as mg
     from microscopynodes.nodes import shader as ms
-    from nodebpy.builder import BooleanSocket, FloatSocket, FloatSocketGrid, GeometrySocket, ShaderSocket
+    from nodebpy.builder import BooleanSocket, BundleSocket, FloatSocket, FloatSocketGrid, GeometrySocket, ShaderSocket
 
     assert_type(mg.ScaleGrid().o.geometry, GeometrySocket)
     assert_type(mg.Crosshatch().i.size, FloatSocket)
@@ -54,9 +54,9 @@ if TYPE_CHECKING:
         volume.import_grid(model.channels[0])  # type: ignore[call-overload]
     assert_type(viz.volume_shader, micn.VolumeShader)
     assert_type(viz.mesh_shader, micn.MeshShader)
-    target = ds.volume.bundle["DNA"].import_node
+    target = ds.volume.channels["DNA"].import_node
     assert_type(target, mg.ImportMicroscopyVolume | None)
-    assert_type(ds.surface.bundle["DNA"].import_node, mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes | None)
+    assert_type(ds.surface.channels["DNA"].import_node, mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes | None)
     ds.update(model, update_data=False)
     if target is not None:
         assert_type(target.o.grid, FloatSocketGrid)
@@ -70,11 +70,12 @@ if TYPE_CHECKING:
     assert_type(source.affine, np.ndarray)
     assert_type(source.i.affine_xt, FloatSocket)
     assert_type(ds.add_channels([micn.SourceModel.from_file("example.zarr")]), list[mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes])
-    output = ds.volume.bundle["DNA"]
+    assert_type(ds.volume.bundle_socket, BundleSocket)
+    output = ds.volume.channels["DNA"]
     assert_type(output, micn.VolumeChannel)
     assert_type(output.shader, micn.VolumeBranch)
-    assert_type(ds.surface.bundle["DNA"].shader, micn.MeshBranch)
-    assert_type(ds.labelmask.bundle["Labels"], micn.MeshChannel)
+    assert_type(ds.surface.channels["DNA"].shader, micn.MeshBranch)
+    assert_type(ds.labelmask.channels["Labels"], micn.MeshChannel)
     with output.shader.edit() as branch:
         assert_type(branch.intensity, FloatSocket)
         assert_type(branch.output, ShaderSocket)

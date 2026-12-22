@@ -50,7 +50,7 @@ def test_open_ram(source, resolution, monkeypatch):
     stream = streams.stream_for_holder(ds.holder.object)
     assert stream.channels[0].mode == ("Multiscale" if resolution is None else "Static Scale")
     assert len(stream.channels[0].levels) == 2
-    assert ds.volume.exists and not ds.surface.exists and not ds.surface.bundle
+    assert ds.volume.exists and not ds.surface.exists and not ds.surface.channels
     with pytest.raises(RuntimeError, match="surface"):
         _ = ds.surface.node_tree
     extent = ds.holder.dataset_intermediate_bbox[2]
@@ -127,9 +127,9 @@ def test_script_edits_are_validated_on_load(source):
     assert prepared.data.affine[0][3] == 15.0
     assert not hasattr(prepared, "viz")
     from cmap import Colormap
-    ramp = ds.volume.bundle["DNA"].shader.colormap
+    ramp = ds.volume.channels["DNA"].shader.colormap
     np.testing.assert_allclose(ramp.lut(2), Colormap("viridis").lut(2), atol=1e-4)
-    assert ds.surface.bundle["DNA"].import_node.path == ds.volume.bundle["DNA"].import_node.path
+    assert ds.surface.channels["DNA"].import_node.path == ds.volume.channels["DNA"].import_node.path
     assert channel.viz.cmap == "viridis"
 
 

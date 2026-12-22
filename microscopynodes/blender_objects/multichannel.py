@@ -163,12 +163,13 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
 
     @property
     def bundle_socket(self) -> BundleSocket:
+        """The Geometry Nodes output socket carrying all channels together."""
         return BundleSocket(self.node_tree.nodes["Channel Bundle"].outputs["Bundle"])
 
     @property
-    def bundle(self) -> Mapping[str, ChannelT]:
-        """Live channels by name. Saved channels raise ReferenceError if their target disappears."""
-        return _Bundle(self)
+    def channels(self) -> Mapping[str, ChannelT]:
+        """Live visualization channels by name, including derived grids and meshes."""
+        return _Channels(self)
 
     def sort_channel_inputs(self) -> None:
         """Match modifier panels to current channel names and bundle order."""
@@ -406,7 +407,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         """Create a bundle input and shader. Only the GUI passes an unlinked input."""
         if not name or not name.strip():
             raise ValueError("A channel needs a name")
-        names = set(self.bundle)
+        names = set(self.channels)
         name = unique_channel_name(validate_channel_name(name), names)
         tree = self._add_material().node_tree
         volume = self.is_volume
@@ -416,7 +417,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         if shader.colormap is None:
             shader = replace(shader, colormap=default_colormap(len(names)))
         shaders.add_branch(tree, target, shader, defaults)
-        return self.bundle[target.name]
+        return self.channels[target.name]
 
     def _channel_bundle_input(self, ch):
         channel_bundle = self.node_group.nodes.get("Channel Bundle")
@@ -424,7 +425,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         return associated_input(channel_bundle, node) if node is not None else None
 
 
-class _Bundle(Mapping[str, ChannelT]):
+class _Channels(Mapping[str, ChannelT]):
     """Resolve names on demand and bind each returned channel to its current Blender socket."""
 
     def __init__(self, obj: MultiChannelObject[ChannelT]):

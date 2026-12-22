@@ -31,7 +31,7 @@ limits = (float(raw.min()), float(raw.max()))
 display, bounds, stops = diverging(raw, data_range=limits, color_range=(-1, 3))
 ds = micn.add_image(display, colormap="coolwarm",
                     contrast_limits=[(x * .9999, y) for x, y in stops])
-channel = next(iter(ds.volume.bundle.values()))
+channel = next(iter(ds.volume.channels.values()))
 unit_display_range(channel)
 ```
 
@@ -134,7 +134,7 @@ Map structure coordinates and voxel centers into one physical frame, then apply 
 
 planes = linear_rgb(image_yxc, white=255, srgb=True)
 ds = micn.add_image(planes, channel_axis=0, channel_names=["Red", "Green", "Blue"])
-shade_rgb(*ds.volume.bundle.values())
+shade_rgb(*ds.volume.channels.values())
 ```
 
 [linear_rgb](examples/rgb.py) uses one declared white level across all components. Choose 65535 for full-range 16-bit input or the actual encoding limit. Use the [sRGB transfer function](https://www.w3.org/TR/css-color-4/#color-conversion-code) for encoded pixels. Set `srgb=False` for linear data. Avoid normalizing each channel by its observed peak. A linear (255, 64, 0) pixel must arrive as (1, 64/255, 0).

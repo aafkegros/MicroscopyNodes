@@ -44,7 +44,7 @@ def test_scripted_inputs_follow_blender(sources):
 def test_include_drives_ram_and_survives_reload(sources):
     model = micn.DatasetModel.from_file(sources[0])
     ds = micn.load(model)
-    channel = next(iter(ds.volume.bundle.values()))
+    channel = next(iter(ds.volume.channels.values()))
     assert not channel.inputs
     include = channel.expose_input("Use data", channel.import_node.node.inputs["Include"])
     assert include.value and channel.included
@@ -72,7 +72,7 @@ def test_default_thresholds_keep_identifiers(sources, tmp_path):
         recipe.viz.volume = False
     ds = micn.load(model)
     obj = ds.surface
-    first, second = obj.bundle.values()
+    first, second = obj.channels.values()
     assert _panels(obj) == ["DNA", "Signal"]
     a, b = [ch.inputs["Threshold"] for ch in (first, second)]
     assert a.identifier != b.identifier
@@ -89,16 +89,16 @@ def test_default_thresholds_keep_identifiers(sources, tmp_path):
     obj.node_tree.nodes["Channel Bundle"].bundle_items.move(1, 0)
     obj.sort_channel_inputs()
     assert _panels(obj) == ["Signal", "Nuclei"]
-    assert list(obj.bundle) == _panels(obj)
+    assert list(obj.channels) == _panels(obj)
     holder_name = ds.holder.object.name
     identifier = a.identifier
     path = str(tmp_path / "controls.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     attached = micn.Dataset.from_holder(bpy.data.objects[holder_name])
-    restored = attached.surface.bundle["Nuclei"].inputs["Threshold"]
+    restored = attached.surface.channels["Nuclei"].inputs["Threshold"]
     assert restored.identifier == identifier and restored.value == pytest.approx(.44)
-    assert attached.surface.bundle["Signal"].inputs["Threshold"].value == pytest.approx(.77)
+    assert attached.surface.channels["Signal"].inputs["Threshold"].value == pytest.approx(.77)
 
 
 def test_refuse_to_replace_other_links_or_animation(sources):
@@ -157,11 +157,11 @@ def test_derived_mesh_inputs_follow_bundle_order(sources):
 def test_legacy_threshold_is_read_in_place(sources, legacy_input):
     ds = micn.Dataset()
     ds.add_channel(micn.SourceModel.from_file(sources[0], name="DNA"), viz=micn.ChannelVizModel(surface=True))
-    channel = ds.surface.bundle["DNA"]
+    channel = ds.surface.channels["DNA"]
     channel.remove_input("Threshold")
     socket = legacy_input(channel.import_node.node, "THRESHOLD", channel.mesh.node.inputs["Threshold"])
     channel.inputs["Threshold"].value = .55
-    attached = micn.Dataset.from_holder(ds.holder.object).surface.bundle["DNA"]
+    attached = micn.Dataset.from_holder(ds.holder.object).surface.channels["DNA"]
     assert attached.input_panel is None
     assert attached.inputs["Threshold"].identifier == socket.identifier
     assert attached.inputs["Threshold"].value == pytest.approx(.55)

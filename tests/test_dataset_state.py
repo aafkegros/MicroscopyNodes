@@ -49,27 +49,27 @@ def test_live_views(sources, storage):
     assert attached.volume.sources["DNA"].node != attached.surface.sources["DNA"].node
     assert attached.volume.node_tree == ds.volume.node_tree
     assert attached.volume.material == ds.volume.material
-    assert attached.volume.bundle["Signal"].import_node.node == attached.volume.sources["Signal"].node
+    assert attached.volume.channels["Signal"].import_node.node == attached.volume.sources["Signal"].node
     for i, path in enumerate(sources):
-        entry = ds.volume.bundle[path.stem]
+        entry = ds.volume.channels[path.stem]
         assert entry.import_node.node == ds.volume.sources[path.stem].node
         assert entry.import_node.node.name == f"IMPORT_ch_id{i}"
         assert entry.import_node.node.inputs["channel_ix"].default_value == 0
         assert entry.import_node.node.inputs["original_path"].default_value == str(path)
         assert entry.visible
-    assert ds.surface.bundle["DNA"].identifier != ds.volume.bundle["DNA"].identifier
-    assert ds.surface.bundle["DNA"].mesh is not None
+    assert ds.surface.channels["DNA"].identifier != ds.volume.channels["DNA"].identifier
+    assert ds.surface.channels["DNA"].mesh is not None
     assert not attached.labelmask.exists
     with pytest.raises(ValueError, match="holder"):
         min.Dataset.from_holder(ds.volume.object)
 
-    entry = ds.volume.bundle["DNA"]
+    entry = ds.volume.channels["DNA"]
     output_id = entry.identifier
     tree = ds.volume.node_tree
     tree.nodes["IMPORT_ch_id0"].name = "Edited Import"
     bundle = tree.nodes["Channel Bundle"]
     bundle.bundle_items[0].name = "Renamed in Blender"
-    assert ds.volume.bundle["Renamed in Blender"].identifier == output_id
+    assert ds.volume.channels["Renamed in Blender"].identifier == output_id
     assert entry.import_node.node == ds.volume.sources["DNA"].node
     shader = ds.volume.material.node_tree
     inputs = shader.nodes["Add Shaders"].inputs
@@ -77,12 +77,12 @@ def test_live_views(sources, storage):
     shader.links.remove(inputs[0].links[0])
     shader.links.new(branch, inputs[2])
     assert entry.shader_slot == 2
-    assert attached.volume.bundle["Renamed in Blender"].shader_slot == 2
-    assert ds.volume.bundle["Signal"].shader_slot == 1
-    assert ds.surface.bundle["DNA"].shader_slot == 0
+    assert attached.volume.channels["Renamed in Blender"].shader_slot == 2
+    assert ds.volume.channels["Signal"].shader_slot == 1
+    assert ds.surface.channels["DNA"].shader_slot == 0
     bundle.bundle_items.new("FLOAT", "Derived")
     tree.links.new(bundle.inputs[0].links[0].from_socket, bundle.inputs["Derived"])
-    derived = attached.volume.bundle["Derived"]
+    derived = attached.volume.channels["Derived"]
     assert derived.import_node.node == entry.import_node.node == attached.volume.sources["DNA"].node
     assert derived.grid is not None and derived.shader_slot is None
 
@@ -133,7 +133,7 @@ def test_reload_respects_explicit_settings_flag(sources, data, settings):
     scene.MiN_update_data = data
     scene.MiN_update_settings = settings
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    assert ds.volume.bundle["DNA" if settings else "Renamed in Blender"].shader_slot == 0
+    assert ds.volume.channels["DNA" if settings else "Renamed in Blender"].shader_slot == 0
     assert emission.default_value == pytest.approx(original_emission if settings else 0.37)
     assert ramp.elements[0].position == pytest.approx(original_position if settings else 0.17)
     assert bundle.inputs[0].links[0].from_node == reroute
@@ -153,7 +153,7 @@ def test_reopen_offline(sources, tmp_path, monkeypatch):
                         lambda *a, **k: pytest.fail("Reading source on attach"))
     restored = min.Dataset.from_holder(holder)
     assert restored.volume.sources["Signal"].path == str(sources[1])
-    signal = restored.volume.bundle["Signal"]
+    signal = restored.volume.channels["Signal"]
     assert signal.import_node.node.inputs["original_path"].default_value == str(sources[1])
     assert signal.shader_slot == 1
     restored.add_channel(min.SourceModel.from_array(np.ones((4, 4, 4)), name="New"))
@@ -200,7 +200,7 @@ def test_legacy_recovery_is_read_only(sources):
             for key in list(node.keys()):
                 if key.startswith("_MiN_"):
                     del node[key]
-    entry = min.Dataset.from_holder(holder).volume.bundle["DNA"]
+    entry = min.Dataset.from_holder(holder).volume.channels["DNA"]
     assert entry.import_node.node.name == "IMPORT_ch_id0"
     assert entry.shader_slot == 0
     assert "_MiN_source_id" not in entry.import_node.node
@@ -223,7 +223,7 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     node = signal.node
     node.label = "Edited"
     assert signal.node.label == "Edited" and "Signal" not in ds.volume.sources
-    assert ds.volume.bundle["Signal"].import_node.node.label == "Edited"
+    assert ds.volume.channels["Signal"].import_node.node.label == "Edited"
     node.inputs["Include"].default_value = False
     extra = [min.SourceModel.from_array(np.ones((4, 4, 4)), name=name) for name in ("X", "Y")]
     with pytest.raises(ValueError, match="units"):
@@ -240,8 +240,8 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     # The orphaned shader frame and affine still own ch_id1.
     another = min.SourceModel.from_array(np.ones((2, 4, 4, 4)), axes_order="czyx", channel=1, name="Z")
     assert attached.add_channel(another).node["_MiN_source_id"] == "ch_id4"
-    assert ds.volume.bundle["Signal"].import_node is None
-    assert ds.volume.bundle["Z"].import_node.node == ds.volume.sources["Z"].node
+    assert ds.volume.channels["Signal"].import_node is None
+    assert ds.volume.channels["Z"].import_node.node == ds.volume.sources["Z"].node
 
 
 def test_append_preserves_edited_timing(sources):
@@ -295,13 +295,13 @@ def test_duplicate_sources_and_custom_outputs(sources):
     assert names == ["Signal", "Signal_001"]
     assert [ch.name for ch in inputs] == ["Signal", "Signal"]
     with ds.volume() as volume:
-        copy = volume.add_channel("Signal", grid=volume.bundle["Signal"].grid)
+        copy = volume.add_channel("Signal", grid=volume.channels["Signal"].grid)
     assert copy.name == "Signal_002"
     attached = min.Dataset.from_holder(ds.holder.object)
     added = attached.add_channel(inputs[1])
     assert added.node.label == "Signal_003"
     assert ds.volume.sources[added.node.label].path == str(sources[1])
-    assert ds.volume.bundle[added.node.label].shader.attribute.attribute_name == added.node.label
+    assert ds.volume.channels[added.node.label].shader.attribute.attribute_name == added.node.label
     node = ds.volume.sources["Signal_001"].node
     node.label = "Signal"
     assert ds.volume.sources["Signal_001"].node == node

@@ -27,7 +27,7 @@ class MIN_OT_Add_Empty_Channel(Operator):
             self.report({"ERROR"}, "This material has no managed Add Shaders node")
             return {"CANCELLED"}
 
-        channels = min_object.bundle
+        channels = min_object.channels
         index = len(channels)
         while f"Channel {index}" in channels:
             index += 1

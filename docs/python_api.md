@@ -33,9 +33,9 @@ The panel and Python API share the file readers, data preparation, scene builder
 | Select a fixed resolution in RAM | `micn.open(path, cache_option="IN_RAM", resolution=0)` |
 | Stream different resolutions | `micn.open(path, cache_option="IN_RAM", resolution="dynamic")` |
 | Export files to a folder | `micn.open(path, cache_option="PATH", cache_path=folder)` |
-| Inspect the volume’s Channel Bundle | `list(ds.volume.bundle)` |
-| Hide a shader contribution while retaining its grid | `ds.volume.bundle["Signal"].visible = False` |
-| Edit its contrast ramp | `ds.volume.bundle["Signal"].shader.contrast_limits = (.1, .9)` |
+| List the volume’s visualization channels | `list(ds.volume.channels)` |
+| Hide a shader contribution while retaining its grid | `ds.volume.channels["Signal"].visible = False` |
+| Edit its contrast ramp | `ds.volume.channels["Signal"].shader.contrast_limits = (.1, .9)` |
 | Open the underlying material tree | `ds.volume.material.node_tree` |
 | Update Data only | `ds.update(model, update_data=True, update_settings=False)` |
 | Update Settings only | `ds.update(model, update_data=False, update_settings=True)` |
@@ -50,15 +50,15 @@ Select the dataset holder in the Outliner. In the same script as the import, use
 import bpy
 
 ds = micn.Dataset.from_holder(bpy.context.active_object)
-if ds.volume.exists and ds.volume.bundle:
-    first = next(iter(ds.volume.bundle.values()))
+if ds.volume.exists and ds.volume.channels:
+    first = next(iter(ds.volume.channels.values()))
     first.shader.colormap = "inferno"
     print(first.name, first.shader.slot, first.shader.frame)
 ```
 
 Blender owns placement, import nodes, channel names, links, material slots and keyframes. After reopening a project, attach again with `micn.Dataset.from_holder(holder)`. Each object’s `sources` mapping reads all managed import instances from its Geometry Nodes tree, including inputs without a bundle channel. The keys follow Blender node labels, falling back to node names. Duplicate labels get distinct lookup keys without renaming the nodes. Use `ds.volume.sources["DNA"]` or `ds.objects["EM"].sources["DNA"]` to select the exact instance. Inspect its `.path`, `.channel_index`, typed sockets and raw `.node`. Keep your input model separately for the original arrays and defaults.
 
-The `bundle` mapping follows Blender edits. A channel you take from it stays tied to its original object, graph and socket. You can rename the object in the Outliner, rename the channel or use `replace_channel()` to rewire it. If you change the modifier key, delete the socket or replace the graph, saved channel, shader and input handles raise `ReferenceError` on use. Look up the channel again at its current path, for example `ds.objects["Archive"].bundle["DNA"]`.
+Use `obj.sources` for import nodes and `obj.channels` for visualization channels. Both mappings follow Blender edits. Use `obj.bundle_socket` to wire all channels together in Geometry Nodes. A channel you take from it stays tied to its original object, graph and socket. You can rename the object in the Outliner, rename the channel or use `replace_channel()` to rewire it. If you change the modifier key, delete the socket or replace the graph, saved channel, shader and input handles raise `ReferenceError` on use. Look up the channel again at its current path, for example `ds.objects["Archive"].channels["DNA"]`.
 
 ```python
 reference = micn.SourceModel.from_file("reference.tif", name="Reference")
@@ -206,7 +206,7 @@ with ds.volume() as volume:
     volume.add_channel("Signal", grid=dna.o.grid)
 
 # Retrieve the existing import through the channel, including after reopening a file.
-dna = ds.volume.bundle["Signal"].import_node
+dna = ds.volume.channels["Signal"].import_node
 if dna is None:
     raise ValueError("Signal has no single associated import")
 print(dna.node.name, dna.o.grid.socket.name)

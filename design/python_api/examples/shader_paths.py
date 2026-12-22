@@ -15,7 +15,7 @@ z, y, x = np.ogrid[-12:13, -24:25, -24:25]
 data = (np.exp(-((x - 9)**2 + y**2 + z**2) / 80)
         + .6 * np.exp(-((x + 9)**2 + y**2 + z**2) / 60)).astype("float32")
 ds = micn.add_image(data, channel_names=["Signal"])
-channel = ds.volume.bundle["Signal"]
+channel = ds.volume.channels["Signal"]
 with channel.shader.edit() as edit:
     volume = ms.volume_shader(
         intensity=edit.intensity, colormap="inferno",

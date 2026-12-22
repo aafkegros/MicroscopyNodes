@@ -49,7 +49,7 @@ class _EditSession:
         return g.GetNamedGrid.float(volume=volume, name=channel.name, remove=False).o.grid
 
     def replace(self, name, socket, shader):
-        entry = self.obj.bundle[name]
+        entry = self.obj.channels[name]
         self.node_tree.links.new(socket, entry._input)
         if shader is not None:
             entry.shader.apply(shader)

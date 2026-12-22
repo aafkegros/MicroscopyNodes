@@ -225,7 +225,7 @@ Test a shared volume/surface source, a selected node inside a derived graph, a r
 
 ### C. Invalidate stale channel handles
 
-Implemented in [channel handles](../../microscopynodes/blender_objects/channels.py) and the [live bundle mapping](../../microscopynodes/blender_objects/multichannel.py). A default selector follows its current modifier key. A channel checks that key, the Blender object and node tree session IDs, the bundle node and the socket identifier on access. These checks use only temporary identity information on the Python handle. No new properties are stored in the scene.
+Implemented in [channel handles](../../microscopynodes/blender_objects/channels.py) and the [live `obj.channels` mapping](../../microscopynodes/blender_objects/multichannel.py). A default selector follows its current modifier key. A channel checks that key, the Blender object and node tree session IDs, the bundle node and the socket identifier on access. These checks use only temporary identity information on the Python handle. No new properties are stored in the scene.
 
 The [replacement tests](../../tests/test_named_objects.py) cover missing and reused keys, replacing a node tree, saved shader and input handles, and deleting a socket. Renaming the object in the Outliner, renaming a bundle entry and rewiring its existing socket preserve the handle. Reacquire channels after changing the modifier key or replacing a graph.
 
@@ -236,7 +236,7 @@ Historical measurements for the removed dataset-wide source mapping. Local basel
 | Operation | 3 sources | 30 sources | 100 sources |
 | --- | ---: | ---: | ---: |
 | `ds.objects["volume"]` | 0.007 | 0.008 | 0.007 |
-| `ds.volume.bundle[name]` | 0.041 | 0.057 | 0.103 |
+| `ds.volume.channels[name]` | 0.041 | 0.057 | 0.103 |
 | `ds.sources[name]` | 0.072 | 0.185 | 0.470 |
 | `ds.sources[name].import_nodes` | 0.156 | 0.347 | 0.803 |
 | `list(ds.sources)` | 0.152 | 0.363 | 0.915 |

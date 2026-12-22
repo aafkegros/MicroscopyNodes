@@ -18,6 +18,9 @@ def test_scripting_signatures():
     assert not hasattr(micn, "Source")
     assert not hasattr(micn, "ImportedSource")
     assert not hasattr(micn.Dataset, "sources")
+    assert isinstance(micn.MultiChannelObject.channels, property)
+    assert isinstance(micn.MultiChannelObject.bundle_socket, property)
+    assert not hasattr(micn.MultiChannelObject, "bundle")
     for cls in (micn.VolumeChannel, micn.MeshChannel):
         assert not hasattr(cls, "source")
     for update in (micn.update_source, ImportMicroscopyVolume.update_source, ImportMicroscopyMeshes.update_source):

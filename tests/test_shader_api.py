@@ -17,7 +17,7 @@ def pair():
 
 def test_live_style_copy_and_growth(sources):
     ds = pair()
-    a, b = ds.volume.bundle.values()
+    a, b = ds.volume.channels.values()
     branch = a.shader
     assert isinstance(branch, micn.VolumeBranch)
     b.shader.apply(branch.copy())
@@ -53,12 +53,12 @@ def test_live_style_copy_and_growth(sources):
             volume.add_channel(f"Copy {i}", grid=a.grid, shader=style)
     assert len(ds.volume.object.data.materials) == 1
     assert branch.slot == count - 1 and not a.visible
-    assert len({c.shader.slot for c in ds.volume.bundle.values()}) == count + 1
+    assert len({c.shader.slot for c in ds.volume.channels.values()}) == count + 1
 
 
 def test_scoped_volume_edits(sources):
     ds = pair()
-    a, b = ds.volume.bundle.values()
+    a, b = ds.volume.channels.values()
     tree = a.shader.node_tree
     original = b.shader.microscopy_shading
     count = len(tree.nodes)
@@ -110,7 +110,7 @@ def test_panel_round_trip(sources, tmp_path, data, settings):
     row.volume = True
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
     ds = micn.Dataset.from_holder(scene.MiN_reload)
-    channel = ds.volume.bundle["DNA"]
+    channel = ds.volume.channels["DNA"]
     shader = channel.shader
     original = shader.emission
     shader.emission = not original
@@ -137,7 +137,7 @@ def test_panel_round_trip(sources, tmp_path, data, settings):
         bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
         bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
         ds = micn.Dataset.from_holder(bpy.data.objects[holder])
-        shader = ds.volume.bundle[name].shader
+        shader = ds.volume.channels[name].shader
     with shader.edit() as edit:
         assert edit.output.socket.node.type == 'VOLUME_ABSORPTION'
     for frame, opacity in [(1, .3), (2, .8)]:
@@ -149,7 +149,7 @@ def test_gui_empty_channel(sources):
     ds = pair()
     bpy.context.view_layer.objects.active = ds.volume.object
     assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}
-    empty = ds.volume.bundle["Channel 2"]
+    empty = ds.volume.channels["Channel 2"]
     assert empty.import_node is None and empty.shader.material == ds.volume.material
     assert empty.shader.attribute.attribute_name == empty.name
     target = ds.volume.node_tree.nodes["Channel Bundle"].inputs[empty.name]
@@ -157,8 +157,8 @@ def test_gui_empty_channel(sources):
     assert empty.shader.frame["_MiN_bundle_socket"] == target.identifier
     key, frame = empty.identifier, empty.shader.frame
     with ds.volume() as volume:
-        volume.replace_channel(empty.name, grid=volume.bundle["A"].grid)
-    assert empty.grid.socket == ds.volume.bundle["A"].grid.socket
+        volume.replace_channel(empty.name, grid=volume.channels["A"].grid)
+    assert empty.grid.socket == ds.volume.channels["A"].grid.socket
     assert empty.identifier == key and empty.shader.frame == frame
 
 
@@ -178,7 +178,7 @@ def test_display_samples(example, tmp_path, storage):
     model.cache_option = storage
     model.cache_path = str(tmp_path)
     ds = micn.load(model)
-    signed_channel, red, green, blue = ds.volume.bundle.values()
+    signed_channel, red, green, blue = ds.volume.channels.values()
     signed_channel.shader.contrast_limits = stops
     unit_display_range(signed_channel)
     shade_rgb(red, green, blue)
@@ -188,7 +188,7 @@ def test_display_samples(example, tmp_path, storage):
 
     with TreeBuilder.geometry(ds.volume.node_tree, arrange=None, split_inputs=False) as builder:
         points = g.Points(count=4).o.points
-        for name, channel in ds.volume.bundle.items():
+        for name, channel in ds.volume.channels.items():
             sample = g.SampleGridIndex.float(grid=channel.grid, x=g.Index().o.index, y=1, z=1)
             points = g.StoreNamedAttribute.point.float(
                 geometry=points, name=name, value=sample.o.value,
@@ -198,7 +198,7 @@ def test_display_samples(example, tmp_path, storage):
     obj = ds.volume.object.evaluated_get(bpy.context.evaluated_depsgraph_get())
     geometry = obj.evaluated_geometry()
     cloud = geometry.pointcloud
-    for name, row in zip(ds.volume.bundle, values):
+    for name, row in zip(ds.volume.channels, values):
         sampled = np.empty(4, dtype='f4')
         cloud.attributes[name].data.foreach_get("value", sampled)
         np.testing.assert_allclose(sampled, row * .9999, atol=1e-5, err_msg=name)
@@ -207,7 +207,7 @@ def test_display_samples(example, tmp_path, storage):
 def test_em_preset(sources, example):
     open_em = example("em", main=False)["open_em"]
     ds = open_em(str(sources[0]), density=.5)
-    shader = next(iter(ds.volume.bundle.values())).shader
+    shader = next(iter(ds.volume.channels.values())).shader
     assert shader.alpha_mode == "Constant Alpha"
     assert shader.opacity == pytest.approx(.05) and not shader.emission
     assert shader.alpha_limits == shader.contrast_limits == (0., 1.)
@@ -288,7 +288,7 @@ def test_standalone_shader_paths(sources):
 
 def test_shader_paths_in_channel_edits(sources):
     ds = pair()
-    a, b = ds.volume.bundle.values()
+    a, b = ds.volume.channels.values()
     other = b.shader.microscopy_shading
     frame, slot = a.shader.frame, a.shader.slot
     a.visible = False
@@ -313,7 +313,7 @@ def test_shader_paths_in_channel_edits(sources):
 
 
 def test_invalid_volume_controls_preserve_graph(sources):
-    branch = pair().volume.bundle["A"].shader
+    branch = pair().volume.channels["A"].shader
     nodes = set(branch.node_tree.nodes)
     for kwargs in ({"opacity": -1}, {"contrast_limits": (.9, .1)}, {"alpha_mode": "unknown"}):
         with pytest.raises(ValueError):

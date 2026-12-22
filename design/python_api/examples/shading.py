@@ -25,8 +25,8 @@ ds = micn.add_image(
     contrast_limits=contrast,
 )
 assert ds.volume.exists
-nucleus = ds.volume.bundle["Nucleus"].shader
-signal = ds.volume.bundle["Signal"].shader
+nucleus = ds.volume.channels["Nucleus"].shader
+signal = ds.volume.channels["Signal"].shader
 
 signal.colormap = "inferno"
 signal.alpha_limits = (0.05, 0.9)

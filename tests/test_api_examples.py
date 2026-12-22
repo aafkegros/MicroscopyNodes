@@ -67,7 +67,7 @@ def test_object_means_example(example):
 def test_file_mask_example(example):
     ds = example("file_graph")["ds"]
     attached = micn.Dataset.from_holder(ds.holder.object)
-    inside, outside = attached.volume.bundle.values()
+    inside, outside = attached.volume.channels.values()
     assert inside.visible and not outside.visible
     assert inside.shader.material == outside.shader.material
     assert inside.grid.socket.node == outside.grid.socket.node
@@ -106,4 +106,4 @@ def test_processed_overlay(example):
     assert raw.data.affine == smooth.data.affine
     np.testing.assert_array_equal(raw.data.data.compute(), result["raw"])
     assert smooth.data.data.compute().var() < result["raw"].var()
-    assert ds.volume.bundle["Raw"].shader_slot != ds.volume.bundle["Smoothed"].shader_slot
+    assert ds.volume.channels["Raw"].shader_slot != ds.volume.channels["Smoothed"].shader_slot

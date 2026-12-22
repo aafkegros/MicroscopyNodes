@@ -81,7 +81,7 @@ def test_reopen_or_export_independent_ram_file(sources, destination, tmp_path):
         ds = micn.Dataset.from_holder(bpy.data.objects[holder])
         assert streams.stream_for_holder(ds.holder.object) is None
     ds.update(micn.DatasetModel.from_file(sources[0], cache_option=destination, cache_path=tmp_path))
-    output = ds.objects["Custom"].bundle["Output"]
+    output = ds.objects["Custom"].channels["Output"]
     current = output.import_node
     assert current.path == str(sources[1]) and output.included
     np.testing.assert_array_equal(current.affine, np.diag([3., 1., 1., 1.]))

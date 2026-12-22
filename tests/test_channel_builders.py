@@ -82,7 +82,7 @@ def test_label_mask_slicing_keeps_object_colors(sources):
     model = micn.DatasetModel.from_labels(labels, channel_names=["Objects"])
     model.slice_cube_mode = "GEOMETRY"
     ds = micn.load(model)
-    channel = ds.labelmask.bundle["Objects"]
+    channel = ds.labelmask.channels["Objects"]
     tree = ds.labelmask.node_tree
     anchor = tree.nodes[f"SLICE_OUTPUT_{channel.import_node.node['_MiN_source_id']}"]
     mask = anchor.inputs[0].links[0].from_node
@@ -114,7 +114,7 @@ def test_only_gui_can_add_empty_channel(sources, kind):
             obj.add_channel("Spare")
         with pytest.raises(TypeError, match="Expected a nodebpy"):
             obj.add_channel("Spare", **{argument: None})
-        assert not obj.bundle
+        assert not obj.channels
         assert not any(s.is_linked for s in obj.material.node_tree.nodes["Add Shaders"].inputs)
 
     bpy.context.view_layer.objects.active = obj.object
@@ -122,7 +122,7 @@ def test_only_gui_can_add_empty_channel(sources, kind):
     assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}
     assert set(obj.node_tree.nodes) == nodes
     attached = micn.Dataset.from_holder(ds.holder.object)
-    channel = getattr(attached, kind).bundle["Channel 0"]
+    channel = getattr(attached, kind).channels["Channel 0"]
     target = obj.node_tree.nodes["Channel Bundle"].inputs[channel.name]
     assert not target.is_linked and channel.import_node is None
     assert channel.shader.frame["_MiN_bundle_socket"] == target.identifier

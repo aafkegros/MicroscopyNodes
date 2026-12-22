@@ -51,6 +51,6 @@ if __name__ == "__main__":
     display, bounds, stops = diverging(raw, color_range=(-3., 3.))
     ds = micn.add_image(display, colormap="matplotlib:coolwarm",
                         contrast_limits=[(x * .9999, y) for x, y in stops])
-    channel = next(iter(ds.volume.bundle.values()))
+    channel = next(iter(ds.volume.channels.values()))
     unit_display_range(channel)
     print("Physical range", bounds)

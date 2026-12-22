@@ -72,4 +72,4 @@ if __name__ == "__main__":
                       for dx, dy in [(-10, -5), (10, -5), (0, 10)]], axis=-1)
     planes = linear_rgb(image, white=1., srgb=False)
     ds = micn.add_image(planes, channel_axis=0, channel_names=["Red", "Green", "Blue"])
-    shade_rgb(*ds.volume.bundle.values())
+    shade_rgb(*ds.volume.channels.values())

@@ -39,7 +39,7 @@ Passing the same `SourceModel` twice gives the same result and read count as pas
 
 ```python
 with ds.mesh("Measurements") as mesh:
-    signal = mesh.read_grid(ds.volume.bundle["Signal"])
+    signal = mesh.read_grid(ds.volume.channels["Signal"])
     mesh.add_channel("Boundary", mesh=g.GridToMesh(grid=signal, threshold=.5).o.mesh)
 ```
 

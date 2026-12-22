@@ -22,7 +22,7 @@ def open_em(path: str, density: float = 1.0) -> micn.Dataset:
     channel.viz.emission = False
     channel.viz.cmap = Colormap(["black", "white"])
     ds = micn.load(model)
-    output = next(iter(ds.volume.bundle.values()))
+    output = next(iter(ds.volume.channels.values()))
     output.shader.apply(micn.VolumeShader(
         alpha_mode="Constant Alpha", alpha_limits=(0., 1.), opacity=density / 10,
         contrast_limits=(0., 1.), emission=False,

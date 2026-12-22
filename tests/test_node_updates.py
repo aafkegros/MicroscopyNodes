@@ -25,8 +25,8 @@ def shared(sources, storage):
 def test_independent_replacement(sources, storage):
     ds = shared(sources, storage)
     holder = ds.holder.object
-    vol = ds.volume.bundle["DNA"]
-    sibling = ds.surface.bundle["DNA"]
+    vol = ds.volume.channels["DNA"]
+    sibling = ds.surface.channels["DNA"]
     original = sibling.import_node
     count = len(ds.volume.node_tree.nodes)
     assert isinstance(vol.import_node, ImportMicroscopyVolume)
@@ -85,7 +85,7 @@ def test_scripted_node(sources):
     assert len(streams.stream_for_holder(ds.holder.object).channels) == 1
     imported.update_affine(np.diag([3., 1., 1., 1.]))
     assert matrix(imported.node)[0, 0] == 3
-    assert list(vol.bundle) == ["A", "B"]
+    assert list(vol.channels) == ["A", "B"]
 
 
 def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
@@ -96,7 +96,7 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     ds = shared(sources, "IN_RAM")
     holder = ds.holder.object
     stream = streams.stream_for_holder(holder)
-    target = ds.surface.bundle["DNA"].import_node.node
+    target = ds.surface.channels["DNA"].import_node.node
     original = matrix(target)
     original[:3, 3] += ds.holder.dataset_intermediate_bbox[0]
     moved = original.copy()
@@ -128,7 +128,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
 
     ds = shared(sources, "IN_RAM")
     stream = streams.stream_for_holder(ds.holder.object)
-    target = ds.volume.bundle["DNA"].import_node.node
+    target = ds.volume.channels["DNA"].import_node.node
     before = matrix(target)
     with pytest.raises(ValueError, match="invertible"):
         micn.update_affine(target, np.diag([0, 1, 1, 1]))
@@ -141,7 +141,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
     monkeypatch.setattr(import_pipeline, "prepare_data", fail)
     with pytest.raises(RuntimeError, match="Read failed"):
         micn.update_source(target, micn.SourceModel.from_file(sources[1]))
-    assert ds.volume.bundle["DNA"].import_node.path == ds.surface.bundle["DNA"].import_node.path
+    assert ds.volume.channels["DNA"].import_node.path == ds.surface.channels["DNA"].import_node.path
     assert streams.stream_for_holder(ds.holder.object) is stream
     target.inputs["Affine XX"].keyframe_insert("default_value", frame=1)
     with pytest.raises(ValueError, match="animated"):
@@ -153,7 +153,7 @@ def test_update_label_mesh(sources):
     data = np.zeros((8, 8, 8), dtype="u2")
     data[2:6, 2:6, 2:6] = 4
     ds = micn.add_labels(data, channel_names=["Objects"])
-    ch = ds.labelmask.bundle["Objects"]
+    ch = ds.labelmask.channels["Objects"]
     node = ch.import_node
     assert isinstance(node, ImportMicroscopyMeshes)
     assert node.o.geometry.socket == node.node.outputs['Geometry']
@@ -168,15 +168,15 @@ def test_update_label_mesh(sources):
 def test_saved_binding_and_offline_calibration(sources, tmp_path):
     ds = shared(sources, "PATH")
     holder_name = ds.holder.object.name
-    target = ds.volume.bundle["DNA"].import_node.node
+    target = ds.volume.channels["DNA"].import_node.node
     micn.update_source(target, micn.SourceModel.from_file(sources[1], name="Replacement"))
     path = str(tmp_path / "edited.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
     sources[1].rename(tmp_path / "offline.tif")
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     restored = micn.Dataset.from_holder(bpy.data.objects[holder_name])
-    volume = restored.volume.bundle["DNA"]
-    sibling = restored.surface.bundle["DNA"]
+    volume = restored.volume.channels["DNA"]
+    sibling = restored.surface.channels["DNA"]
     assert volume.import_node.path == str(sources[1])
     assert sibling.import_node.path == str(sources[0])
     before = matrix(sibling.import_node.node)
@@ -187,8 +187,8 @@ def test_saved_binding_and_offline_calibration(sources, tmp_path):
 
 def test_same_file_independent_calibration(sources):
     ds = shared(sources, "IN_RAM")
-    target = ds.volume.bundle["DNA"].import_node.node
-    sibling = ds.surface.bundle["DNA"].import_node.node
+    target = ds.volume.channels["DNA"].import_node.node
+    sibling = ds.surface.channels["DNA"].import_node.node
     bpy.context.view_layer.update()
     holder = ds.holder.object
     before = np.asarray(holder.matrix_world) @ matrix(sibling)

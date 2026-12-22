@@ -36,8 +36,8 @@ def test_named_volume_and_mesh(sources, storage):
         assert {node for channel in stream.channels for node in channel.nodes} == {a.node, b.node}
     with ds.volume("Fluorescence") as same:
         assert same.object == first.object
-        same.add_channel("Copy", grid=same.bundle["Signal"].grid)
-    assert "Copy" in first.bundle and "Copy" not in second.bundle
+        same.add_channel("Copy", grid=same.channels["Signal"].grid)
+    assert "Copy" in first.channels and "Copy" not in second.channels
     assert len(ds.objects) == 3
 
 
@@ -54,7 +54,7 @@ def test_mapping_follows_blender(sources):
     mesh.gn_mod.name = "[Microscopy Nodes Renamed]"
     assert original.local_name == "Renamed"
     assert "Annotations" not in live
-    assert live["Renamed"].bundle["Cube"].identifier == key
+    assert live["Renamed"].channels["Cube"].identifier == key
     assert original.object == mesh.object and original.object.name == "Renamed"
     with pytest.raises(TypeError, match="volume"):
         with ds.volume("Renamed"):
@@ -81,8 +81,8 @@ def test_named_imports_reserve_slots_and_keep_default_recipes_separate(sources):
     attached = micn.Dataset.from_holder(ds.holder.object)
     source = attached.add_channel(micn.SourceModel.from_file(sources[1], name="B"))
     assert source.node["_MiN_source_id"] != custom.sources["A"].node["_MiN_source_id"]
-    assert set(ds.volume.bundle) == {"B"}
-    assert set(custom.bundle) == {"Raw"}
+    assert set(ds.volume.channels) == {"B"}
+    assert set(custom.channels) == {"Raw"}
     assert channel.shader.opacity == pytest.approx(.23)
     assert ds.objects["volume"].object == ds.volume.object
     assert len(ds.objects) == 2
@@ -109,7 +109,7 @@ def test_named_reopen_and_reload(sources, tmp_path):
     assert restored.objects["EM"].object.name == "Renamed"
     assert restored.volume.object.name == "Original"
     with restored.volume("EM") as reopened:
-        current = reopened.bundle["Density"]
+        current = reopened.channels["Density"]
         assert current.identifier == identifier
         frame = current.shader.frame
     model.channels[0].viz.opacity = .7
@@ -118,7 +118,7 @@ def test_named_reopen_and_reload(sources, tmp_path):
     assert current.identifier == identifier and current.shader.frame == frame
     assert current.shader.opacity == pytest.approx(.31) and not current.included
     assert tuple(reopened.object.scale) == (2, 2, 2)
-    assert next(iter(restored.volume.bundle.values())).shader.opacity == pytest.approx(.7)
+    assert next(iter(restored.volume.channels.values())).shader.opacity == pytest.approx(.7)
     assert len(restored.volume.sources) == len(reopened.sources) == 1
 
 
@@ -135,17 +135,17 @@ def test_named_placement_and_gui_channel(sources):
     assert translation.default_value == pytest.approx(before + 50)
     bpy.context.view_layer.objects.active = first.object
     assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}
-    assert "Channel 1" in first.bundle and "Channel 1" not in ds.volume.bundle
+    assert "Channel 1" in first.channels and "Channel 1" not in ds.volume.channels
 
 
 def test_named_object_example(example):
     result = example("named_objects")
     objects = result["objects"]
     assert set(objects) == {"Fluorescence", "Membrane", "Annotations"}
-    assert objects["Membrane"].bundle["Signal"].shader.opacity == pytest.approx(.25)
-    assert objects["Fluorescence"].bundle["Signal"].shader.opacity != pytest.approx(.25)
-    assert objects["Annotations"].bundle["Nucleus"].inputs["Threshold"].value == pytest.approx(.45)
-    membrane = objects["Membrane"].bundle["Signal"].import_node
+    assert objects["Membrane"].channels["Signal"].shader.opacity == pytest.approx(.25)
+    assert objects["Fluorescence"].channels["Signal"].shader.opacity != pytest.approx(.25)
+    assert objects["Annotations"].channels["Nucleus"].inputs["Threshold"].value == pytest.approx(.45)
+    membrane = objects["Membrane"].channels["Signal"].import_node
     assert membrane.path == result["sharper"].source
     assert membrane.affine[0, 3] == 1 and result["nucleus"].affine[0, 3] == 0
 
@@ -176,13 +176,13 @@ def test_default_handles_are_local_aliases(sources, key):
     a, b = micn.Dataset(), micn.Dataset()
     for ds in (a, b):
         handle = getattr(ds, key)
-        assert not handle.exists and not handle.bundle and not ds.objects
+        assert not handle.exists and not handle.channels and not ds.objects
         editor = ds.volume if key == "volume" else ds.mesh
         with editor(key) as obj:
             assert obj is handle and ds.objects[key] is obj
             assert obj.local_name == key
             assert obj.gn_mod.name == f"[Microscopy Nodes {key}]"
-            assert not obj.bundle
+            assert not obj.channels
             assert not list(obj.sources)
             if key != "volume":
                 channel = obj.add_channel("Custom", mesh=g.Cube().o.mesh)
@@ -201,7 +201,7 @@ def test_default_handles_are_local_aliases(sources, key):
     assert a.objects["Custom tree"].object == first
     assert b.objects[key].exists
     with getattr(a, key)() as new:
-        assert new.object != first and not new.bundle
+        assert new.object != first and not new.channels
 
 
 def test_modifier_keys_are_independent_of_object_and_frame_names(sources):
@@ -224,8 +224,8 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
     model = micn.DatasetModel.from_file(sources[0])
     ds = micn.load(model)
     original = ds.volume.object
-    name = next(iter(ds.volume.bundle))
-    live = ds.volume.bundle
+    name = next(iter(ds.volume.channels))
+    live = ds.volume.channels
     saved = live[name]
     before = saved.identifier
     branch = saved.shader
@@ -240,7 +240,7 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
         _ = saved.name
     with pytest.raises(ReferenceError):
         _ = branch.material
-    archived = ds.objects["Archive"].bundle[name]
+    archived = ds.objects["Archive"].channels[name]
     model.channels[0].viz.opacity = .8
     ds.update(model)
     assert ds.volume.object != original
@@ -252,11 +252,11 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
     with pytest.raises(ReferenceError):
         _ = saved.import_node
     assert live[name].visible and archived.visible
-    assert ds.volume.bundle[name].shader.opacity == pytest.approx(.8)
+    assert ds.volume.channels[name].shader.opacity == pytest.approx(.8)
     assert archived.shader.opacity == pytest.approx(.29)
-    assert archived.included and archived.import_node.path == ds.volume.bundle[name].import_node.path
+    assert archived.included and archived.import_node.path == ds.volume.channels[name].import_node.path
     assert archived.identifier == before
-    assert archived.identifier != ds.volume.bundle[name].identifier
+    assert archived.identifier != ds.volume.channels[name].identifier
 
 
 def test_sources_are_individual_tree_instances(sources):
@@ -268,7 +268,7 @@ def test_sources_are_individual_tree_instances(sources):
     assert first.sources["DNA"].node == a.node
     assert second.sources["DNA"].node == b.node != a.node
     assert not ds.volume.sources
-    assert a.path == b.path and not first.bundle and not second.bundle
+    assert a.path == b.path and not first.channels and not second.channels
 
     # A lookup targets exactly this tree, even when both labels are identical.
     live = micn.Dataset.from_holder(ds.holder.object).objects["Second"].sources
@@ -300,12 +300,12 @@ def test_saved_input_cannot_write_to_reused_path(sources):
     with pytest.raises(ReferenceError):
         old.value = (4., 4., 4.)
     assert tuple(fresh.value) == (1., 1., 1.)
-    assert tuple(ds.objects["Archive"].bundle["Cells"].inputs["Size"].value) == (2., 2., 2.)
+    assert tuple(ds.objects["Archive"].channels["Cells"].inputs["Size"].value) == (2., 2., 2.)
 
 
 def test_bundle_follows_edits_but_channel_stays_on_original_socket(sources):
     ds = micn.Dataset()
-    live = ds.surface.bundle
+    live = ds.surface.channels
     with ds.surface() as mesh:
         channel = mesh.add_channel("Cells", mesh=g.Cube().o.mesh)
         mesh.node_tree.nodes["Channel Bundle"].bundle_items[0].name = "Renamed"

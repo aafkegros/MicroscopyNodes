@@ -92,7 +92,7 @@ def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch
     assert volume.sources["Signal"].node == second
     assert volume.sources["Untouched"].node == copy
     assert not second.inputs["Include"].default_value
-    assert not volume.bundle and not ds.volume.exists
+    assert not volume.channels and not ds.volume.exists
     with ds.mesh("Custom mesh") as mesh:
         with pytest.raises(TypeError):
             mesh.import_grid(volume.sources["Signal"])
@@ -133,7 +133,7 @@ def test_lazy_projection(sources):
     with ds.volume() as volume:
         imported = volume.import_grid(source)
         result = volume.add_channel("Source", grid=imported.o.grid)
-    assert handle.exists and handle.bundle["Source"].included
+    assert handle.exists and handle.channels["Source"].included
     with ds.surface() as surface:
         grid = surface.read_grid(result)
         mesh = g.GridToMesh(grid=grid, threshold=0.25).o.mesh
@@ -151,31 +151,31 @@ def test_lazy_projection(sources):
     assert grid.socket.node.inputs["Name"].default_value == "Source"
     with ds.labelmask() as labels:
         labels.add_channel("Other", mesh=g.Cube().o.mesh)
-    assert ds.labelmask.bundle["Other"].shader_slot == 0
+    assert ds.labelmask.channels["Other"].shader_slot == 0
 
 
 def test_failed_edit_keeps_blender_changes_and_closes_editor(sources):
     ds = micn.open(sources[0])
     attached = micn.Dataset.from_holder(ds.holder.object)
-    entry = next(iter(ds.volume.bundle.values()))
+    entry = next(iter(ds.volume.channels.values()))
     with pytest.raises(ValueError, match="needs a name"):
         with attached.volume() as volume:
             masked = mg.MaskGrid(grid=entry.grid, with_="Box", object=ds.slicecube.object,
                                  holder=ds.holder.object)
-            volume.bundle[entry.name].visible = False
+            volume.channels[entry.name].visible = False
             volume.replace_channel(entry.name, grid=masked.o.inside_mask)
             volume.add_channel("Copy", grid=entry.grid)
             assert volume.add_channel("Copy", grid=entry.grid).name == "Copy_001"
             assert volume.add_channel("Copy_001", grid=entry.grid).name == "Copy_002"
             volume.add_channel("", grid=entry.grid)
     assert entry.grid.socket == masked.o.inside_mask.socket and not entry.visible
-    assert ds.volume.bundle["Copy"].grid.socket == entry.grid.socket
+    assert ds.volume.channels["Copy"].grid.socket == entry.grid.socket
     with pytest.raises(RuntimeError, match="with ds.volume"):
         volume.replace_channel(entry.name, grid=entry.grid)
     with pytest.raises(ValueError, match="this tree"):
         with micn.Dataset().volume() as other:
             other.add_channel("Invalid", grid=entry.grid)
-    assert other.dataset.volume.exists and not other.dataset.volume.bundle
+    assert other.dataset.volume.exists and not other.dataset.volume.channels
 
 
 def test_live_ram_imports(sources):
@@ -212,7 +212,7 @@ def test_live_ram_imports(sources):
 def test_keyframed_include_and_slice_anchor(sources):
     model = micn.DatasetModel.from_file(sources[0])
     ds = micn.load(model)
-    entry = next(iter(ds.volume.bundle.values()))
+    entry = next(iter(ds.volume.channels.values()))
     node = entry.import_node.node
     include = node.inputs["Include"]
     include.default_value = False
@@ -243,7 +243,7 @@ def test_reopen_and_cycle(sources, tmp_path):
     ds = micn.open(sources[0], cache_option="PATH", cache_path=tmp_path)
     other = micn.Dataset("Other")
     with other.volume() as volume:
-        derived = volume.add_channel("Read", grid=volume.read_grid(next(iter(ds.volume.bundle.values()))))
+        derived = volume.add_channel("Read", grid=volume.read_grid(next(iter(ds.volume.channels.values()))))
     with pytest.raises(ValueError, match="cycle"):
         with ds.volume() as volume:
             volume.read_grid(derived)
@@ -253,11 +253,11 @@ def test_reopen_and_cycle(sources, tmp_path):
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     attached = micn.Dataset.from_holder(bpy.data.objects[name])
-    result = attached.volume.bundle["Read"]
+    result = attached.volume.channels["Read"]
     assert result.shader_slot == 0 and not result.visible
     with attached.volume() as volume:
         volume.add_channel("Second", grid=result.grid)
-    assert attached.volume.bundle["Second"].shader_slot == 1
+    assert attached.volume.channels["Second"].shader_slot == 1
 
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
@@ -287,7 +287,7 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
     from microscopynodes.blender_state import import_pipeline
 
     ds = micn.open(sources[0])
-    original = next(iter(ds.volume.bundle.values()))
+    original = next(iter(ds.volume.channels.values()))
     stream = streams.stream_for_holder(ds.holder.object)
     tree = ds.volume.node_tree
     note = tree.nodes.new("NodeFrame")
@@ -306,7 +306,7 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
             volume.add_channel("Extra", grid=new.o.grid)
             volume.replace_channel(original.name, grid=new.o.grid)
     assert original.grid.node == new.node
-    assert ds.volume.bundle["Extra"].grid.node == new.node
+    assert ds.volume.channels["Extra"].grid.node == new.node
     assert new.node.get("_MiN_unloaded")
     assert streams.stream_for_holder(ds.holder.object) is stream
     assert note.label == "My notes" and tuple(note.location) == (500, 300)
@@ -324,7 +324,7 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
 
 def test_live_surface_dependency_keeps_hidden_volume(sources):
     ds = micn.open(sources[0])
-    channel = next(iter(ds.volume.bundle.values()))
+    channel = next(iter(ds.volume.channels.values()))
     with ds.surface() as surface:
         grid = surface.read_grid(channel)
         surface.add_channel("Reconstruction", mesh=g.GridToMesh(grid=grid).o.mesh)
@@ -342,7 +342,7 @@ def test_representation_identity(sources, kind):
     count = len(bpy.data.objects)
     handle = getattr(ds, kind)
     assert type(handle) is micn.MultiChannelObject and handle.dataset is ds
-    assert not handle.exists and not handle.bundle
+    assert not handle.exists and not handle.channels
     with pytest.raises(RuntimeError, match="representation"):
         _ = handle.object
     with pytest.raises(RuntimeError, match="with ds"):
@@ -364,7 +364,7 @@ def test_representation_identity(sources, kind):
             active.add_channel("Signal", mesh=g.Cube().o.mesh)
     assert active.object == obj and active.object.hide_render
     assert active.material == material and active.node_tree == tree
-    assert "Signal" in active.bundle
+    assert "Signal" in active.channels
     with pytest.raises(RuntimeError, match="with ds"):
         active.read_grid(None)
     with active.edit() as again:
@@ -379,7 +379,7 @@ def test_representation_identity(sources, kind):
     with handle() as replacement:
         assert replacement is active and replacement.object != obj
         assert other.object == replacement.object
-        assert not other.bundle
+        assert not other.channels
 
 
 @pytest.mark.parametrize("extra_import", [False, True])
@@ -399,7 +399,7 @@ def test_custom_mesh_in_label_tree_survives_default_updates(sources, extra_impor
     attached.update(model, update_data=False)
     assert node.inputs["Include"].default_value and not node.get("_MiN_unloaded")
     attached.update(model)
-    live = attached.labelmask.bundle["Outline"]
+    live = attached.labelmask.channels["Outline"]
     assert live.identifier == channel.identifier
     assert live.mesh.node == path.node and live.shader.frame == channel.shader.frame
     assert live.inputs["Cutoff"].value == pytest.approx(.47)
@@ -421,7 +421,7 @@ def test_multichannel_rejects_mixed_inputs_before_mutation(sources):
             volume.add_channel("Both", grid=grid, mesh=cube)
         with pytest.raises(TypeError, match="Shader"):
             volume.add_channel("Wrong", grid=grid, shader=micn.MeshShader())
-        assert not volume.bundle
+        assert not volume.channels
         signal = volume.add_channel("Original", grid=grid)
         with pytest.raises(TypeError, match="grid="):
             volume.replace_channel("Original", mesh=cube)
@@ -429,4 +429,4 @@ def test_multichannel_rejects_mixed_inputs_before_mutation(sources):
     with ds.surface() as meshes:
         with pytest.raises(TypeError, match="mesh="):
             meshes.add_channel("Wrong", grid=meshes.read_grid(signal))
-        assert not meshes.bundle
+        assert not meshes.channels

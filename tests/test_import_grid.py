@@ -69,7 +69,7 @@ def test_inline_sources(sources, storage):
         raw = volume.import_grid(sources[0], name="Raw")
         volume.add_channel("Processed", grid=filtered.o.grid)
         volume.add_channel("Original", grid=raw.o.grid)
-    assert ds.volume.bundle["Processed"].import_node.node == ds.volume.sources["Filtered"].node
+    assert ds.volume.channels["Processed"].import_node.node == ds.volume.sources["Filtered"].node
     assert ds.volume.sources["Filtered"].channel_index == 0
     assert ds.volume.sources["Raw"].path == str(sources[0])
     if storage == "IN_RAM":
@@ -116,15 +116,15 @@ def test_separate_source_and_channel_names_and_palette(sources):
     viz = micn.ChannelVizModel(name="DNA", surface=True, emission=False)
     added = ds.add_channel(raw, viz=viz)
     assert added.node == ds.volume.sources["Raw"].node
-    assert ds.surface.bundle["DNA"].import_node.path == ds.volume.bundle["DNA"].import_node.path == added.path
-    assert not ds.volume.bundle["DNA"].shader.emission
+    assert ds.surface.channels["DNA"].import_node.path == ds.volume.channels["DNA"].import_node.path == added.path
+    assert not ds.volume.channels["DNA"].shader.emission
     reader, = streams.stream_for_holder(ds.holder.object).channels
     assert not hasattr(reader.channel, "viz")
     assert set(reader.channel.products) == {"grid"}
     assert ds.surface.sources["Raw"].node != added.node
     ds.add_channel(micn.SourceModel.from_file(sources[1], name="Signal"), viz=micn.ChannelVizModel(opacity=.4))
-    assert ds.volume.bundle["Signal"].shader.opacity == pytest.approx(.4)
-    for i, channel in enumerate(ds.volume.bundle.values()):
+    assert ds.volume.channels["Signal"].shader.opacity == pytest.approx(.4)
+    for i, channel in enumerate(ds.volume.channels.values()):
         np.testing.assert_allclose(channel.shader.colormap.lut(2), micn.ChannelVizModel(ix=i).cmap.lut(2), atol=1e-5)
 
 

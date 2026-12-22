@@ -27,10 +27,10 @@ ds = micn.load(model)
 assert ds.volume.exists and ds.surface.exists
 
 with ds.surface() as surface:
-    signal = surface.read_grid(ds.volume.bundle["Signal"])
+    signal = surface.read_grid(ds.volume.channels["Signal"])
     assert ds.holder is not None
     projected = mg.ProjectGridToMesh(
-        grid=signal, mesh=surface.bundle["Nucleus"].mesh, holder=ds.holder.object,
+        grid=signal, mesh=surface.channels["Nucleus"].mesh, holder=ds.holder.object,
         distance=0.5, samples=12, direction="Both", name="signal_mean",
     )
     # Reuse the signal palette on the projected mesh.

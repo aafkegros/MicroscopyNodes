@@ -22,7 +22,7 @@ with ds.volume() as volume:
     volume.add_channel("Nuclear signal", grid=masked.o.inside_mask)
 
 with ds.surface() as surface:
-    grid = surface.read_grid(volume.bundle["Nuclear signal"])
+    grid = surface.read_grid(volume.channels["Nuclear signal"])
     mesh = g.GridToMesh(grid=grid, threshold=0.25)
     surface.add_channel("Nuclear surface", mesh=mesh.o.mesh)
 ```

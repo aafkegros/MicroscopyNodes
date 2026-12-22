@@ -82,7 +82,7 @@ if __name__ == "__main__":
     assert ds.holder is not None
     with ds.surface() as surface:
         projected = micn.nodes.geometry.ProjectGridToMesh(
-            grid=surface.read_grid(ds.volume.bundle["Signal"]), mesh=surface.bundle["Cells"].mesh,
+            grid=surface.read_grid(ds.volume.channels["Signal"]), mesh=surface.channels["Cells"].mesh,
             holder=ds.holder.object, name="signal_mean", distance=2., samples=8, direction="Both",
         )
         identified = g.StoreNamedAttribute.point.integer(
