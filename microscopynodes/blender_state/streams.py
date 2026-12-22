@@ -85,7 +85,7 @@ def _history_changed(*_):
 
 
 def _demand(stream):
-    return sum(len(c.views) for c in stream.channels)
+    return sum(c.visible for c in stream.channels)
 
 
 def _budgets(streams):
@@ -96,8 +96,8 @@ def _budgets(streams):
 
 
 def _limits(budgets):
-    # The current worker owns one cache per source slot, even for divergent views.
-    return {s.registration: {c.channel.slot: budget // 4 for c in s.channels if c.visible}
+    # Each visible view contributes its share to the worker's bounded cache.
+    return {s.registration: {i: budget // 4 for i, c in enumerate(s.channels) if c.visible}
             for s, budget in budgets.items()}
 
 
@@ -248,7 +248,7 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         pool.queue(stream, *stream._batch())
     for stream in planned:
         try:
-            stream.pump(interactive=interactive)
+            stream.pump(interactive=interactive, render_graph=render_graph, projection=projection)
         except Exception as error:
             _refresh_failed(stream, error)
 

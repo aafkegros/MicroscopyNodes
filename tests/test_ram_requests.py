@@ -85,7 +85,7 @@ def test_collect_is_read_only_and_delivery_adopts_copy(sources):
     copy.name = "Unconnected copy"
     for _ in range(2):
         stream.prepare_view()
-        assert {r.node: r.mode for r in channel.requests} == {
+        assert {r.node: r.mode for c in stream.channels for r in c.requests} == {
             original: "Static Scale", copy: "Multiscale",
         }
         assert copy.inputs["Size X"].default_value == 1
@@ -93,7 +93,8 @@ def test_collect_is_read_only_and_delivery_adopts_copy(sources):
     assert copy.inputs["Size X"].default_value == 8
     tree.nodes.remove(original)
     stream.prepare_view()
-    assert [r.node for r in channel.requests] == [copy]
+    survivor, = stream.channels
+    assert [r.node for r in survivor.requests] == [copy]
 
 
 def test_evaluated_affines_and_visibility(sources, monkeypatch):
@@ -118,14 +119,15 @@ def test_evaluated_affines_and_visibility(sources, monkeypatch):
     assert channel.view is not None
     scene.frame_set(1)
     stream.prepare_view()
-    requests = {r.node: r for r in channel.requests}
+    requests = {r.node: r for c in stream.channels for r in c.requests}
     assert requests[a].frame == requests[b].frame == 1
     assert requests[a].visible and not requests[b].visible
     assert requests[b].affine[0, 3] == start + 1000
     assert requests[a].affine[0, 3] == start
-    assert channel.view is None and channel.visible
+    assert sum(c.visible for c in stream.channels) == 1
     ds.volume.object.hide_set(True)
     stream.prepare_view()
+    channel, = stream.channels
     assert [r.node for r in channel.requests] == [b] and not channel.visible
     ds.surface.object.hide_render = True
     monkeypatch.setattr(in_memory, "_camera_projection", lambda *_: projection)
@@ -146,9 +148,10 @@ def test_custom_matrix_forces_full_view_with_budget(sources, monkeypatch):
     monkeypatch.setattr(prefs, "ram_view", "AUTO")
     monkeypatch.setattr(in_memory, "_viewport_projection", lambda window: Matrix.Translation((1e6, 0, 0)))
     stream.refresh(interactive=False)
-    requests = {r.node: r for r in channel.requests}
+    requests = {r.node: r for c in stream.channels for r in c.requests}
     assert requests[node].affine is None and requests[node].view is None
     assert not requests[ds.volume.sources["DNA"].node].visible
+    channel = next(c for c in stream.channels if node in c.nodes)
     assert channel.visible and channel.view is None
     assert not channel.key and "RAM Limit" in channel.error
     assert node.inputs["Channel Affine Matrix"].links[0].from_node == custom

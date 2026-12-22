@@ -37,6 +37,10 @@ The table above records the original measurements. Running the same fixture now 
 
 After the pan, the worker retains three native blocks totaling 1,152 bytes for each case. Each holder still receives its own mutable samples. The [shared read tests](../../tests/test_shared_reads.py) also submit both holders in one transfer and check the values after one waiter cancels.
 
+## Step 6 comparison
+
+Two independent slots sampling the same channel now use **64 vertices** together for the two-block crop, down from 128. They still assemble two private dense results. Swapping the offset views continues to require 128 vertices and zero additional fetches. The [delivery tests](../../tests/test_ram_delivery.py) verify that moving just the surface splits a 64-vertex range into two and that restoring its transform returns to 64 vertices without another read.
+
 ## Reproduce
 
 From the repository root in the Blender test environment, run the focused fixture with output enabled.

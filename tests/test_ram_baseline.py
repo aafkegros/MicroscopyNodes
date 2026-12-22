@@ -185,7 +185,7 @@ def test_ram_baseline(image, case, fetches, dense_count, monkeypatch, tmp_path):
         assert metrics["hits"] == expected_hits
         assert metrics["assembled"] == dense_count
         assert metrics["dense"] == dense_count * 768
-        assert metrics["packed"] == dense_count * 64
+        assert metrics["packed"] == (1 if case == "independent" else dense_count) * 64
         assert metrics["cache"] == (768 if phase == "cold" and case != "overlap" else 1152)
         assert metrics["peak"] >= metrics["cache"] + metrics["dense"] * 2
         assert metrics["deliveries"] == 2

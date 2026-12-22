@@ -30,10 +30,10 @@ def test_one_projection_and_all_plans_before_dispatch(sources, monkeypatch, mode
 
     def dispatch(reader, **kwargs):
         assert all(r.last_budget == 8 << 20 for r in readers)
-        assert all(len(r.channels[0].views) == 1 for r in readers)
+        assert all(len(r.channels) == 1 for r in readers)
         for r in readers:
-            group, = r.channels[0].views.values()
-            assert len(group.requests) == 2 and group.plan is not None
+            group, = r.channels
+            assert len(group.requests) == 2 and group.last_view
         called.append(reader)
 
     monkeypatch.setattr(in_memory.StreamingDataset, "pump", dispatch)
@@ -46,34 +46,34 @@ def test_equal_views_and_independent_scale_choices(sources, monkeypatch):
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 1)
     ds = micn.load(paired_model(28))
     reader = streams.stream_for_holder(ds.holder.object)
-    channel, = reader.channels
-    assert len(channel.views) == 1 and reader.last_budget == 1 << 20
+    assert len(reader.channels) == 1 and reader.last_budget == 1 << 20
     vertices = len(reader.holder.data.vertices)
     assert vertices == (28**3 + 2) // 3
     volume = ds.volume.sources["DNA"].node
     surface = ds.surface.sources["DNA"].node
     surface.inputs["Include"].default_value = False
     streams._refresh_scene(bpy.context.scene)
-    assert len(channel.views) == 1 and len(reader.holder.data.vertices) == vertices
+    assert len(reader.channels) == 1 and len(reader.holder.data.vertices) == vertices
     surface.inputs["Include"].default_value = True
     surface.inputs["Scale Mode"].default_value = "Multiscale"
     streams._refresh_scene(bpy.context.scene)
     assert reader.last_budget == 1 << 19
-    plans = {g.requests[0].node: g for g in channel.views.values()}
-    assert plans[volume].plan is None and "RAM Limit" in plans[volume].error
-    assert plans[surface].plan.level.stride == (2, 2, 2)
+    plans = {g.requests[0].node: g for g in reader.channels}
+    assert not plans[volume].key and "RAM Limit" in plans[volume].error
+    assert tuple(surface.inputs["Voxel Size"].default_value) == (2, 2, 2)
+    assert surface.inputs["Size X"].default_value == 14
     assert volume.inputs["Scale Mode"].default_value == "Static Scale"
     assert surface.inputs["Scale Mode"].default_value == "Multiscale"
     volume.inputs["Include"].default_value = False
     streams._refresh_scene(bpy.context.scene)
     assert reader.last_budget == 1 << 20
+    channel, = reader.channels
     assert not channel.error and channel.shape == (28, 28, 28)
 
 
 def test_different_crops_have_separate_plans(sources, monkeypatch):
     ds = micn.load(paired_model(24))
     reader = streams.stream_for_holder(ds.holder.object)
-    channel, = reader.channels
     prefs = addon_preferences()
     monkeypatch.setattr(prefs, "ram_view", "AUTO")
     monkeypatch.setattr(prefs, "ram_slice_cube", False)
@@ -82,9 +82,14 @@ def test_different_crops_have_separate_plans(sources, monkeypatch):
     second = ds.surface.sources["DNA"].node
     second.inputs["Affine XT"].default_value -= 16.
     reader.refresh(interactive=False)
-    assert len(channel.views) == 2
-    assert len({g.plan.lo for g in channel.views.values()}) == 2
-    assert channel.shape == (24, 24, 24)  # Shared delivery covers both clips.
+    assert len(reader.channels) == 2
+    assert len({g.origin for g in reader.channels}) == 2
+    assert len({g.vertex_offset for g in reader.channels}) == 2
+    for g in reader.channels:
+        node, = g.nodes
+        assert tuple(node.inputs["Grid Origin"].default_value) == g.origin
+        assert node.inputs["Vertex Offset"].default_value == g.vertex_offset
+        assert node.inputs["Size X"].default_value == g.shape[0] < 24
 
 
 def test_previous_mesh_and_repack_constrain_plan():
@@ -110,7 +115,7 @@ def test_replacement_and_draining_transfer_are_charged_once(monkeypatch):
 
     class Reader:
         def __init__(self, count, size):
-            self.channels = [SimpleNamespace(views=range(count))]
+            self.channels = [SimpleNamespace(visible=True) for _ in range(count)]
             self.last_budget = 4096
             self.resident_bytes = lambda: size
 

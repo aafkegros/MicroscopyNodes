@@ -209,8 +209,8 @@ The [node update functions](../../microscopynodes/blender_state/node_updates.py)
 
 - `micn.update_source(node, model)` prepares the requested grid or label mesh through A. Replacing a shared use allocates a separate source ID and leaves sibling imports intact. Replacing the sole use keeps its slot. Only the chosen node switches binding. All downstream outputs see the change.
 - `micn.update_source(node, other_object.sources[name])` joins an existing compatible binding on that holder, including its calibration. If this removes the final use of a RAM source, drop the old reader channel and repack retained samples.
-- **Current shared calibration behavior.** `micn.update_affine(node, affine)` takes an absolute XYZ transform in dataset units. Resolve all uses by source ID and validate each matrix before writing. Convert through the existing holder origin, keeping its bounds fixed. Refresh RAM visibility using the shared transform. To calibrate one use independently, first give it a separate source.
-- The [targeted checks](../../tests/test_node_updates.py) cover shared calibration, splitting and rejoining, labels, animated values, failed preparation, culling, independently calibrated copies of one file and saved graphs with offline data.
+- **Instance calibration.** `micn.update_affine(node, affine)` validates the absolute XYZ transform in dataset units and changes only that import. Convert through the existing holder origin, keeping its bounds fixed. Replan RAM visibility and reuse resident samples when possible.
+- The [targeted checks](../../tests/test_node_updates.py) cover node-local calibration, splitting and rejoining, labels, animated values, failed preparation, culling, independently calibrated copies of one file and saved graphs with offline data.
 
 #### Future GUI import node (outside this refactor)
 

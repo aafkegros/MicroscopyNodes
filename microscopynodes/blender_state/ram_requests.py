@@ -1,6 +1,5 @@
 """Read one refresh's grid consumers from Blender on the main thread."""
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import bpy
 import numpy as np
@@ -11,9 +10,6 @@ from ..handle_blender_structs.node_handling import get_min_gn
 from ..io.multiscale import Frustum
 from ..nodes.geometry import affine as calibration
 from .sources import source_id
-
-if TYPE_CHECKING:
-    from .in_memory import ChannelStream
 
 
 @dataclass(frozen=True, eq=False)
@@ -26,6 +22,12 @@ class GridRequest:
     affine: np.ndarray | None
     view: Frustum | None
     visible: bool
+    instance: int | str | None
+
+    @property
+    def demand(self):
+        clip = self.view.clip.tobytes() if self.view is not None else None
+        return self.frame, self.mode, clip
 
 
 def _required_trees(holder, deps, render):
@@ -100,7 +102,7 @@ def _instances(holder, deps, render, sources, pending, incoming):
 def collect(channels, *, holder, deps, render, placement, clips, offset, origin, pending, recipes):
     """Snapshot controls and transforms. Binding, budgeting and delivery happen elsewhere."""
     sources = {c.channel.identifier: c for c in channels}
-    requests: dict[ChannelStream, list[GridRequest]] = {c: [] for c in channels}
+    requests: dict[str, list[GridRequest]] = {slot: [] for slot in sources}
 
     def add(channel, node, recipe, world, mode, affine):
         data = channel.channel.data
@@ -111,7 +113,9 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
             view = Frustum([clip @ world @ Matrix(affine) for clip in clips])
             levels = channel.levels if mode == "Multiscale" else [channel.static_level]
             visible = any(view.classify(*level.bounds) >= 0 for level in levels)
-        requests[channel].append(GridRequest(node, recipe, frame, mode, affine, view, visible))
+        instance = node.as_pointer() if node is not None else recipe
+        requests[channel.channel.identifier].append(
+            GridRequest(node, recipe, frame, mode, affine, view, visible, instance))
 
     if holder is not None:
         incoming = set(pending.values()) | {key for key, _ in recipes}

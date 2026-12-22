@@ -138,13 +138,15 @@ Each channel uses **Import Microscopy Volume** in the volume and surface trees.
 Its **Scale Mode** menu switches between **Multiscale** and **Static Scale**.
 Each import keeps its own menu setting. Static Scale returns to the scale
 chosen at import, or the smallest scale for a Dynamic Data Scale import.
-While the volume and surface share one packed range, Static Scale takes
-precedence when the enabled, visible imports request different modes.
+The volume and surface can display different resolutions and crops.
+For example, you can keep a surface at a fixed resolution while the
+volume adapts to the camera view.
 Its **Source** menu defaults to **VDB** for file imports. The loader sets it
 to **In RAM** for streaming. Changing the menu alone does not start a stream
 or generate a file. In RAM mode, the holder stores three consecutive
-float32 intensities per vertex in XYZ order. Each channel starts at a new
-vertex and shares this buffer between its volume and surface. The holder
+float32 intensities per vertex in XYZ order. Each packed range starts at a new
+vertex. Imports with matching samples can use the same range until their
+views or normalization diverge. The holder
 passes **Packed Volume Data** through its Geometry Nodes bundle and displays one point
 at the origin so intensities do not affect viewport framing. Keep the
 holder modifier enabled and avoid Edit Mode on the holder. Its underlying

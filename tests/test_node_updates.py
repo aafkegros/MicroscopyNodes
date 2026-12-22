@@ -1,4 +1,4 @@
-"""Single-node source changes and shared source calibration."""
+"""Single-node source changes and independent calibration."""
 import bpy
 import numpy as np
 import pytest
@@ -40,9 +40,10 @@ def test_split_and_rejoin(sources, storage):
     link = vol.grid.socket
     affine = np.eye(4)
     affine[0, 3] = 4
+    unchanged = matrix(target)
     sibling.import_node.update_affine(affine)
-    np.testing.assert_allclose(matrix(target), matrix(sibling.import_node.node))
-    assert matrix(target)[0, 3] == pytest.approx(4 - ds.holder.dataset_intermediate_bbox[0][0])
+    np.testing.assert_allclose(matrix(target), unchanged)
+    assert matrix(sibling.import_node.node)[0, 3] == pytest.approx(4 - ds.holder.dataset_intermediate_bbox[0][0])
     before = matrix(sibling.import_node.node)
     other = micn.SourceModel.from_file(sources[1], name="Signal")
     new = micn.update_source(target, other)
@@ -109,16 +110,17 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     monkeypatch.setattr(addon_preferences(), "ram_view", "AUTO")
     monkeypatch.setattr(in_memory, "_viewport_projection", lambda *_: projection)
     streams._refresh_scene(bpy.context.scene)
-    assert not channel.visible
+    assert any(c.visible for c in stream.channels)
+    assert not next(c for c in stream.channels if target in c.nodes).visible
     micn.update_affine(target, original)
-    assert channel.visible and channel.key
+    assert len(stream.channels) == 1 and stream.channels[0].key
 
     # A new staging stream must respect calibration edited on retained sources.
     micn.update_affine(target, moved)
     with monkeypatch.context() as patch:
         patch.setattr(streams.pool, "read_sync", lambda *_: pytest.fail("Reread a culled file"))
         ds.add_channel(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Second"))
-    retained = streams.stream_for_holder(holder).channels[0]
+    retained = next(c for c in streams.stream_for_holder(holder).channels if target in c.nodes)
     assert not retained.visible and not retained.key
 
 
@@ -143,7 +145,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
         micn.update_source(target, micn.SourceModel.from_file(sources[1]))
     assert ds.volume.bundle["DNA"].source.path == ds.surface.bundle["DNA"].source.path
     assert streams.stream_for_holder(ds.holder.object) is stream
-    other.inputs["Affine XX"].keyframe_insert("default_value", frame=1)
+    target.inputs["Affine XX"].keyframe_insert("default_value", frame=1)
     with pytest.raises(ValueError, match="animated"):
         micn.update_affine(target, np.diag([2, 1, 1, 1]))
     np.testing.assert_array_equal(matrix(target), before)

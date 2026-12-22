@@ -40,6 +40,6 @@ class _ImportAccess:
         return self
 
     def update_affine(self, affine: Affine) -> None:
-        """Set the shared source's absolute XYZ transform in dataset units."""
+        """Set this import's absolute XYZ transform in dataset units."""
         from ....blender_state.node_updates import update_affine
         update_affine(self.node, affine)

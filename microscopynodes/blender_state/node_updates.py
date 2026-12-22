@@ -34,11 +34,11 @@ def _target(target: ImportNode):
 
 
 def update_affine(node: ImportNode, affine: Affine) -> None:
-    """Set the absolute XYZ calibration on all imports sharing this node's source."""
+    """Set the absolute XYZ calibration on this import only."""
     ds, node = _target(node)
     holder = ds.holder
     values = calibration.translated(SourceModel._validate_affine(affine), -holder.dataset_intermediate_bbox[0])
-    calibration.write_all((target, values) for target in ds._bound_imports(source_id(node)))
+    calibration.write_all([(node, values)])
     if streams.stream_for_holder(holder.object) is not None:
         streams._refresh_scene(ds.scene.scene)
 

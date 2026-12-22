@@ -31,14 +31,14 @@ def test_loaded_scale():
 def test_dataset_shares_split_by_channel(monkeypatch):
     class Stream:
         def __init__(self, count):
-            self.channels = [SimpleNamespace(views=[object()]) for _ in range(count)]
+            self.channels = [SimpleNamespace(visible=True) for _ in range(count)]
 
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 8)
     one, two = Stream(1), Stream(2)
     assert _budgets([one, two]) == {one: 4 << 20, two: 2 << 20}
-    two.channels[0].views.clear()
+    two.channels[0].visible = False
     assert _budgets([one, two]) == {one: 4 << 20, two: 4 << 20}
-    one.channels[0].views.clear()
+    one.channels[0].visible = False
     assert _budgets([one, two]) == {one: 0, two: 8 << 20}
 
 

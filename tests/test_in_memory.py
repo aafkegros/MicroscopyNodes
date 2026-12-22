@@ -302,12 +302,12 @@ def test_holder_keeps_other_channels_and_transform_on_resize():
         before = packed_values(holder, b).copy()
         assert before.max() > 0
         # Simulate one async result arriving while the other channel stays live.
-        a.apply((), None, None)
+        a.apply((), None, a.normalize(None))
         session.store_volume_data()
         assert b.vertex_offset == 1
         assert all(n.inputs["Vertex Offset"].default_value == 1 for n in b.nodes)
         np.testing.assert_array_equal(packed_values(holder, b), before)
-        b.apply((), None, None)
+        b.apply((), None, b.normalize(None))
         session.store_volume_data()
         assert len(holder.data.vertices) == 2
         np.testing.assert_allclose(holder[transform], expected)
@@ -340,6 +340,7 @@ def test_shared_reader_commits_one_complete_batch(monkeypatch):
     import databpy as db
 
     scene = bpy.context.scene
+    scene.frame_set(0)
     prefs = addon_preferences()
     old = scene.MiN_cache_option, prefs.ram_view
     scene.MiN_reload = None
@@ -547,18 +548,19 @@ def test_scale_menu_and_live_mode_switch():
         session.refresh(interactive=False)
         assert volume.default_value == "Static Scale"
         assert surface.default_value == "Multiscale"
-        assert {group.requests[0].mode: group.plan.level.name for group in stream.views.values()} == {
+        assert {group.requests[0].mode: group.key[1] for group in session.channels} == {
             "Static Scale": "s1", "Multiscale": "s0",
         }
-        # The current shared range honors the fixed level until both request dynamic.
-        assert stream.key[1] == "s1"
+        assert {c.shape for c in session.channels} == {(3, 3, 3), (5, 5, 5)}
+        assert len({c.vertex_offset for c in session.channels}) == 2
         volume.default_value = "Multiscale"
         session.refresh(interactive=False)
-        assert len(stream.views) == 1
+        stream, = session.channels
         assert stream.key[1] == "s0" and stream.shape == (5, 5, 5)
         volume.default_value = "Static Scale"
         session.refresh(interactive=False)
         assert surface.default_value == "Multiscale"
+        stream = next(c for c in session.channels if c.mode == "Static Scale")
         assert stream.key[1] == "s1" and stream.shape == (3, 3, 3)
     finally:
         stop_streams()

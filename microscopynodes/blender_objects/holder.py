@@ -45,36 +45,56 @@ class Holder(MiNObject):
     def pack_volume_data(holder, channels):
         """Pack three X-fastest voxel values per vertex, aligning each channel to XYZ."""
         mesh = holder.data
-        sizes = [int(np.prod(channel.shape)) for channel in channels]
-        count = sum((n + 2) // 3 for n in sizes)
+        previous = None
+
+        def samples(channel, size):
+            nonlocal previous
+            if channel.values is not None:
+                return channel.values
+            if previous is None:
+                previous = db.named_attribute(holder, "position").reshape(-1)
+            start = channel.vertex_offset * 3
+            return previous[start:start + size]
+
+        # A previous range can still serve an unchanged node while a sibling
+        # moves away. Compare final bytes before sharing across independent reads.
+        ranges: dict[tuple, list[tuple[int, np.ndarray]]] = {}
+        assignments = []
+        count = 0
+        for channel in channels:
+            data = channel.channel.data
+            source = id(channel.static_level.array) if data.is_anonymous else data.source
+            key = (source, data.ix, channel.key, channel.shape, channel.scale)
+            size = int(np.prod(channel.shape))
+            candidates = ranges.setdefault(key, [])
+            values = samples(channel, size)
+            for offset, other in candidates:
+                if memoryview(values).cast("B") == memoryview(other).cast("B"):
+                    break
+            else:
+                offset = count
+                candidates.append((offset, values))
+                count += (size + 2) // 3
+            assignments.append((channel, offset))
         if count != len(mesh.vertices):
             if mesh.edges or mesh.polygons or mesh.shape_keys or any(
                     not attr.name.startswith(".") and attr.name not in {"position", "sharp_face"}
                     for attr in mesh.attributes):
                 raise ValueError("Cannot resize a stream holder with custom geometry or attributes")
 
-        # A partial async update can shift every subsequent channel. Read the
-        # previous positions once before changing offsets or resizing the mesh.
-        previous = None
         packed = np.zeros((count, 3), dtype="f4")
-        offset = 0
-        for channel, size in zip(channels, sizes):
-            end = offset + (size + 2) // 3
-            if channel.values is None:
-                if previous is None:
-                    previous = db.named_attribute(holder, "position")
-                start = channel.vertex_offset
-                packed[offset:end] = previous[start:start + end - offset]
-            else:
-                packed[offset:end].reshape(-1)[:size] = channel.values
-            channel.vertex_offset = offset
-            offset = end
+        for candidates in ranges.values():
+            for offset, values in candidates:
+                start = offset * 3
+                packed.reshape(-1)[start:start + values.size] = values
 
         if count < len(mesh.vertices):
             mesh.clear_geometry()
         if count > len(mesh.vertices):
             mesh.vertices.add(count - len(mesh.vertices))
         db.store_named_attribute(holder, packed, "position", atype="FLOAT_VECTOR", domain="POINT")
+        for channel, offset in assignments:
+            channel.vertex_offset = offset
 
     def enable_packed_volume_data(self, enabled=True):
         if self.gn_mod is None:
