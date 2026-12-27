@@ -65,9 +65,12 @@ def update_source(node: ImportNode, source: SourceModel) -> Import:
         raise TypeError("Pass a SourceModel to update_source(). To reuse a grid, link its .o.grid output.")
     ds, node = _target(node)
     storage = {}
-    if isinstance(node, MicroscopyVolumeNode):
-        _, _, level, location, path = node.applied_settings
-        storage = dict(cache_option=location, cache_path=path, dynamic_scale=level == -1)
+    if "Grid" in node.outputs:
+        location, path = applied_storage(node)
+        if location is None:
+            raise ValueError("Choose a cache_option with update_storage() before replacing this source")
+        dynamic = "Scale Mode" in node.inputs and node.inputs["Scale Mode"].default_value == "Multiscale"
+        storage = dict(cache_option=location, cache_path=path, dynamic_scale=dynamic)
     run_import(replacement_request(ds, node, source, **storage), dataset=ds)
     return wrap_import(node)
 
@@ -186,7 +189,26 @@ def applied_storage(node):
         return node.applied_settings[3:]
     if "Source" in node.inputs and node.inputs["Source"].default_value == "In RAM":
         return "IN_RAM", ""
-    return "PATH", node.inputs["cache_dir"].default_value
+    # Legacy groups store a resolved directory. A holder default is only
+    # evidence when it resolves to the same location as the actual socket.
+    from pathlib import Path
+    from ..io.generate import channel_cache_path
+
+    root = node.inputs["cache_dir"].default_value
+    if not root:
+        return None, ""
+    holder = node.inputs["Holder"].default_value
+    policy = holder.get("_MiN_cache_option") if holder else None
+    path = holder.get("_MiN_cache_path", "") if holder else ""
+    actual = Path(bpy.path.abspath("//" if root == "/" else root))
+    for option in dict.fromkeys((policy, "WITH_PROJECT", "TEMPORARY")):
+        if option not in {"WITH_PROJECT", "TEMPORARY", "PATH"}:
+            continue
+        if (option == "WITH_PROJECT" and not bpy.data.filepath) or (option == "PATH" and not path):
+            continue
+        if Path(channel_cache_path(option, path, "")).parent == actual:
+            return option, path if option == "PATH" else ""
+    return ("PATH", str(actual)) if actual.is_absolute() and root != "/" else (None, "")
 
 
 def update_storage(node, cache_option, cache_path, resolution):
@@ -194,6 +216,8 @@ def update_storage(node, cache_option, cache_path, resolution):
     ds, node = _target(node)
     option, directory = applied_storage(node)
     location = option if cache_option is None else cache_option
+    if location is None:
+        raise ValueError("Choose a cache_option for this legacy import")
     if cache_path is None and location == "PATH":
         cache_path = directory or ds.holder.object.get("_MiN_cache_path")
     root = storage_settings(location, cache_path)

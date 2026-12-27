@@ -30,8 +30,8 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
     _name = "Import Microscopy Volume"
 
     @property
-    def cache_option(self) -> CacheOption:
-        """Storage currently bound to this grid, independent of pending edits."""
+    def cache_option(self) -> CacheOption | None:
+        """Applied storage, or None if a legacy group has no identifiable cache location."""
         from ....blender_state.node_updates import applied_storage
         return applied_storage(self.node)[0]
 

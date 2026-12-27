@@ -66,6 +66,8 @@ def test_object_means_example(example):
 def test_file_mask_example(example):
     ds = example("file_graph")["ds"]
     attached = micn.Dataset.from_holder(ds.holder.object)
+    assert attached.volume.sources["Signal"].cache_option == "IN_RAM"
+    assert attached.volume.sources["Mask"].cache_option == "TEMPORARY"
     inside, outside = attached.volume.channels.values()
     assert inside.visible and not outside.visible
     assert inside.shader.material == outside.shader.material

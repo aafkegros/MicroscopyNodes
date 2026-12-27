@@ -216,7 +216,11 @@ class Dataset:
 
     @classmethod
     def from_holder(cls, obj: bpy.types.Object) -> "Dataset":
-        """Attach to a microscopy holder in the current scene without importing data."""
+        """Attach to a saved or live holder without starting any reader.
+
+        After reopening a scene, `bpy.ops.microscopynodes.restart_reader()` resumes
+        RAM imports from their applied node settings. Until then the saved samples remain visible.
+        """
         if obj is None:
             raise ValueError("Expected a microscopy holder in the current scene")
         return cls._from_scene(bpy.context.scene, obj)
@@ -444,7 +448,12 @@ class Dataset:
         from . import streams
         previous = streams.stream_for_holder(self.holder.object)
         # Keep the existing packing until the new sockets have been bound.
-        self.holder.enable_packed_volume_data(stream is not None or previous is not None)
+        saved_ram = stream is None and previous is None and any(
+            n not in targets and not n.get("_MiN_unloaded") and "Source" in n.inputs
+            and n.inputs["Source"].default_value == "In RAM"
+            for n in (self._imports() if append else independent)
+        )
+        self.holder.enable_packed_volume_data(stream is not None or previous is not None or saved_ram)
         if stream is not None:
             stream.holder = self.holder.object
             stream.dataset_origin = origin

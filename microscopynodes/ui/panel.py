@@ -118,7 +118,8 @@ class TIFLoadPanel(bpy.types.Panel):
         action.enabled = wm.MiN_load_running or scn.MiN_enable_ui
 
         from ..blender_state import streams
-        show_restart = storage == "IN_RAM" and streams.can_restart_reader(context)
+        can_restart = streams.can_restart_reader(context)
+        show_restart = storage == "IN_RAM" and can_restart
         stopped = not wm.MiN_load_running and streams.reader_stopped()
         message = scn.MiN_progress_str
         experimental_error = message.endswith(EXPERIMENTAL_NOTICE)
@@ -223,8 +224,8 @@ class TIFLoadPanel(bpy.types.Panel):
                 row.label(text=get_cache_dir())
             row.enabled = data_inputs_enabled or show_restart
 
-        if stopped and not show_restart:
-            layout.operator("microscopynodes.restart_reader", text="RAM reader stopped · Restart", icon="FILE_REFRESH")
+        if can_restart and not show_restart:
+            layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
 
         row = layout.row(align=True)
         row.label(text="", icon='CON_SIZELIKE')

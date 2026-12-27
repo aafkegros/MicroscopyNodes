@@ -1,4 +1,4 @@
-"""Build two derived volume outputs on a file-backed or streaming dataset."""
+"""Stream the signal in RAM and cache its mask on disk."""
 import bpy
 import numpy as np
 
@@ -24,8 +24,8 @@ def specimen() -> np.ndarray:
 def masked_signal(image_path: str, mask_path: str) -> micn.Dataset:
     with micn.Dataset(name="Overlay").volume() as volume:
         ds = volume.dataset
-        signal = volume.import_grid(image_path, name="Signal")
-        mask = volume.import_grid(mask_path, name="Mask")
+        signal = volume.import_grid(image_path, name="Signal", cache_option="IN_RAM")
+        mask = volume.import_grid(mask_path, name="Mask", cache_option="TEMPORARY", resolution=0)
         assert ds.holder is not None
         split = mg.MaskGrid(
             grid=signal.o.grid, with_="Grid", mask=mask.o.grid, holder=ds.holder.object,

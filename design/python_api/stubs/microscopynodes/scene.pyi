@@ -162,7 +162,11 @@ class Dataset:
     """Wrap the Blender objects belonging to one microscopy holder."""
     @classmethod
     def from_holder(cls, obj: Object) -> Dataset:
-        """Attach to a microscopy holder in the current scene without importing data."""
+        """Attach to a saved or live holder without starting any reader.
+
+        After reopening a scene, `bpy.ops.microscopynodes.restart_reader()` resumes
+        RAM imports from their applied node settings. Until then the saved samples remain visible.
+        """
         ...
 
     scene: Scene

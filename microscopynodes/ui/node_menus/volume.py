@@ -134,7 +134,7 @@ def _actions(layout, node):
         layout.operator("microscopynodes.apply_import", icon="CHECKMARK").reload = False
     layout.operator("microscopynodes.apply_import", text="Reload Source", icon="FILE_REFRESH").reload = True
     if node.applied_location == "IN_RAM":
-        layout.operator("microscopynodes.restart_reader", text="Restart Shared RAM Reader")
+        layout.operator("microscopynodes.restart_reader", text="Restart RAM Reader")
 
 
 def context_menu(self, context):
@@ -188,7 +188,12 @@ def draw_import(node, context, layout):
         _storage(node, context, layout)
     if node.applied_location == "IN_RAM":
         stream = streams.stream_for_holder(node.inputs["Holder"].default_value)
+        if not stream and not node.get("_MiN_unloaded") and "_MiN_source_id" in node:
+            layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
         if stream:
+            if node.get("_MiN_source_id") in stream.unavailable:
+                layout.label(text="Showing saved data", icon="INFO")
+                layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
             for c in stream.channels:
                 if node in c.nodes and c.scale_label:
                     layout.label(text=f"Loaded: {c.scale_label}")
@@ -196,7 +201,8 @@ def draw_import(node, context, layout):
     if node.import_error:
         layout.label(text=node.import_error, icon="ERROR")
     if "_MiN_source_id" not in node:
-        layout.label(text="Add inside a dataset object", icon="INFO")
+        if not node.import_error:
+            layout.label(text="Add inside a dataset object", icon="INFO")
     elif context.window_manager.MiN_load_running:
         if MIN_OT_Apply_Import.running_node == node.as_pointer():
             layout.label(text=context.scene.MiN_progress_str or "Loading…", icon="TIME")

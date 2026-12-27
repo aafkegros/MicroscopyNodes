@@ -42,7 +42,7 @@ class Holder(MiNObject):
         self.object["_MiN_scale"] = "DYNAMIC" if model.dynamic_scale else str(data.dataset_resolution)
 
     @staticmethod
-    def pack_volume_data(holder, channels):
+    def pack_volume_data(holder, channels, offline=()):
         """Pack three X-fastest voxel values per vertex, aligning each channel to XYZ."""
         mesh = holder.data
         previous = None
@@ -77,6 +77,23 @@ class Holder(MiNObject):
                 candidates.append((offset, values))
                 count += (size + 2) // 3
             assignments.append((channel, offset))
+        # A missing file or session array still owns its last saved samples.
+        # Move those ranges with the mesh so their offsets never alias a live grid.
+        frozen = {}
+        saved_offsets = []
+        for node in offline:
+            socket = node.inputs["Vertex Offset"]
+            start = socket.default_value * 3
+            size = int(np.prod([node.inputs["Size " + axis].default_value for axis in "XYZ"]))
+            if previous is None:
+                previous = db.named_attribute(holder, "position").reshape(-1)
+            if start < 0 or start + size > previous.size:
+                raise ValueError(f"Invalid saved RAM range for {node.label!r}")
+            if (start, size) not in frozen:
+                frozen[start, size] = count
+                ranges[("saved", start, size)] = [(count, previous[start:start + size])]
+                count += (size + 2) // 3
+            saved_offsets.append((socket, frozen[start, size]))
         if count != len(mesh.vertices):
             if mesh.edges or mesh.polygons or mesh.shape_keys or any(
                     not attr.name.startswith(".") and attr.name not in {"position", "sharp_face"}
@@ -94,6 +111,8 @@ class Holder(MiNObject):
         if count > len(mesh.vertices):
             mesh.vertices.add(count - len(mesh.vertices))
         db.store_named_attribute(holder, packed, "position", atype="FLOAT_VECTOR", domain="POINT")
+        for socket, offset in saved_offsets:
+            socket.default_value = offset
         for channel, offset in assignments:
             channel.vertex_offset = offset
 

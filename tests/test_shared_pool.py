@@ -193,7 +193,7 @@ def test_restart_stopped_reader(tmp_path):
         assert pool.reader.process is not worker
     finally:
         stop_streams()
-    assert not restart.poll()
+    assert restart.poll()  # The packed holder can resume even after its session stops.
 
 
 def test_worker_uses_standalone_python(monkeypatch, tmp_path):

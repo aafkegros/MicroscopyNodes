@@ -154,6 +154,8 @@ def test_generated_reference(reference_pages):
     assert micn.SourceModel.model_fields["affine"].description in text
     assert "_apply_batch" not in text and "_defaults:" not in text
 
+    assert "import_node.update_storage(" in compact
+    assert "<code>.cache_option</code>" in reference_pages["geometry"]
     assert "<code>.i.mask</code>" in reference_pages["geometry"]
     assert "<code>.o.inside_mask</code>" in reference_pages["geometry"]
     assert "<code>.i[count - 1]</code>" in reference_pages["shader"]

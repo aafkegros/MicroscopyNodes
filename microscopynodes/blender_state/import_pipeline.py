@@ -307,20 +307,25 @@ class ImportJob:
 
 
 def _reopen_grids(nodes):
-    """Recover saved file sources when there is no live stream for the holder."""
-    opened = set()
+    """Recover each applied RAM binding once. Unavailable inputs keep their packed view."""
+    channels = {}
+    missing = {}
     for node in nodes:
         key = source_id(node)
-        if key in opened:
+        if key in channels or key in missing:
             continue
         path = node.inputs["original_path"].default_value
-        if path.startswith("array://"):
-            raise ValueError(f"Cannot reopen the anonymous array for {node.label!r} outside its original session")
-        data = SourceModel.from_file(path, channel=node.inputs["channel_ix"].default_value,
-                                     resolution=node.inputs["scale"].default_value,
-                                     axes_order=node.get("_MiN_axes"))
-        yield SourceImport(data=data, slot=int(key[5:]), name=node.label, products={"grid": ChannelImportModel()})
-        opened.add(key)
+        try:
+            if path.startswith("array://"):
+                raise ValueError("The original array is unavailable. Supply a replacement source.")
+            data = SourceModel.from_file(bpy.path.abspath(path), channel=node.inputs["channel_ix"].default_value,
+                                         resolution=node.inputs["scale"].default_value,
+                                         axes_order=node.get("_MiN_axes"))
+            channels[key] = SourceImport(data=data, slot=int(key[5:]), name=node.label,
+                                         products={"grid": ChannelImportModel()})
+        except Exception as exc:
+            missing[key] = (path, f"{node.label or node.name}: {exc}")
+    return list(channels.values()), missing
 
 
 def _prepare_ram(job, context, *, modal):
@@ -331,6 +336,7 @@ def _prepare_ram(job, context, *, modal):
     request, model = job.request, job.model
     channels = [ch for ch in model.channels if (ch.cache_option or model.cache_option) == "IN_RAM"]
     previous = None
+    missing = {}
     replacing = set(request.targets)
     if request.holder is not None:
         previous = stream_for_holder(request.holder)
@@ -341,8 +347,9 @@ def _prepare_ram(job, context, *, modal):
                     and n.inputs["Source"].default_value == "In RAM"]
         if not retained:
             previous = None
-        elif previous is None:
-            channels.extend(_reopen_grids(retained))
+        elif previous is None and channels:
+            reopened, missing = _reopen_grids(retained)
+            channels.extend(reopened)
     if not channels:
         # A file-only job can leave the active reader in place until commit.
         return True
@@ -354,6 +361,7 @@ def _prepare_ram(job, context, *, modal):
                     if (ch.cache_option or model.cache_option) == "IN_RAM"
                     for kind in ("volume", "surface") if getattr(viz, kind))
     job.stream = StreamingDataset(context, ram, previous=previous, replacing=replacing)
+    job.stream.unavailable.update(missing)
     # Placement and animation must span the whole edit, including the file subset.
     return job.stream.begin_load(
         request.holder, model, interactive=modal, pending_imports=pending, recipes=planned,

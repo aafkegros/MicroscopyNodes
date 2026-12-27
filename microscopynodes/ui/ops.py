@@ -230,7 +230,7 @@ class TifLoadBackgroundOperator(bpy.types.Operator):
 
 
 class RestartReaderOperator(Operator):
-    """Restart the shared RAM reader and resume the current view without reloading datasets"""
+    """Restart the shared reader and resume saved RAM imports in this scene using their applied settings"""
     bl_idname = "microscopynodes.restart_reader"
     bl_label = "Restart RAM Reader"
 
@@ -242,8 +242,11 @@ class RestartReaderOperator(Operator):
     def execute(self, context):
         from ..blender_state import streams
         try:
-            streams.restart_reader()
-            if context.scene.MiN_progress_str.startswith("Load failed:"):
+            errors = streams.restart_reader(context)
+            if errors:
+                context.scene.MiN_progress_str = f"RAM error: {errors}"
+                self.report({"WARNING"}, errors)
+            elif context.scene.MiN_progress_str.startswith(("Load failed:", "RAM error:")):
                 clear_progress()
         except OSError as error:
             report_load_error(self, context, error)

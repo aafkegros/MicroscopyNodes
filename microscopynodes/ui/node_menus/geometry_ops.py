@@ -39,12 +39,21 @@ def _initialize_import(node):
     from ...blender_state.import_pipeline import _reserved_slots
     from ...nodes.geometry.builders import _show_import_controls
 
-    holder = node.inputs["Holder"].default_value
-    if holder is None:
+    from ...blender_objects.multichannel import local_name
+    from ...handle_blender_structs.dependent_props import poll_holder
+    from ...handle_blender_structs.node_handling import get_min_gn
+
+    scene = bpy.context.scene
+    owners = [obj for obj in scene.objects if local_name(obj) is not None
+              and get_min_gn(obj).node_group == node.id_data and poll_holder(scene, obj.parent)]
+    if len(owners) != 1:
+        node.inputs["Holder"].default_value = None
+        node.import_error = ("Make this object’s node tree single-user, then add the import again."
+                             if owners else "Select a dataset object and add the import in its modifier tree.")
         return
+    holder = owners[0].parent
+    node.inputs["Holder"].default_value = holder
     dataset = Dataset.from_holder(holder)
-    if not any(obj.node_tree == node.id_data for obj in dataset.objects.values()):
-        return
     slot = max(_reserved_slots(dataset), default=-1) + 1
     node["_MiN_source_id"] = f"ch_id{slot}"
     node["_MiN_unloaded"] = True
@@ -84,7 +93,7 @@ class MIN_OT_Add_Geometry_Node_Group(Operator):
             if not volume:
                 node.node_tree = group.create_group()
             holder_input = node.inputs.get("Holder")
-            if holder_input is not None:
+            if holder_input is not None and not volume:
                 _set_holder_input(context, holder_input)
             if group is MaskGrid:
                 node.width = node.node_tree.default_group_node_width

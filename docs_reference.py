@@ -137,6 +137,17 @@ def _node_reference(namespace, groups):
             f"## {name}", f"**Blender group** `{display_name}`", ast.get_docstring(group) or "",
             _node_signature(alias, name, args),
         ])
+        if name == "ImportMicroscopyVolume":
+            sections.append("**Managed import** returned by `MultiChannelObject.import_grid()`")
+            properties = ["| Applied property | Type |", "| --- | --- |"]
+            for method in members.values():
+                if isinstance(method, ast.FunctionDef) and any(
+                        ast.unparse(d) == "property" for d in method.decorator_list):
+                    properties.append(f"| `.{method.name}` | `{ast.unparse(method.returns)}` |")
+            update = members["update_storage"]
+            update.args.args.pop(0)
+            sections.extend(["\n".join(properties), _node_signature("import_node", update.name, update.args, update.returns),
+                             ast.get_docstring(update) or "", "**Geometry Nodes sockets**"])
         rows = ["| Socket | Type |", "| --- | --- |"]
         for accessor, prefix in (("_Inputs", "i"), ("_Outputs", "o")):
             sockets = [

@@ -57,9 +57,52 @@ def _ensure_timer():
         bpy.app.timers.register(_poll, first_interval=0.05)
 
 
+def _saved_holders(scene):
+    """Discover suspended holders without opening any source or changing Blender."""
+    from ..blender_objects.holder import Holder
+    from ..handle_blender_structs.dependent_props import valid_reload_object
+
+    for holder in scene.objects:
+        if holder.get(Holder.PACKED) and valid_reload_object(holder, scene):
+            current = stream_for_holder(holder)
+            if current is None or current.unavailable:
+                yield holder, current
+
+
 def can_restart_reader(context):
-    # A stalled reader may still have a live process and a registered timer.
-    return bool(_streams) and not context.window_manager.MiN_load_running
+    return not context.window_manager.MiN_load_running and (
+        bool(_streams) or any(_saved_holders(context.scene)))
+
+
+def _resume(context, dataset, previous):
+    """Read applied import sockets only. Leave pending edits and the graph untouched."""
+    from ..data_model import ImportBatch
+    from .import_pipeline import _reopen_grids
+    from .in_memory import StreamingDataset
+    from .sources import is_stream_input, source_id
+
+    holder = dataset.holder.object
+    opened = {c.channel.identifier for c in previous.channels} if previous else set()
+    nodes = [node for node in dataset._imports() if not node.get("_MiN_unloaded")
+             and is_stream_input(node, holder) and node.inputs["Source"].default_value == "In RAM"
+             and source_id(node) not in opened]
+    channels, missing = _reopen_grids(nodes)
+    for node in nodes:
+        if hasattr(node, "import_error"):
+            key = source_id(node)
+            if key in missing:
+                node.import_error = "Source offline · " + missing[key][1]
+            elif node.import_error.startswith("Source offline · "):
+                node.import_error = ""
+    if channels:
+        stream = StreamingDataset(context, ImportBatch(channels=channels), previous=previous)
+        stream.holder = holder
+        stream.dataset_origin = -dataset.holder.dataset_intermediate_bbox[0]
+        stream.unavailable = missing
+        stream.attach(dataset, resume=True)
+    elif previous:
+        previous.unavailable = missing
+    return missing.values()
 
 
 def reader_stopped():
@@ -67,15 +110,33 @@ def reader_stopped():
         not bpy.app.background and not bpy.app.timers.is_registered(_poll)))
 
 
-def restart_reader():
-    """Keep the displayed grids and replan interrupted reads on the next tick."""
-    _ensure_timer()
-    pool.clear()
-    pool.reader.restart()
+def restart_reader(context=None):
+    """Restart active reads and resume saved RAM imports in the current scene."""
+    context = context or bpy.context
+    if _streams:
+        _ensure_timer()
+        pool.clear()
+        pool.reader.restart()
     for stream in _streams:
         stream.retrying_read = False
         for channel in stream.channels:
             channel.last_view = channel.error = None
+    failures = []
+    from .dataset import Dataset
+    for holder, previous in list(_saved_holders(context.scene)):
+        try:
+            dataset = Dataset._from_scene(context.scene, holder)
+            failures.extend(_resume(context, dataset, previous))
+        except Exception as exc:
+            failures.append((holder.name, str(exc)))
+    return _errors_by_source(failures)
+
+
+def _errors_by_source(failures):
+    lines: dict[str, set[str]] = {}
+    for path, error in failures:
+        lines.setdefault(path, set()).add(error)
+    return source_lines({path: "\n".join(sorted(errors)) for path, errors in lines.items()})
 
 
 def _history_changed(*_):
@@ -237,7 +298,8 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
             if not stream.channels:
                 from ..blender_objects.holder import Holder
 
-                Holder(stream.holder).enable_packed_volume_data(False)
+                if not stream.unavailable or not any(stream.offline_nodes()):
+                    Holder(stream.holder).enable_packed_volume_data(False)
                 stream.holder.pop("_MiN_stream_id", None)
                 _streams.remove(stream)
                 pool.release(stream)
@@ -270,11 +332,14 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
             _refresh_failed(stream, error)
 
     channels = [c for s in _streams if s.scene == scene for c in s.channels]
-    errors: dict[str, set[str]] = {}
-    for channel in channels:
-        if channel.error:
-            errors.setdefault(channel.channel.data.source, set()).add(channel.error)
-    error_log = source_lines({path: "\n".join(sorted(lines)) for path, lines in errors.items()})
+    failures = [(c.channel.data.source, c.error) for c in channels if c.error]
+    for stream in ready:
+        if stream.unavailable:
+            from .sources import source_id
+            live = {source_id(n) for n in stream.offline_nodes()}
+            stream.unavailable = {k: v for k, v in stream.unavailable.items() if k in live}
+            failures.extend(stream.unavailable.values())
+    error_log = _errors_by_source(failures)
     loading = any(c.pending is not None for c in channels)
     selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
     if any(s.retrying_read for s in _streams if s.scene == scene):

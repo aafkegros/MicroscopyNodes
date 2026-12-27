@@ -255,6 +255,7 @@ class StreamingDataset:
         self.slice_cube = None
         self.dataset_origin = model.dataset_origin_world
         self.registration = next(streams.registrations)
+        self.unavailable = {}
         self.reader = streams.pool.reader
         self.retrying_read = False
         self.last_budget = None
@@ -273,6 +274,7 @@ class StreamingDataset:
                     if n not in replacing and not n.get("_MiN_unloaded") and "Source" in n.inputs
                     and n.inputs["Source"].default_value == "In RAM"}
             self.dataset_origin = previous.dataset_origin
+            self.unavailable = {key: error for key, error in previous.unavailable.items() if key in live}
             for old in previous.channels:
                 if old.channel.identifier in live:
                     products = {"grid": old.channel.products["grid"].model_copy(deep=True)}
@@ -319,7 +321,7 @@ class StreamingDataset:
         else:
             streams.pool.close()
 
-    def attach(self, dataset):
+    def attach(self, dataset, *, resume=False):
         self._staging_holder = None
         self._pending_imports.clear()
         self._recipes = ()
@@ -327,8 +329,11 @@ class StreamingDataset:
         self.holder_uid = self.holder.session_uid
         self.needs_rebind = False
         self._bind_nodes(dataset)
-        for channel in self.channels:
-            channel.apply_inputs()
+        # Reopening starts from the saved sockets. Write offsets only after
+        # the first complete frame has replaced the saved samples.
+        if not resume:
+            for channel in self.channels:
+                channel.apply_inputs()
         streams.register(self)
         self.holder["_MiN_stream_id"] = self.registration
 
@@ -445,10 +450,21 @@ class StreamingDataset:
         self.needs_rebind = False
         return True
 
+    def offline_nodes(self):
+        from .dataset import Dataset
+        from .sources import source_id
+        for node in Dataset._from_scene(self.scene, self.holder)._imports():
+            if (source_id(node) in self.unavailable and not node.get("_MiN_unloaded")
+                    and "Source" in node.inputs and node.inputs["Source"].default_value == "In RAM"):
+                yield node
+
     def store_volume_data(self):
         if not self.repack and not any(channel.values is not None for channel in self.channels):
             return
-        Holder.pack_volume_data(self.holder, self.channels)
+        if self.unavailable:
+            Holder.pack_volume_data(self.holder, self.channels, self.offline_nodes())
+        else:
+            Holder.pack_volume_data(self.holder, self.channels)
         self.repack = False
         if REQUESTED_FRAME in self.holder:
             _, frame = holder_frame_socket(self.holder)
