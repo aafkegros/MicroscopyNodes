@@ -39,7 +39,7 @@ mesh.materials.append(material)
 assert material.node_tree is not None
 with TreeBuilder.shader(material.node_tree, clear=True, arrange=None):
     height = s.Attribute(attribute_name="height")
-    surface = ms.mesh_shader(height.o.factor, colormap="coolwarm", emission=False)
+    surface = ms.mesh_shader(height.o.factor, colormap=["navy", "white", "firebrick"], emission=False)
     output = s.MaterialOutput(surface=surface.shader)
     height.node.location = (-700, 0)
     surface.color_lut.node.location = (-450, 0)

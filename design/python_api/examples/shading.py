@@ -16,19 +16,21 @@ def specimen() -> np.ndarray:
     return np.stack([nucleus, signal]).astype("float32")
 
 
-contrast = micn.PerChannel[micn.Contrast]([
+contrast: list[micn.Contrast] = [
     (0.05, 0.95),
     [(0.0, 0.0), (0.25, 0.6), (1.0, 1.0)],
-])
+]
 ds = micn.add_image(
     specimen(), channel_axis=0, channel_names=["Nucleus", "Signal"],
+    colormap=[["black", "cyan"], "inferno"],  # One colormap per channel.
     contrast_limits=contrast,
 )
 assert ds.volume.exists
 nucleus = ds.volume.channels["Nucleus"].shader
 signal = ds.volume.channels["Signal"].shader
 
-signal.colormap = "inferno"
+# On a single shader, the list describes one gradient.
+signal.colormap = [(0., "black"), (.3, "darkred"), (1., "gold")]
 signal.alpha_limits = (0.05, 0.9)
 signal.opacity = 0.8
 print(signal.color_lut.color_ramp.elements[0].position)

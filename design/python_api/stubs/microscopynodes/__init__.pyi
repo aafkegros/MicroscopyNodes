@@ -1,12 +1,13 @@
 """Design-only public interface. Use the stubs directory as a type-checker root."""
 from collections.abc import Sequence
+from cmap import Colormap, ColormapLike
 from bpy.types import Node
 from . import nodes as nodes
 from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 from .models import (
     ChannelModel as ChannelModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,
-    SceneModel as SceneModel, Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path,
+    SceneModel as SceneModel, Contrast as Contrast, Affine, Cache, Image, Path,
 )
 from .scene import (
     ChannelInput as ChannelInput, Scene as Scene, Dataset as Dataset, MultiChannelObject as MultiChannelObject,
@@ -28,8 +29,8 @@ def add_image(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette | None] | None = None,
-    contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+    colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+    contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
     opacity: float | Sequence[float | None] | None = None,
 ) -> Dataset:
     """Load DatasetModel.from_image(data, ...)."""
@@ -40,7 +41,7 @@ def add_labels(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette | None] | None = None,
+    colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
     cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
 ) -> Dataset:
     """Load DatasetModel.from_labels(data, ...)."""

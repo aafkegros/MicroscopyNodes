@@ -79,6 +79,10 @@ def test_runtime_type_hints():
                     check_hints(value.__func__)
                 elif isfunction(value):
                     check_hints(value)
+    for cls in (micn.VolumeShader, micn.MeshShader):
+        assert "colormap" in get_type_hints(cls)
+    for cls in (micn.VolumeBranch, micn.MeshBranch):
+        assert "palette" in get_type_hints(cls.colormap.fset)
     for cls in (ImportMicroscopyVolume, ImportMicroscopyMeshes):
         check_hints(cls.affine.fget)
         check_hints(cls.update_source)

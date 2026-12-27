@@ -7,9 +7,9 @@ import bpy
 from cmap import Colormap
 from nodebpy import TreeBuilder, shader as s
 
-from ..data_model import AlphaMode, Contrast, MeshShader, VolumeShader, contrast_stops
+from ..data_model import AlphaMode, ColormapLike, Contrast, MeshShader, VolumeShader, contrast_stops
 from .shader_edit import ShaderEdit, VolumeShaderEdit, edit_shader
-from .colormap import _RampPalette, _set_stops, apply_colormap, configure_label_colors
+from .colormap import _RampColormap, _set_stops, apply_colormap, configure_label_colors
 
 
 class _Branch:
@@ -68,10 +68,11 @@ class _Branch:
 
     @property
     def colormap(self) -> Colormap:
-        return _RampPalette(self.color_lut.color_ramp)
+        """Read the Blender ramp. Assign a name, Colormap or any single cmap gradient."""
+        return _RampColormap(self.color_lut.color_ramp)
 
     @colormap.setter
-    def colormap(self, palette: str | Colormap):
+    def colormap(self, palette: ColormapLike | Colormap):
         apply_colormap(self.color_lut, palette)
         self._update_palette_inputs()
 

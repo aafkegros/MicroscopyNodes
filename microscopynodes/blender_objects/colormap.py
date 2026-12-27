@@ -1,6 +1,8 @@
 import bpy
 from cmap import Color, Colormap
 
+from ..data_model import ColormapLike
+
 
 def colormap_to_lut(colormap, max_values=32):
     n_colors = min(max(len(colormap.color_stops), 1), max_values)
@@ -13,7 +15,7 @@ def colormap_to_lut(colormap, max_values=32):
     return lut, linear
 
 
-def get_colormap(name, single_color=(1, 1, 1)):
+def get_colormap(name: str, single_color=(1, 1, 1)) -> Colormap:
     name = name.lower()
     if name.startswith("black_to_single_color:"):
         return Colormap([
@@ -88,7 +90,7 @@ def _set_stops(ramp, points, interpolation):
     ramp.interpolation = interpolation
 
 
-class _RampPalette(Colormap):
+class _RampColormap(Colormap):
     """Detached Blender stops, including manual positions and scene-linear colors."""
 
     def __init__(self, ramp):
@@ -104,15 +106,33 @@ class _RampPalette(Colormap):
         ], interpolation=self.mode != "CONSTANT")
 
 
-def apply_colormap(ramp_node: bpy.types.ShaderNodeValToRGB, palette: str | Colormap) -> None:
-    """Apply a named palette or preserve exact Blender stops from a copied style."""
-    if isinstance(palette, _RampPalette):
+def apply_colormap(ramp_node: bpy.types.ShaderNodeValToRGB, palette: ColormapLike | Colormap) -> None:
+    """Interpret a single cmap input, preserving exact Blender stops for copied ramps."""
+    if isinstance(palette, _RampColormap):
         _set_stops(ramp_node.color_ramp, palette.points, palette.mode)
+        return
+    if isinstance(palette, str):
+        colormap = get_colormap(palette)
+    elif isinstance(palette, Colormap):
+        colormap = palette
     else:
-        if isinstance(palette, str):
-            palette = get_colormap(palette)
-        lut, linear = colormap_to_lut(palette)
-        set_color_ramp(ramp_node, lut, linear, "Colormap")
+        colormap = Colormap(palette)
+
+    # Only resample when the stops exceed Blender's limit. Keep the existing
+    # single-color workaround for cmap's synthetic transparent-black first stop.
+    stops = colormap.color_stops
+    single_color = len(stops) == 2 and tuple(stops[0].color) == (0, 0, 0, 0)
+    if colormap.interpolation == "linear" and len(stops) <= 32 and not single_color:
+        from ..ui.preferences import addon_preferences
+
+        points = [(float(pos), gamma_to_linear_rgba(color)) for pos, color in stops]
+        if addon_preferences(bpy.context).invert_color:
+            points = [(1. - pos, color) for pos, color in reversed(points)]
+        _set_stops(ramp_node.color_ramp, points, "LINEAR")
+        ramp_node.label = "Colormap"
+        return
+    lut, linear = colormap_to_lut(colormap)
+    set_color_ramp(ramp_node, lut, linear, "Colormap")
 
 
 def configure_label_colors(remap, ramp):

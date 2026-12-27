@@ -5,6 +5,7 @@ from dask import array as da
 from typing import Annotated, Tuple, List, Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 import numpy as np
+import cmap
 from cmap import Color, Colormap
 from .handle_blender_structs.units import output_scale_for_import_scale, unit_label_from_value, unit_value
 from .io.artifacts import ChannelImportModel
@@ -94,15 +95,9 @@ FilePath = str | PathLike[str]
 Image = np.ndarray | da.Array
 PixelSize = float | tuple[float, float] | tuple[float, float, float]
 Affine = Sequence[Sequence[float]] | np.ndarray
-Palette = str | Colormap
+# Keep cmap's type-only forward references lazy for runtime get_type_hints().
+type ColormapLike = cmap.ColormapLike
 Contrast = tuple[float, float] | list[tuple[float, float]]
-_T = TypeVar("_T", covariant=True)
-
-
-@dataclass(frozen=True)
-class PerChannel(Generic[_T]):
-    """Disambiguate per-channel contrast specifications from a single list of stops."""
-    values: Sequence[_T]
 
 
 def apply_pixel_sizes(affine, sizes):
@@ -383,7 +378,7 @@ AlphaMode = Literal["Linear Alpha", "Constant Alpha"]
 class VolumeShader:
     """Settings to apply to a volume branch. None leaves a control unchanged."""
 
-    colormap: str | Colormap | None = None
+    colormap: ColormapLike | Colormap | None = None
     contrast_limits: Contrast | None = None
     alpha_limits: tuple[float, float] | None = None
     opacity: float | None = None
@@ -396,7 +391,7 @@ class MeshShader:
     """Settings for a surface or label mask branch."""
 
     attribute: str | None = None
-    colormap: str | Colormap | None = None
+    colormap: ColormapLike | Colormap | None = None
     emission: bool | None = None
 
 
@@ -606,8 +601,8 @@ class DatasetModel(_Dataset[ChannelModel]):
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> "DatasetModel":
         """Read metadata and lazy levels using the same defaults as the GUI.
@@ -656,8 +651,8 @@ class DatasetModel(_Dataset[ChannelModel]):
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> "DatasetModel":
         """Build lazy channels with XYZ pixel sizes or a homogeneous XYZ affine.
@@ -665,7 +660,8 @@ class DatasetModel(_Dataset[ChannelModel]):
         Defaults are YX, ZYX and TCZYX for 2D, 3D and 5D arrays. File readers supply a
         reopenable source and may provide partial labels from their metadata.
         Pass one visualization value or a sequence in channel order. `None` keeps
-        the channel default. Use `PerChannel` for separate contrast curves.
+        the channel default. Use a tuple for a shared contrast range or a list of
+        exactly one range or curve per channel.
         For label masks choose file storage, e.g. `cache_option="TEMPORARY"`.
         """
         from .api.adapters import apply_visualization_settings
@@ -694,8 +690,8 @@ class DatasetModel(_Dataset[ChannelModel]):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> "DatasetModel":
         """Map scale and translation in array order, skipping time and channel axes."""
@@ -715,7 +711,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
-        colormap: Palette | Sequence[Palette | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
         cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
     ) -> "DatasetModel":
         """Build integer labelmask meshes using temporary files by default."""

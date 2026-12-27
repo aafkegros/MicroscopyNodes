@@ -3,11 +3,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Generic, Literal, Self, TypeVar, overload
 from numpy import ndarray
+from cmap import Colormap, ColormapLike
 from bpy.types import NodesModifier, Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
 from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
-from .models import Palette, Contrast, PerChannel, Affine, Image, PixelSize, Resolution, Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
+from .models import Contrast, Affine, Image, PixelSize, Resolution, Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 class Scene:
@@ -207,8 +208,8 @@ class Dataset:
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> None: ...
 
@@ -222,8 +223,8 @@ class Dataset:
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> None: ...
 

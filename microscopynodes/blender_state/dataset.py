@@ -6,6 +6,7 @@ from os import PathLike
 from typing import Any, Literal, overload
 
 import bpy
+from cmap import Colormap
 from pydantic_core import core_schema
 
 from ..blender_objects import recipes
@@ -16,8 +17,8 @@ from ..blender_objects.multichannel import MultiChannelObject, local_name, modif
 from ..blender_objects.axes import Axes
 from ..blender_objects.slice_cube import SliceCubeObject
 from ..data_model import (
-    Affine, CacheOption, ChannelModel, ChannelVizModel, Contrast, DatasetModel,
-    FilePath, Image, Palette, PerChannel, PixelSize, Resolution, SourceModel,
+    Affine, CacheOption, ChannelModel, ChannelVizModel, ColormapLike, Contrast, DatasetModel,
+    FilePath, Image, PixelSize, Resolution, SourceModel,
 )
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
@@ -65,7 +66,9 @@ class Dataset:
     `surface=True, volume=False`. Label masks require a file cache such as
     `cache_option="TEMPORARY"`. Visualization settings accept a scalar or one
     value per channel. `None` preserves the corresponding channel default.
-    Wrap separate contrast curves in `PerChannel`.
+    Lists always require exactly one entry per channel. To share a gradient,
+    pass a `Colormap`. A `(low, high)` tuple shares a contrast range. For
+    separate curves, pass a list of stop lists in channel order.
 
     Pydantic validation of a `Dataset` field imports a configuration into Blender
     or reuses an existing handle. Use `DatasetModel` for scene-free validation.
@@ -102,8 +105,8 @@ class Dataset:
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> None: ...
 
@@ -117,8 +120,8 @@ class Dataset:
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> None: ...
 
@@ -129,8 +132,8 @@ class Dataset:
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
         **options: Any,
     ) -> None:

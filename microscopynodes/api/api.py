@@ -1,8 +1,10 @@
 """Synchronous dataset imports."""
 from collections.abc import Sequence
 
+from cmap import Colormap
+
 from ..data_model import (
-    CacheOption, Contrast, DatasetModel, FilePath, Image, Palette, PerChannel,
+    CacheOption, ColormapLike, Contrast, DatasetModel, FilePath, Image,
 )
 from ..blender_state import Dataset
 
@@ -12,8 +14,8 @@ def add_image(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette | None] | None = None,
-    contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+    colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+    contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
     opacity: float | Sequence[float | None] | None = None,
 ) -> Dataset:
     """Create a volume dataset from a NumPy or Dask array in the current scene.
@@ -22,9 +24,10 @@ def add_image(
     `axes_order` to identify time explicitly. Supply `scale` and `translate` in spatial array
     order, omitting time and channel axes.
 
-    A single colormap, opacity or contrast curve applies to every channel. Supply one colormap
-    or opacity per channel as a sequence. Wrap separate contrast ranges or curves in
-    `PerChannel`. For an editable configuration use `DatasetModel.from_image`.
+    A colormap name, `Colormap`, opacity or contrast tuple applies to every channel.
+    Lists require one entry per channel. Each entry can be a custom gradient, opacity
+    or contrast range or curve respectively. `None` preserves a channel default.
+    For an editable configuration use `DatasetModel.from_image`.
     """
     return Dataset(DatasetModel.from_image(
         data, name=name, channel_axis=channel_axis, axes_order=axes_order,
@@ -38,7 +41,7 @@ def add_labels(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette | None] | None = None,
+    colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
     cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
 ) -> Dataset:
     """Create a new dataset with one label mesh channel per input channel.

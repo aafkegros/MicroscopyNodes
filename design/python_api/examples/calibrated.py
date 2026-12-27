@@ -27,8 +27,8 @@ native = micn.DatasetModel.from_array(
         [0, 0, 0, 1],
     ],
 )
-for channel, palette in zip(native.channels, ["cyan", "magenta"]):
-    channel.viz.cmap = Colormap(palette)
+for channel, name in zip(native.channels, ["cyan", "magenta"]):
+    channel.viz.cmap = Colormap(name)
     channel.viz.contrast_limits = (0.05, 0.95)
     channel.viz.opacity = 0.7
 

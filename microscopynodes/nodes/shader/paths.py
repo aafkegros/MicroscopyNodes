@@ -8,7 +8,7 @@ from nodebpy.builder import ShaderSocket
 from nodebpy.types import InputFloat
 
 from ...blender_objects.colormap import apply_colormap
-from ...data_model import AlphaMode, Contrast, contrast_stops
+from ...data_model import AlphaMode, ColormapLike, Contrast, contrast_stops
 from ...handle_blender_structs.node_handling import expand_node_ui
 from .microscopy_shading import MicroscopyShading
 from .volume_alpha import VolumeAlpha
@@ -40,7 +40,7 @@ class MeshShaderNodes:
 
 
 def volume_shader(
-    intensity: InputFloat, *, colormap: str | Colormap | None = None,
+    intensity: InputFloat, *, colormap: ColormapLike | Colormap | None = None,
     contrast_limits: Contrast = (0., 1.), alpha_limits: tuple[float, float] = (0., 1.),
     opacity: float = 1., alpha_mode: AlphaMode = "Linear Alpha", emission: bool = True,
 ) -> VolumeShaderNodes:
@@ -80,7 +80,7 @@ def volume_shader(
 
 
 def mesh_shader(
-    intensity: InputFloat = 1., *, colormap: str | Colormap | None = None,
+    intensity: InputFloat = 1., *, colormap: ColormapLike | Colormap | None = None,
     emission: bool = True,
 ) -> MeshShaderNodes:
     """Color a Principled BSDF from a scalar. Omit intensity for a solid color.

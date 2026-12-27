@@ -49,8 +49,8 @@ if __name__ == "__main__":
     z, y, x = np.ogrid[-10:11, -32:33, -32:33]
     raw = x * np.exp(-(x**2 + y**2 + (2*z)**2) / 200)
     display, bounds, stops = diverging(raw, color_range=(-3., 3.))
-    ds = micn.add_image(display, colormap="matplotlib:coolwarm",
-                        contrast_limits=[(x * .9999, y) for x, y in stops])
+    curve = [(x * .9999, y) for x, y in stops]
+    ds = micn.add_image(display, colormap="matplotlib:coolwarm", contrast_limits=[curve])
     channel = next(iter(ds.volume.channels.values()))
     unit_display_range(channel)
     print("Physical range", bounds)

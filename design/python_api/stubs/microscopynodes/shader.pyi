@@ -1,26 +1,26 @@
 """Configuration values and live handles into a representation's shared material."""
 from contextlib import AbstractContextManager
 from typing import Literal
-from cmap import Colormap
+from cmap import Colormap, ColormapLike
 from bpy.types import (
     Material, NodeFrame, ShaderNodeAttribute, ShaderNodeBsdfPrincipled, ShaderNodeGroup,
     ShaderNodeTree, ShaderNodeValToRGB,
 )
 from nodebpy.builder import ColorSocket, FloatSocket, ShaderSocket
-from .models import Contrast, Limits, Palette
+from .models import Contrast, Limits
 
 AlphaMode = Literal["Linear Alpha", "Constant Alpha"]
 
 class VolumeShader:
     """Detached settings. Unspecified fields leave the current settings unchanged."""
-    colormap: Palette | None
+    colormap: ColormapLike | Colormap | None
     contrast_limits: Contrast | None
     alpha_limits: Limits | None
     opacity: float | None
     emission: bool | None
     alpha_mode: AlphaMode | None
     def __init__(
-        self, colormap: Palette | None = None, contrast_limits: Contrast | None = None,
+        self, colormap: ColormapLike | Colormap | None = None, contrast_limits: Contrast | None = None,
         alpha_limits: Limits | None = None, opacity: float | None = None,
         emission: bool | None = None, alpha_mode: AlphaMode | None = None,
     ) -> None: ...
@@ -28,9 +28,9 @@ class VolumeShader:
 class MeshShader:
     """Use attribute to shade a projected signal instead of the default mesh value."""
     attribute: str | None
-    colormap: Palette | None
+    colormap: ColormapLike | Colormap | None
     emission: bool | None
-    def __init__(self, attribute: str | None = None, colormap: Palette | None = None,
+    def __init__(self, attribute: str | None = None, colormap: ColormapLike | Colormap | None = None,
                  emission: bool | None = None) -> None: ...
 
 class _Branch:
@@ -47,7 +47,7 @@ class _Branch:
     @property
     def colormap(self) -> Colormap: ...
     @colormap.setter
-    def colormap(self, palette: Palette) -> None: ...
+    def colormap(self, palette: ColormapLike | Colormap) -> None: ...
     @property
     def slot(self) -> int: ...
 

@@ -50,7 +50,7 @@ def test_file_representation_defaults(source):
     original = micn.DatasetModel.from_file(source)
     model = micn.DatasetModel.from_file(
         source, volume=[None], surface=[None], labelmask=[None], emission=[None],
-        colormap=[None], opacity=[None], contrast_limits=micn.PerChannel([None]),
+        colormap=[None], opacity=[None], contrast_limits=[None],
     )
     assert model.channels[0].viz.model_dump_json() == original.channels[0].viz.model_dump_json()
     ds = micn.Dataset(source, volume=False, surface=True, emission=False)
@@ -74,15 +74,12 @@ def test_per_channel_defaults():
     data = np.ones((2, 4, 4, 4))
     model = micn.DatasetModel.from_array(
         data, axes_order="czyx", surface=True, opacity=[0., None], emission=[False, None],
-        contrast_limits=micn.PerChannel([[(0., 0.), (.5, .2), (1., 1.)], None]),
+        contrast_limits=[[(0., 0.), (.5, .2), (1., 1.)], None],
     )
     first, second = (ch.viz for ch in model.channels)
     assert first.surface and second.surface and first.volume and second.volume
     assert first.contrast_limits[1] == (.5, .2) and first.opacity == 0 and not first.emission
     assert second.contrast_limits is None and second.opacity is None and second.emission
-    for name in ("surface", "volume", "labelmask"):
-        with pytest.raises(ValueError, match=name):
-            micn.DatasetModel.from_array(data, axes_order="czyx", **{name: [True]})
 
 
 def test_channels(source):

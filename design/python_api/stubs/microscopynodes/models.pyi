@@ -1,9 +1,9 @@
 """Public subset of native models and array adapter fields."""
 from collections.abc import Mapping, Sequence
 from os import PathLike
-from typing import Generic, Literal, TypeAlias, TypeVar
+from typing import Literal, TypeAlias
 
-from cmap import Colormap
+from cmap import Colormap, ColormapLike
 from dask.array import Array
 from numpy import dtype, ndarray
 from pydantic import BaseModel
@@ -12,20 +12,11 @@ from .shader import MeshShader, VolumeShader
 Image: TypeAlias = ndarray | Array
 Path: TypeAlias = str | PathLike[str]
 Affine: TypeAlias = Sequence[Sequence[float]] | ndarray
-Palette: TypeAlias = str | Colormap
 Limits: TypeAlias = tuple[float, float]
 Stop: TypeAlias = tuple[float, float]
 Contrast: TypeAlias = Limits | list[Stop]
 Resolution: TypeAlias = int | Literal["dynamic"]
 PixelSize: TypeAlias = float | tuple[float, float] | tuple[float, float, float]
-_T = TypeVar("_T", covariant=True)
-
-class PerChannel(Generic[_T]):
-    """One explicit value per source, in source order."""
-    def __init__(self, values: Sequence[_T]) -> None: ...
-    @property
-    def values(self) -> Sequence[_T]: ...
-
 Cache: TypeAlias = Literal["IN_RAM", "TEMPORARY", "PATH", "WITH_PROJECT"]
 
 class SourceModel(BaseModel):
@@ -109,7 +100,7 @@ class ChannelVizModel(BaseModel):
     def __init__(
         self, *, ix: int = 0, name: str | None = None, volume: bool = True,
         surface: bool = False, labelmask: bool = False, emission: bool = True,
-        cmap: Palette | None = None, surf_resolution: int = 0, contrast_limits: Contrast | None = None,
+        cmap: ColormapLike | Colormap | None = None, surf_resolution: int = 0, contrast_limits: Contrast | None = None,
         opacity: float | None = None,
     ) -> None: ...
 
@@ -161,8 +152,8 @@ class DatasetModel(BaseModel):
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> DatasetModel:
         """Use the reader's metadata and the GUI's default scale unless overridden."""
@@ -179,8 +170,8 @@ class DatasetModel(BaseModel):
         surface: bool | Sequence[bool | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> DatasetModel:
         """Use XYZ pixel_size or a homogeneous XYZ affine, never both."""
@@ -191,8 +182,8 @@ class DatasetModel(BaseModel):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
-        colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+        contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
     ) -> DatasetModel:
         """Spatial parameters follow the array's spatial axes, skipping t and c."""
@@ -203,7 +194,7 @@ class DatasetModel(BaseModel):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
-        colormap: Palette | Sequence[Palette | None] | None = None,
+        colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
         cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
     ) -> DatasetModel:
         """Configure integer label data for labelmask meshes."""

@@ -2,6 +2,7 @@
 import bpy
 import numpy as np
 import pytest
+from cmap import Colormap
 from nodebpy import TreeBuilder, geometry as g, shader as s
 from nodebpy.builder import ShaderSocket
 
@@ -13,6 +14,35 @@ from .test_dataset_state import sources
 def pair():
     return micn.add_image(np.arange(1024, dtype='f4').reshape(2, 8, 8, 8),
                           channel_axis=0, channel_names=["A", "B"])
+
+
+def test_dataset_and_shader_colormap_inputs(sources):
+    data = np.arange(1024, dtype="f4").reshape(2, 8, 8, 8)
+    model = micn.DatasetModel.from_array(data, axes_order="czyx", colormap=["red", "blue"])
+    a, b = model.channels
+    assert isinstance(a.viz.cmap, Colormap) and a.viz.cmap == Colormap("red")
+    assert b.viz.cmap == Colormap("blue")
+    gradient = Colormap(["red", "blue"])
+    ds = micn.Dataset(data, axes_order="czyx", colormap=gradient, surface=True)
+    for channel in ds.volume.channels.values():
+        np.testing.assert_allclose(channel.shader.colormap.lut(2), gradient.lut(2), atol=1e-6)
+
+    volume, other = ds.volume.channels.values()
+    volume.shader.colormap = [(0., "black"), (.25, "white"), (1., "red")]
+    assert isinstance(volume.shader.colormap, Colormap)
+    stops = volume.shader.color_lut.color_ramp.elements
+    assert [stop.position for stop in stops] == pytest.approx([0., .25, 1.])
+    np.testing.assert_allclose(stops[1].color[:], (1., 1., 1., 1.))
+    np.testing.assert_allclose(other.shader.colormap.lut(2), gradient.lut(2), atol=1e-6)
+    volume.shader.colormap = {0.1: "blue", 0.8: "red"}
+    assert [stop.position for stop in stops] == pytest.approx([.1, .8])
+    volume.shader.apply(micn.VolumeShader(colormap=["blue", "white"]))
+    mesh = next(iter(ds.surface.channels.values()))
+    mesh.shader.apply(micn.MeshShader(colormap={0.: "blue", 1.: "white"}))
+    assert isinstance(mesh.shader.colormap, Colormap)
+    expected = Colormap(["blue", "white"]).lut(2)
+    for shader in (mesh.shader, volume.shader):
+        np.testing.assert_allclose(shader.colormap.lut(2), expected, atol=1e-6)
 
 
 def test_live_style_copy_and_growth(sources):

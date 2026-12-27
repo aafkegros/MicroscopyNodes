@@ -7,6 +7,7 @@ import bpy
 import dask.array as da
 import numpy as np
 import pytest
+from cmap import Colormap
 from nodebpy import geometry as g
 
 import microscopynodes as micn
@@ -78,7 +79,7 @@ def test_lazy_calibration_and_defaults():
     {"channel_axis": 0, "channel_names": ["one"]}, {"channel_axis": 0, "colormap": ["red"]},
     {"channel_axis": 0, "opacity": [-1, 1]}, {"channel_axis": 0, "opacity": [1]},
     {"channel_axis": 0, "contrast_limits": [(0.8, 1), (0.2, 0)]},
-    {"channel_axis": 0, "contrast_limits": micn.PerChannel([(0, 1)])},
+    {"channel_axis": 0, "contrast_limits": [(0, 1)]},
 ])
 def test_invalid_image_arguments_do_not_create_objects(kwargs):
     count = len(bpy.data.objects)
@@ -87,13 +88,41 @@ def test_invalid_image_arguments_do_not_create_objects(kwargs):
     assert len(bpy.data.objects) == count
 
 
+def test_channel_sequences_and_shared_settings():
+    data = np.ones((2, 4, 5))
+    ranges = [(.1, .6), (.3, .9)]
+    gradients = [["black", "cyan"], {0.: "blue", .2: "white", 1.: "red"}]
+    model = micn.DatasetModel.from_image(
+        data, channel_axis=0, colormap=gradients, contrast_limits=ranges,
+    )
+    for ch, gradient, limits in zip(model.channels, gradients, ranges):
+        assert ch.viz.cmap == Colormap(gradient)
+        assert ch.viz.contrast_limits == limits
+
+    shared = Colormap(["blue", "white", "red"])
+    model = micn.DatasetModel.from_array(
+        data, axes_order="cyx", colormap=shared, contrast_limits=(.2, .8),
+    )
+    assert all(ch.viz.cmap == shared and ch.viz.contrast_limits == (.2, .8)
+               for ch in model.channels)
+
+
+@pytest.mark.parametrize("name", [
+    "volume", "surface", "labelmask", "emission", "opacity", "colormap", "contrast_limits",
+])
+def test_channel_list_requires_exact_length(name):
+    for count in (0, 1, 3):
+        with pytest.raises(ValueError, match=name):
+            micn.DatasetModel.from_array(np.ones((2, 4, 5)), axes_order="cyx", **{name: [None] * count})
+
+
 def test_affine_validation_and_shared_curve():
     data = np.ones((2, 4, 5))
     for affine in (np.eye(3), np.zeros((4, 4)), np.diag([1, np.nan, 1, 1]), np.diag([0, 1, 1, 1])):
         with pytest.raises(ValueError, match="Affine"):
             micn.DatasetModel.from_array(data, affine=affine)
     curve = [(0., .9), (1., .2)]
-    model = micn.DatasetModel.from_image(data, channel_axis=0, contrast_limits=curve, opacity=[0, .3])
+    model = micn.DatasetModel.from_image(data, channel_axis=0, contrast_limits=[curve] * 2, opacity=[0, .3])
     assert [ch.viz.contrast_limits for ch in model.channels] == [curve, curve]
     assert [ch.viz.opacity for ch in model.channels] == [0, .3]
 
@@ -103,7 +132,7 @@ def test_image_branch_settings_and_reload(sources):
     data = np.arange(1024, dtype='f4').reshape(2, 8, 8, 8)
     model = micn.DatasetModel.from_image(data, channel_axis=0, channel_names=["A", "B"],
                         colormap=["cyan", "magenta"], opacity=.7,
-                        contrast_limits=micn.PerChannel([(.1, .7), curve]))
+                        contrast_limits=[(.1, .7), curve])
     ds = micn.Dataset(model)
     nodes = ds.volume.material.node_tree.nodes
 
@@ -237,7 +266,7 @@ def test_array_cache_switch_and_cancellation(sources, tmp_path):
     assert ch.node.inputs["Source"].default_value == "VDB"
 
 
-@pytest.mark.parametrize("script", ["calibrated", "multiple_sources", "masking", "quickstart", "projection", "shading"])
+@pytest.mark.parametrize("script", ["calibrated", "multiple_sources", "masking", "quickstart", "projection", "shading", "intensity"])
 def test_array_examples(script, example):
     example(script)
 

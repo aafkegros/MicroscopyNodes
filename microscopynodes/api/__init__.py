@@ -1,7 +1,7 @@
 """Public scripting API shared by development and installed extension imports."""
 from .api import add_image, add_labels
 from ..data_model import (
-    ChannelModel, ChannelVizModel, Contrast, DatasetModel, MeshShader, PerChannel, SceneModel, SourceModel,
+    ChannelModel, ChannelVizModel, Contrast, DatasetModel, MeshShader, SceneModel, SourceModel,
     VolumeShader,
 )
 from ..blender_state.node_updates import update_affine, update_source
@@ -13,7 +13,7 @@ from ..blender_objects.styles import MeshBranch, VolumeBranch
 
 __all__ = [
     "add_image", "add_labels", "update_affine", "update_source",
-    "ChannelModel", "ChannelVizModel", "Contrast", "DatasetModel", "PerChannel",
+    "ChannelModel", "ChannelVizModel", "Contrast", "DatasetModel",
     "SceneModel", "SourceModel", "Dataset", "Scene", "MultiChannelObject",
     "ChannelInput", "MeshChannel", "VolumeChannel", "MeshBranch", "VolumeBranch",
     "MeshShader", "VolumeShader",

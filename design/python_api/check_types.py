@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, assert_type
 
 if TYPE_CHECKING:
     import numpy as np
+    from cmap import ColorLike, Colormap, ColormapLike
     import microscopynodes as micn
     from microscopynodes.nodes import geometry as mg
     from microscopynodes.nodes import shader as ms
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
     assert_type(micn.Dataset(
         image, axes_order="czyx", colormap=["cyan", None], emission=[False, None],
         volume=[None, False], surface=[False, True], opacity=[None, .5],
-        contrast_limits=micn.PerChannel([(0., 1.), None]),
+        contrast_limits=[(0., 1.), None],
     ), micn.Dataset)
     assert_type(micn.DatasetModel.from_array(
         image, axes_order="czyx", labelmask=[None, True], cache_option="TEMPORARY",
@@ -89,6 +90,15 @@ if TYPE_CHECKING:
     output = ds.volume.channels["DNA"]
     assert_type(output, micn.VolumeChannel)
     assert_type(output.shader, micn.VolumeBranch)
+    gradient: ColormapLike = [(0., "blue"), (.25, "white"), (1., "red")]
+    output.shader.colormap = gradient
+    assert_type(output.shader.colormap, Colormap)
+    micn.VolumeShader(colormap=["blue", "white"])
+    stops: dict[float, ColorLike] = {0.: "red", 1.: "black"}
+    micn.MeshShader(colormap=stops)
+    micn.Dataset(image, axes_order="czyx", colormap=[stops, ["black", "cyan"]],
+                 contrast_limits=[[(0., 0.), (.5, .2), (1., 1.)], (0., .9)])
+    micn.Dataset(image, axes_order="czyx", colormap=Colormap(gradient))
     assert_type(ds.surface.channels["DNA"].shader, micn.MeshBranch)
     assert_type(ds.surface.channels["DNA"].shader.emission, bool)
     assert_type(ds.labelmask.channels["Labels"], micn.MeshChannel)
