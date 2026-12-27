@@ -108,7 +108,7 @@ def test_channel_sequences_and_shared_settings():
 
 
 @pytest.mark.parametrize("name", [
-    "volume", "surface", "labelmask", "emission", "opacity", "colormap", "contrast_limits",
+    "volume", "surface", "iso_threshold", "labelmask", "emission", "opacity", "colormap", "contrast_limits",
 ])
 def test_channel_list_requires_exact_length(name):
     for count in (0, 1, 3):

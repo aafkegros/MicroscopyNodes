@@ -62,8 +62,8 @@ def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_m
         defaults = BranchDefaults(ch.identifier, ch.slot, label_count=metadata["max"])
         entry = obj._add_channel(viz.name, socket, viz.mesh_shader, defaults)
     elif obj.local_name == "surface":
-        mesher = geometry.grid_to_mesh(FloatSocketGrid(socket), identifier=ch.identifier,
-                                       threshold=metadata["threshold"])
+        threshold = metadata["threshold"] if viz.iso_threshold is None else viz.iso_threshold
+        mesher = geometry.grid_to_mesh(FloatSocketGrid(socket), identifier=ch.identifier, threshold=threshold)
         entry = obj._add_channel(viz.name, mesher.o.mesh.socket, viz.mesh_shader,
                                  BranchDefaults(ch.identifier, ch.slot))
         entry.expose_input("Threshold", mesher.i.threshold, min_value=0., max_value=1.001)
@@ -78,6 +78,10 @@ def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_m
 
 def update_default_channel(obj: "MultiChannelObject", entry, ch, viz):
     """Refresh existing controls without reconstructing the geometry or shader path."""
+    if obj.local_name == "surface" and viz.iso_threshold is not None:
+        control = entry.inputs.get("Threshold")
+        if control is not None:
+            control.value = viz.iso_threshold
     if not entry._branch:
         return
     branch = entry.shader

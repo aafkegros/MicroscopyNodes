@@ -63,7 +63,9 @@ class Dataset:
     File resolution defaults to dynamic in RAM and the last level for file caches.
     Array pixel sizes use XYZ order. Supply `axes_order` for ambiguous arrays.
     Volume, surface and labelmask are independent. For a surface alone, set
-    `surface=True, volume=False`. Label masks require a file cache such as
+    `surface=True, volume=False`. Set `iso_threshold` to a normalized isovalue
+    or leave it at `None` for automatic surface extraction. The threshold
+    does not enable surfaces by itself. Label masks require a file cache such as
     `cache_option="TEMPORARY"`. Visualization settings accept a scalar or one
     value per channel. `None` preserves the corresponding channel default.
     Lists always require exactly one entry per channel. To share a gradient,
@@ -103,6 +105,7 @@ class Dataset:
         axes_order: str | None = None,
         volume: bool | Sequence[bool | None] | None = None,
         surface: bool | Sequence[bool | None] | None = None,
+        iso_threshold: float | Sequence[float | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
@@ -118,6 +121,7 @@ class Dataset:
         cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
         volume: bool | Sequence[bool | None] | None = None,
         surface: bool | Sequence[bool | None] | None = None,
+        iso_threshold: float | Sequence[float | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
@@ -130,6 +134,7 @@ class Dataset:
         name: str | None = None, channels: Sequence[SourceModel | ChannelModel] | None = None,
         volume: bool | Sequence[bool | None] | None = None,
         surface: bool | Sequence[bool | None] | None = None,
+        iso_threshold: float | Sequence[float | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
@@ -142,7 +147,8 @@ class Dataset:
         if data is not None and channels is not None:
             raise TypeError("Pass either data or channels")
         if data is None or isinstance(data, (DatasetModel, Mapping)):
-            if any(v is not None for v in (volume, surface, labelmask, emission, colormap, contrast_limits, opacity)):
+            settings = (volume, surface, iso_threshold, labelmask, emission, colormap, contrast_limits, opacity)
+            if any(v is not None for v in settings):
                 raise TypeError("Set visualization options on each channel or pass a file or array")
             if channels is not None:
                 model = self._channel_model(channels, name=name, **options)
@@ -155,7 +161,7 @@ class Dataset:
                 model = DatasetModel.model_validate(data)
         else:
             options.update(
-                volume=volume, surface=surface, labelmask=labelmask, emission=emission,
+                volume=volume, surface=surface, iso_threshold=iso_threshold, labelmask=labelmask, emission=emission,
                 colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
             )
             if isinstance(data, (str, PathLike)):

@@ -20,7 +20,7 @@ def specimen() -> np.ndarray:
 model = micn.DatasetModel.from_array(
     specimen(), axes_order="czyx", channel_names=["Nucleus", "Signal"],
     pixel_size=(0.1, 0.1, 0.4), colormap=["cyan", "magma"],
-    surface=[True, None], volume=[False, None],
+    surface=[True, None], iso_threshold=[.5, None], volume=[False, None],
 )
 ds = micn.Dataset(model)
 assert ds.volume.exists and ds.surface.exists

@@ -87,6 +87,7 @@ class ChannelVizModel(BaseModel):
     name: str
     volume: bool
     surface: bool
+    iso_threshold: float | None
     labelmask: bool
     emission: bool
     cmap: Colormap
@@ -99,7 +100,7 @@ class ChannelVizModel(BaseModel):
     def mesh_shader(self) -> MeshShader: ...
     def __init__(
         self, *, ix: int = 0, name: str | None = None, volume: bool = True,
-        surface: bool = False, labelmask: bool = False, emission: bool = True,
+        surface: bool = False, iso_threshold: float | None = None, labelmask: bool = False, emission: bool = True,
         cmap: ColormapLike | Colormap | None = None, surf_resolution: int = 0, contrast_limits: Contrast | None = None,
         opacity: float | None = None,
     ) -> None: ...
@@ -150,6 +151,7 @@ class DatasetModel(BaseModel):
         axes_order: str | None = None,
         volume: bool | Sequence[bool | None] | None = None,
         surface: bool | Sequence[bool | None] | None = None,
+        iso_threshold: float | Sequence[float | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
@@ -168,6 +170,7 @@ class DatasetModel(BaseModel):
         cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
         volume: bool | Sequence[bool | None] | None = None,
         surface: bool | Sequence[bool | None] | None = None,
+        iso_threshold: float | Sequence[float | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,

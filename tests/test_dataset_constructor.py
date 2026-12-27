@@ -29,6 +29,26 @@ def test_array_settings(source):
     assert ds.holder.dataset_intermediate_bbox[2] == pytest.approx([4., 8., 12.])
 
 
+def test_surface_thresholds(source):
+    data = np.arange(1024, dtype="f4").reshape(2, 8, 8, 8)
+    ds = micn.Dataset(data, axes_order="czyx", surface=True, iso_threshold=[.73, None],
+                      contrast_limits=(.2, .8))
+    first, second = ds.surface.channels.values()
+    assert first.inputs["Threshold"].value == pytest.approx(.73)
+    assert second.inputs["Threshold"].value != pytest.approx(.73)
+    for channel in ds.volume.channels.values():
+        assert channel.shader.contrast_limits == pytest.approx((.2, .8))
+    model = micn.DatasetModel.from_array(data, axes_order="czyx", iso_threshold=.45)
+    assert all(ch.viz.iso_threshold == .45 and not ch.viz.surface for ch in model.channels)
+
+
+@pytest.mark.parametrize("iso_threshold", [-.01, 1.1, np.nan, np.inf])
+def test_invalid_surface_threshold(source, iso_threshold):
+    with pytest.raises(ValidationError, match="iso_threshold"):
+        micn.Dataset(source, surface=True, iso_threshold=iso_threshold)
+    assert not bpy.context.scene.objects
+
+
 def test_independent_representations(source):
     data = np.ones((3, 5, 5, 5), dtype="f4")
     ds = micn.Dataset(

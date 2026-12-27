@@ -34,13 +34,13 @@ if TYPE_CHECKING:
     assert_type(micn.add_labels(image.astype("uint16"), channel_axis=0, emission=False), micn.Dataset)
     assert_type(micn.Dataset(
         image, axes_order="czyx", colormap=["cyan", None], emission=[False, None],
-        volume=[None, False], surface=[False, True], opacity=[None, .5],
+        volume=[None, False], surface=[False, True], iso_threshold=[None, .4], opacity=[None, .5],
         contrast_limits=[(0., 1.), None],
     ), micn.Dataset)
     assert_type(micn.DatasetModel.from_array(
         image, axes_order="czyx", labelmask=[None, True], cache_option="TEMPORARY",
     ), micn.DatasetModel)
-    recipe = micn.DatasetModel.from_file("example.zarr", volume=False, surface=True)
+    recipe = micn.DatasetModel.from_file("example.zarr", volume=False, surface=True, iso_threshold=.5)
     assert_type(micn.Dataset(recipe), micn.Dataset)
     assert_type(micn.Dataset(channels=recipe.channels, name="Cells"), micn.Dataset)
     micn.Dataset("example.zarr", "Cells")  # type: ignore[call-overload]

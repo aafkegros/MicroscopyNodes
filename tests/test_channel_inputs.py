@@ -67,6 +67,30 @@ def test_include_drives_ram_and_survives_reload(sources):
     assert channel.included and stream.channels[0].enabled
 
 
+def test_surface_threshold_updates(sources):
+    model = micn.DatasetModel.from_file(sources[0], surface=True, iso_threshold=.37)
+    ds = micn.Dataset(model)
+    channel, = ds.surface.channels.values()
+    control = channel.inputs["Threshold"]
+    assert control.value == pytest.approx(.37)
+    identifier = control.identifier
+    control.value = .61
+    model.channels[0].viz.iso_threshold = None
+    ds.update(model, update_data=False)
+    assert control.value == pytest.approx(.61)
+
+    model.channels[0].viz.iso_threshold = 0.
+    ds.update(model, update_settings=False)
+    assert control.value == pytest.approx(.61)
+    ds.update(model, update_data=False)
+    attached = micn.Dataset.from_holder(ds.holder.object)
+    restored = attached.surface.channels[channel.name].inputs["Threshold"]
+    assert restored.identifier == identifier and restored.value == 0.
+    channel.remove_input("Threshold")
+    ds.update(model, update_data=False)
+    assert "Threshold" not in channel.inputs
+
+
 def test_default_thresholds_keep_identifiers(sources, tmp_path):
     model = micn.DatasetModel(channels=[micn.SourceModel.from_file(path, name=path.stem) for path in sources],
                               cache_option="PATH", cache_path=str(tmp_path))

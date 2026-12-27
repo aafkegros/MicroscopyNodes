@@ -401,6 +401,11 @@ class ChannelVizModel(BaseModel):
     name: str = Field(description="Name of the channel in the Blender bundle.", default_factory=lambda data: f"Channel {data['ix']}")
     volume: bool = Field(default=True, description="Create a volume channel.")
     surface: bool = Field(default=False, description="Extract a surface from the scalar grid.")
+    iso_threshold: float | None = Field(
+        default=None, ge=0., le=1.001, allow_inf_nan=False,
+        description="Surface isovalue in normalized grid units. None uses the automatic value on creation "
+                    "and preserves the Blender modifier value on updates.",
+    )
     labelmask: bool = Field(default=False, description="Import integer labels as meshes.")
     emission: bool = Field(default=True, description="Enable emission on the default shader.")
     cmap: Colormap = Field(description="Color palette for this channel. Defaults to a color based on its position.", default_factory=lambda data: default_colormap(data["ix"]))
@@ -599,6 +604,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         axes_order: str | None = None,
         volume: bool | Sequence[bool | None] | None = None,
         surface: bool | Sequence[bool | None] | None = None,
+        iso_threshold: float | Sequence[float | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
@@ -611,7 +617,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         sampling. File caches default to the last available static option.
         Set volume, surface and labelmask independently. Each visualization setting
         accepts a single value or one per channel. `None` keeps the GUI default.
-        Label masks require file storage.
+        `iso_threshold` sets the normalized isovalue for enabled surfaces. Label masks require file storage.
         """
         from .api.adapters import apply_visualization_settings
         from .file_to_array.options import from_file
@@ -620,7 +626,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         model = from_file(path, addon_preferences(), resolution=resolution, cache_option=cache_option,
                           cache_path=cache_path, axes_order=axes_order)
         apply_visualization_settings(
-            model, volume=volume, surface=surface, labelmask=labelmask, emission=emission,
+            model, volume=volume, surface=surface, iso_threshold=iso_threshold, labelmask=labelmask, emission=emission,
             colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
         )
         return model
@@ -649,6 +655,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
         volume: bool | Sequence[bool | None] | None = None,
         surface: bool | Sequence[bool | None] | None = None,
+        iso_threshold: float | Sequence[float | None] | None = None,
         labelmask: bool | Sequence[bool | None] | None = None,
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
@@ -661,7 +668,8 @@ class DatasetModel(_Dataset[ChannelModel]):
         reopenable source and may provide partial labels from their metadata.
         Pass one visualization value or a sequence in channel order. `None` keeps
         the channel default. Use a tuple for a shared contrast range or a list of
-        exactly one range or curve per channel.
+        exactly one range or curve per channel. `iso_threshold` sets the normalized
+        isovalue for enabled surfaces.
         For label masks choose file storage, e.g. `cache_option="TEMPORARY"`.
         """
         from .api.adapters import apply_visualization_settings
@@ -679,7 +687,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         if source is None:
             model.apply_viz_defaults([])
         apply_visualization_settings(
-            model, volume=volume, surface=surface, labelmask=labelmask, emission=emission,
+            model, volume=volume, surface=surface, iso_threshold=iso_threshold, labelmask=labelmask, emission=emission,
             colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
         )
         return model

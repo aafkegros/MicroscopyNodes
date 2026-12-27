@@ -47,6 +47,7 @@ def apply_visualization_settings(
     model: DatasetModel, *,
     volume: bool | Sequence[bool | None] | None = None,
     surface: bool | Sequence[bool | None] | None = None,
+    iso_threshold: float | Sequence[float | None] | None = None,
     labelmask: bool | Sequence[bool | None] | None = None,
     emission: bool | Sequence[bool | None] | None = None,
     colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
@@ -54,8 +55,10 @@ def apply_visualization_settings(
     opacity: float | Sequence[float | None] | None = None,
 ) -> None:
     """Override only explicit values after resolving reader and channel defaults."""
-    settings = dict(volume=volume, surface=surface, labelmask=labelmask, emission=emission,
-                    colormap=colormap, contrast_limits=contrast_limits, opacity=opacity)
+    settings = dict(
+        volume=volume, surface=surface, iso_threshold=iso_threshold, labelmask=labelmask,
+        emission=emission, colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
+    )
     count = len(model.channels)
     overrides = {
         ("cmap" if name == "colormap" else name): channel_values(value, count, name)
