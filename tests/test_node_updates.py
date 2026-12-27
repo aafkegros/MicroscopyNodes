@@ -18,7 +18,7 @@ def shared(sources, storage):
     model = micn.DatasetModel.from_file(sources[0], cache_option=storage, cache_path=sources[0].parent)
     model.channels[0].viz.surface = True
     model.channels[0].viz.name = "DNA"
-    return micn.load(model)
+    return micn.Dataset(model)
 
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])

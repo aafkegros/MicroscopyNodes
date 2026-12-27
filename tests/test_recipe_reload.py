@@ -11,7 +11,7 @@ from .test_dataset_state import sources
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
 def test_script_before_and_after_recipe(sources, storage):
-    ds = micn.Dataset("Mixed", cache_option=storage, cache_path=sources[0].parent)
+    ds = micn.Dataset(name="Mixed", cache_option=storage, cache_path=sources[0].parent)
     with ds.volume() as volume:
         first = volume.import_grid(sources[1], name="Independent")
         output = volume.add_channel("Signal", grid=first.o.grid)
@@ -68,7 +68,7 @@ def test_gui_reload_preserves_scripted_array(sources):
 
 @pytest.mark.parametrize("destination", ["PATH", "IN_RAM"])
 def test_reopen_or_export_independent_ram_file(sources, destination, tmp_path):
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     with ds.volume("Custom") as obj:
         raw = obj.import_grid(sources[1], name="Extra")
         obj.add_channel("Output", grid=raw.o.grid)
@@ -118,7 +118,7 @@ def test_reload_cannot_overwrite_a_new_binding(sources):
     from microscopynodes.blender_state import import_pipeline
 
     model = micn.DatasetModel.from_file(sources[0])
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     with ds.volume() as volume:
         extra = volume.import_grid(sources[1], name="Independent")
     holder = ds.holder.object
@@ -137,7 +137,7 @@ def test_reload_cannot_overwrite_a_new_binding(sources):
 def test_retry_leaves_disabled_recipe_alone(sources):
     model = micn.DatasetModel.from_file(sources[0], cache_option="IN_RAM")
     model.channels[0].viz.surface = True
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     original = next(iter(ds.volume.sources.values())).node
     model.channels[0].viz.volume = False
     ds.update(model)
@@ -153,7 +153,7 @@ def test_reload_requires_live_bundle_association(sources, monkeypatch):
     from microscopynodes.blender_objects import recipes
 
     model = micn.DatasetModel.from_file(sources[0], cache_option="IN_RAM")
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     node = next(iter(ds.volume.sources.values())).node
     bundle = ds.volume.node_tree.nodes["Channel Bundle"]
     reader = streams.stream_for_holder(ds.holder.object)
@@ -175,7 +175,7 @@ def test_reload_requires_live_bundle_association(sources, monkeypatch):
 
 def test_reload_resolves_legacy_bundle_name(sources):
     model = micn.DatasetModel.from_file(sources[0], cache_option="IN_RAM")
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     node = next(iter(ds.volume.sources.values())).node
     bundle = ds.volume.node_tree.nodes["Channel Bundle"]
     bundle["channel_ch_id0"] = bundle.bundle_items[0].name

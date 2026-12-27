@@ -20,7 +20,7 @@ def paired_view(image, monkeypatch):
     model = micn.DatasetModel.from_file(image, resolution=0)
     model.channels = model.channels[:1]
     model.channels[0].viz.surface = model.channels[0].viz.volume = True
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     volume = next(iter(ds.volume.sources.values()))
     surface = next(iter(ds.surface.sources.values()))
     reader = streams.stream_for_holder(ds.holder.object)
@@ -119,7 +119,7 @@ def test_first_signal_normalization_survives_view_changes(image, monkeypatch):
     model = micn.DatasetModel.from_array(da.from_array(data, chunks=(1, 3, 4, 8)),
                                          axes_order="tzyx", channel_names=["DNA"])
     model.channels[0].viz.surface = True
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     reader = streams.stream_for_holder(ds.holder.object)
     volume = ds.volume.sources["DNA"]
     surface = ds.surface.sources["DNA"]

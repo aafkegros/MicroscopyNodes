@@ -19,7 +19,7 @@ def load_one(path, channel=0):
     model.channels = [model.channels[channel]]
     model.channels[0].viz.volume = True
     model.channels[0].viz.surface = model.channels[0].viz.labelmask = False
-    return streams.stream_for_holder(micn.load(model).holder.object)
+    return streams.stream_for_holder(micn.Dataset(model).holder.object)
 
 
 def request(stream, x):

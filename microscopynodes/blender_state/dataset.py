@@ -1,8 +1,12 @@
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from functools import cached_property
 
+from os import PathLike
+from typing import Any, Literal, overload
+
 import bpy
+from pydantic_core import core_schema
 
 from ..blender_objects import recipes
 from ..blender_objects.channels import MeshChannel, VolumeChannel
@@ -11,7 +15,10 @@ from ..blender_objects.holder import Holder
 from ..blender_objects.multichannel import MultiChannelObject, local_name, modifier_name
 from ..blender_objects.axes import Axes
 from ..blender_objects.slice_cube import SliceCubeObject
-from ..data_model import DatasetModel, CacheOption, ChannelModel, ChannelVizModel, SourceModel, FilePath
+from ..data_model import (
+    Affine, CacheOption, ChannelModel, ChannelVizModel, Contrast, DatasetModel,
+    FilePath, Image, Palette, PerChannel, PixelSize, Resolution, SourceModel,
+)
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
@@ -49,6 +56,17 @@ class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObje
 class Dataset:
     """Wrap the Blender objects belonging to one microscopy holder.
 
+    Pass a path or URL, a NumPy or Dask array, a `DatasetModel` or its mapping.
+    Use `channels=` to combine sources, or omit data to create an empty holder.
+    A positional string is a path. Set the holder name with `name=`.
+    File resolution defaults to dynamic in RAM and the last level for file caches.
+    Array pixel sizes use XYZ order. Supply `axes_order` for ambiguous arrays.
+    Visualization settings accept a scalar or one value per channel. Wrap separate
+    contrast curves in `PerChannel`.
+
+    Pydantic validation of a `Dataset` field imports a configuration into Blender
+    or reuses an existing handle. Use `DatasetModel` for scene-free validation.
+
     Inputs describe an import operation. The holder and its node trees own
     the resulting bindings, including changes made through other handles.
     """
@@ -56,9 +74,104 @@ class Dataset:
     scene: Scene
     holder: Holder
 
-    def __init__(self, name: str = "Microscopy Dataset", *, cache_option: CacheOption = "IN_RAM",
-                 cache_path: FilePath | None = None, dynamic_scale: bool = False) -> None:
-        """Create an empty holder in the current scene. Use load() for a configured model."""
+    @overload
+    def __init__(
+        self, *, name: str | None = None, cache_option: CacheOption = "IN_RAM",
+        cache_path: FilePath | None = None, dynamic_scale: bool = False,
+    ) -> None: ...
+
+    @overload
+    def __init__(self, data: DatasetModel | Mapping[str, Any]) -> None: ...
+
+    @overload
+    def __init__(
+        self, *, channels: Sequence[SourceModel | ChannelModel], name: str | None = None,
+        cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
+        dynamic_scale: bool = False, slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER",
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self, data: FilePath, *, name: str | None = None, resolution: Resolution | None = None,
+        cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
+        axes_order: str | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
+        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self, data: Image, *, name: str | None = None, axes_order: str | None = None,
+        pixel_size: PixelSize | None = None, affine: Affine | None = None,
+        unit: str | float = "µm", channel_names: Sequence[str] = (),
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
+        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+    ) -> None: ...
+
+    def __init__(
+        self, data: FilePath | Image | DatasetModel | Mapping[str, Any] | None = None, *,
+        name: str | None = None, channels: Sequence[SourceModel | ChannelModel] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
+        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+        **options: Any,
+    ) -> None:
+        from ..api.adapters import apply_image_settings
+        from .import_pipeline import build_request, run_import
+
+        if data is not None and channels is not None:
+            raise TypeError("Pass either data or channels")
+        has_settings = any(v is not None for v in (colormap, contrast_limits, opacity, emission))
+        if data is None or isinstance(data, (DatasetModel, Mapping)):
+            if has_settings:
+                raise TypeError("Set visualization options on each channel or pass a file or array")
+            if channels is not None:
+                model = self._channel_model(channels, name=name, **options)
+            elif data is None:
+                self._create_empty(name=name or "Microscopy Dataset", **options)
+                return
+            else:
+                if options or name is not None:
+                    raise TypeError("Set import options on the supplied DatasetModel")
+                model = DatasetModel.model_validate(data)
+        else:
+            if isinstance(data, (str, PathLike)):
+                model = DatasetModel.from_file(data, **options)
+                if name is not None:
+                    model.name = name
+            elif isinstance(data, Image):
+                model = DatasetModel.from_array(data, name=name, **options)
+            else:
+                raise TypeError("Expected a file path, array or dataset configuration")
+            if has_settings:
+                apply_image_settings(model, colormap, contrast_limits, opacity, emission)
+
+        loaded = run_import(build_request(model))
+        assert loaded is not None  # New imports always request data and settings.
+        self.scene, self.holder = loaded.scene, loaded.holder
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source_type: Any, handler: Any) -> core_schema.CoreSchema:
+        return core_schema.union_schema([
+            core_schema.is_instance_schema(cls),
+            core_schema.no_info_after_validator_function(cls, handler.generate_schema(DatasetModel)),
+        ], mode="left_to_right")
+
+    @staticmethod
+    def _channel_model(
+        channels: Sequence[SourceModel | ChannelModel], *, name: str | None,
+        cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
+        dynamic_scale: bool = False, slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER",
+    ) -> DatasetModel:
+        return DatasetModel.model_validate(dict(
+            channels=channels, name=name, cache_option=cache_option, cache_path=str(cache_path or ""),
+            dynamic_scale=dynamic_scale, slice_cube_mode=slice_cube_mode,
+        ))
+
+    def _create_empty(self, *, name: str, cache_option: CacheOption = "IN_RAM",
+                      cache_path: FilePath | None = None, dynamic_scale: bool = False) -> None:
         from .import_pipeline import _preserve_selection
 
         if dynamic_scale and cache_option != "IN_RAM":

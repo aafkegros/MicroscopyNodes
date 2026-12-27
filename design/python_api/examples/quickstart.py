@@ -16,7 +16,7 @@ def specimen() -> np.ndarray:
 
 
 image = specimen()
-ds = micn.add_image(image[1])
+ds = micn.Dataset(image[1])
 labels = micn.add_labels(image[0].astype("uint16"))
 
 # Build a volume directly and keep the dataset for later edits.
@@ -38,11 +38,11 @@ overlay.holder.object.location.x += spacing
 
 # Choose one of these equivalent file workflows for your own data.
 def convenient(path: str) -> micn.Dataset:
-    return micn.open(path)
+    return micn.Dataset(path)
 
 
 def native(path: str) -> micn.Dataset:
     model = micn.DatasetModel.from_file(path)
     for name, source in model.sources.items():
         print(name, source.source_axes_order)
-    return micn.load(model)
+    return micn.Dataset(model)

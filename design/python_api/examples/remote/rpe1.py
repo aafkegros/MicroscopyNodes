@@ -5,5 +5,5 @@ import bl_ext.blender_org.microscopynodes as micn
 # import microscopynodes as micn
 
 URL = "https://s3.embl.de/microscopynodes/RPE1_4x.zarr"
-ds = micn.open(URL, resolution="dynamic")
+ds = micn.Dataset(URL, resolution="dynamic")
 print(list(ds.volume.channels))

@@ -6,7 +6,7 @@ import bl_ext.blender_org.microscopynodes as micn
 
 URL = "https://s3.embl.de/microscopynodes/FIBSEM_dino_masks.zarr"
 model = micn.DatasetModel.from_file(URL)
-ds = micn.Dataset("Dino nucleus")
+ds = micn.Dataset(name="Dino nucleus")
 with ds.volume() as volume:
     em = volume.import_grid(model.sources["Data"])
     nucleus = volume.import_grid(model.sources["Nucleus"])

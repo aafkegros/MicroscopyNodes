@@ -12,7 +12,7 @@ radius = np.sqrt(x**2 + y**2 + z**2)
 dna = np.exp(-(radius / 10)**2).astype("float32")
 membrane = np.exp(-((radius - 14) / 1.5)**2).astype("float32")
 
-ds = micn.Dataset("Cell")
+ds = micn.Dataset(name="Cell")
 with ds.volume("Fluorescence") as fluorescence:
     nucleus = fluorescence.import_grid(dna, name="DNA")
     signal = fluorescence.add_channel("Signal", grid=nucleus.o.grid)

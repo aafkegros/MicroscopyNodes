@@ -11,7 +11,7 @@ from .test_dataset_state import sources
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
 def test_empty_and_mask(sources, storage):
-    with micn.Dataset("Overlay", cache_option=storage, cache_path=sources[0].parent).volume() as volume:
+    with micn.Dataset(name="Overlay", cache_option=storage, cache_path=sources[0].parent).volume() as volume:
         ds = volume.dataset
         assert ds.volume.exists and not ds.surface.exists and not ds.labelmask.exists
         assert "_MiN_dataset_intermediate_bbox" not in ds.holder.object
@@ -102,7 +102,7 @@ def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch
 def test_changed_target_cancels_staged_editor_read(sources, monkeypatch):
     from microscopynodes.blender_state import import_pipeline
 
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     holder = ds.holder.object
     previous = streams.stream_for_holder(holder)
     original = list(ds.volume.sources)
@@ -155,7 +155,7 @@ def test_lazy_projection(sources):
 
 
 def test_failed_edit_keeps_blender_changes_and_closes_editor(sources):
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     attached = micn.Dataset.from_holder(ds.holder.object)
     entry = next(iter(ds.volume.channels.values()))
     with pytest.raises(ValueError, match="needs a name"):
@@ -180,7 +180,7 @@ def test_failed_edit_keeps_blender_changes_and_closes_editor(sources):
 
 def test_live_ram_imports(sources):
     model = micn.DatasetModel.from_file(sources[0])
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     obj = ds.volume
     tree = obj.node_tree
     node = next(iter(obj.sources.values())).node
@@ -211,7 +211,7 @@ def test_live_ram_imports(sources):
 
 def test_keyframed_include_and_slice_anchor(sources):
     model = micn.DatasetModel.from_file(sources[0])
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     entry = next(iter(ds.volume.channels.values()))
     node = entry.import_node.node
     include = entry.inputs["Include"]
@@ -240,8 +240,8 @@ def test_keyframed_include_and_slice_anchor(sources):
 
 
 def test_reopen_and_cycle(sources, tmp_path):
-    ds = micn.open(sources[0], cache_option="PATH", cache_path=tmp_path)
-    other = micn.Dataset("Other")
+    ds = micn.Dataset(sources[0], cache_option="PATH", cache_path=tmp_path)
+    other = micn.Dataset(name="Other")
     with other.volume() as volume:
         derived = volume.add_channel("Read", grid=volume.read_grid(next(iter(ds.volume.channels.values()))))
     with pytest.raises(ValueError, match="cycle"):
@@ -262,7 +262,7 @@ def test_reopen_and_cycle(sources, tmp_path):
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
 def test_independent_grid_imports(sources, storage):
-    ds = micn.Dataset("Separate", cache_option=storage, cache_path=sources[0].parent)
+    ds = micn.Dataset(name="Separate", cache_option=storage, cache_path=sources[0].parent)
     first = micn.SourceModel.from_file(sources[0], name="DNA")
     assert not ds.volume.exists and not streams.stream_for_holder(ds.holder.object)
     with ds.volume() as volume:
@@ -286,7 +286,7 @@ def test_independent_grid_imports(sources, storage):
 def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
     from microscopynodes.blender_state import import_pipeline
 
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     original = next(iter(ds.volume.channels.values()))
     stream = streams.stream_for_holder(ds.holder.object)
     tree = ds.volume.node_tree
@@ -323,7 +323,7 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
 
 
 def test_live_surface_dependency_keeps_hidden_volume(sources):
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     channel = next(iter(ds.volume.channels.values()))
     with ds.surface() as surface:
         grid = surface.read_grid(channel)
@@ -386,7 +386,7 @@ def test_representation_identity(sources, kind):
 def test_custom_mesh_in_label_tree_survives_default_updates(sources, extra_import):
     model = micn.DatasetModel.from_file(sources[0])
     # Loading the default first reserves the only slot in this reload model.
-    ds = micn.load(model) if extra_import else micn.Dataset()
+    ds = micn.Dataset(model) if extra_import else micn.Dataset()
     with ds.labelmask() as meshes:
         raw = meshes.import_grid(model.channels[0].source)
         path = g.GridToMesh(grid=raw.o.grid, threshold=.47)

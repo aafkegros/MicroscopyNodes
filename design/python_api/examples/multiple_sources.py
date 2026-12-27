@@ -18,7 +18,7 @@ def specimen() -> np.ndarray:
 
 
 mask_data, signal_data = specimen()
-ds = micn.Dataset("Overlay")
+ds = micn.Dataset(name="Overlay")
 
 with ds.volume() as volume:
     nucleus = volume.import_grid(mask_data, name="Nucleus", scale=(0.4, 0.1, 0.1))

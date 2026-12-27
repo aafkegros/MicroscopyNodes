@@ -54,7 +54,7 @@ def external_matrix(monkeypatch, obj, group):
 @pytest.mark.parametrize("labels", [False, True])
 def test_local_affine_and_legacy_reload(sources, monkeypatch, labels):
     model = model_for(labels)
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     obj = ds.labelmask if labels else ds.volume
     group = ImportMicroscopyMeshes if labels else ImportMicroscopyVolume
     source = obj.sources["DNA"]
@@ -93,7 +93,7 @@ def test_local_affine_and_legacy_reload(sources, monkeypatch, labels):
 
 
 def test_shared_legacy_helper_and_unrelated_link(sources, monkeypatch):
-    ds = micn.load(model_for())
+    ds = micn.Dataset(model_for())
     helper = external_matrix(monkeypatch, ds.volume, ImportMicroscopyVolume)
     tree = ds.volume.node_tree
     original = ds.volume.sources["DNA"].node
@@ -114,7 +114,7 @@ def test_shared_legacy_helper_and_unrelated_link(sources, monkeypatch):
 @pytest.mark.parametrize("control", ["keyframe", "driver", "custom"])
 def test_protected_legacy_transform(sources, monkeypatch, control):
     model = model_for()
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     helper = external_matrix(monkeypatch, ds.volume, ImportMicroscopyVolume)
     source = ds.volume.sources["DNA"]
     socket = helper.inputs[12]
@@ -137,7 +137,7 @@ def test_protected_legacy_transform(sources, monkeypatch, control):
 
 
 def test_instance_values_survive_history_and_save(sources, tmp_path):
-    ds = micn.open(sources[0], cache_option="PATH", cache_path=tmp_path)
+    ds = micn.Dataset(sources[0], cache_option="PATH", cache_path=tmp_path)
     name = ds.holder.object.name
     with ds.volume() as volume:
         second = volume.import_grid(sources[0], name="Copy")
@@ -176,7 +176,7 @@ def test_legacy_and_panel_placement_after_origin_shift(sources, monkeypatch):
     model = model_for()
     model.channels[0].source.affine[0][3] = 15.
     model.channels[0].viz.surface = True
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     raw = ds.volume.sources["DNA"]
     sibling = ds.surface.sources["DNA"]
 

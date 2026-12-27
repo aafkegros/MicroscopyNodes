@@ -32,8 +32,7 @@ def mixed(sources, storage="PATH"):
     channels = [min.SourceModel.from_file(path, name=path.stem) for path in sources]
     channels[1].affine[0][3] = 2.25
     channels[0] = min.ChannelModel(source=channels[0], viz=min.ChannelVizModel(surface=True))
-    return min.load(min.DatasetModel(channels=channels, cache_option=storage,
-                                     cache_path=str(sources[0].parent)))
+    return min.Dataset(channels=channels, cache_option=storage, cache_path=sources[0].parent)
 
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
@@ -208,7 +207,7 @@ def test_legacy_recovery_is_read_only(sources):
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
 def test_batch_from_empty_and_attached_handles(sources, storage):
-    ds = min.Dataset("Batch", cache_option=storage, cache_path=sources[0].parent)
+    ds = min.Dataset(name="Batch", cache_option=storage, cache_path=sources[0].parent)
     attached = min.Dataset.from_holder(ds.holder.object)
     live = attached.volume.sources
     assert not live
@@ -248,7 +247,7 @@ def test_append_preserves_edited_timing(sources):
     from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
     from microscopynodes.handle_blender_structs.keyframe_handling import REQUESTED_PATH
 
-    ds = min.open(sources[0])
+    ds = min.Dataset(sources[0])
     holder = ds.holder.object
     bag = animdata_get_channelbag_for_assigned_slot(holder.animation_data)
     curve = bag.fcurves.find(REQUESTED_PATH)
@@ -279,7 +278,7 @@ def test_live_sources_include_pending_imports(sources, monkeypatch):
 
 
 def test_append_requires_existing_ram_reader(sources):
-    ds = min.open(sources[0])
+    ds = min.Dataset(sources[0])
     streams.stop_streams()
     attached = min.Dataset.from_holder(ds.holder.object)
     before = list(attached.volume.sources)

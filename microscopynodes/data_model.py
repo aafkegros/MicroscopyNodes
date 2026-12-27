@@ -590,7 +590,12 @@ class ImportBatch(_Dataset[SourceImport]):
 
 
 class DatasetModel(_Dataset[ChannelModel]):
-    """Editable import configuration. Loading it creates the Blender objects."""
+    """Editable import configuration. Pass it to `Dataset(model)` to create Blender objects.
+
+    Validate a mapping with `model_validate` or JSON with `model_validate_json` before
+    importing. File-backed recipes can be saved with `model_dump_json`. In-memory
+    arrays are private runtime data and are omitted from serialized configurations.
+    """
 
     @classmethod
     def from_file(
@@ -617,14 +622,9 @@ class DatasetModel(_Dataset[ChannelModel]):
     @field_validator("channels", mode="before")
     @classmethod
     def _default_channels(cls, channels):
-        result = []
-        for i, ch in enumerate(channels):
-            if isinstance(ch, SourceModel):
-                ch = ChannelModel(source=ch)
-            if isinstance(ch, ChannelModel) and "ix" not in ch.viz.model_fields_set:
-                ch = ch.model_copy(update={"viz": ch.viz._for_channel(i, ch.source.name)})
-            result.append(ch)
-        return result
+        if not isinstance(channels, Sequence):
+            return channels
+        return [ChannelModel(source=ch) if isinstance(ch, SourceModel) else ch for ch in channels]
 
     slice_cube_mode: Literal["GEOMETRY", "SHADER"] = Field(default="SHADER", description="Apply slicing in geometry or in the shader.")
 
@@ -714,9 +714,13 @@ class DatasetModel(_Dataset[ChannelModel]):
             used.add(channel.name)
 
     @field_validator("channels")
-    def _deduplicate_channel_names(cls, channels: list[ChannelModel]) -> list[ChannelModel]:
+    def _resolve_channels(cls, channels: list[ChannelModel]) -> list[ChannelModel]:
+        # Resolve defaults after parsing so dictionaries and Python models behave alike.
         used: set[str] = set()
         for i, ch in enumerate(channels):
+            if "ix" not in ch.viz.model_fields_set:
+                ch = ch.model_copy(update={"viz": ch.viz._for_channel(i, ch.source.name)})
+                channels[i] = ch
             name = unique_channel_name(ch.name, used)
             if name != ch.name:
                 # The same SourceModel may be supplied more than once.

@@ -64,7 +64,7 @@ def test_source_array(sources):
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
 def test_inline_sources(sources, storage):
-    ds = micn.Dataset("Mixed", cache_option=storage, cache_path=sources[0].parent)
+    ds = micn.Dataset(name="Mixed", cache_option=storage, cache_path=sources[0].parent)
     image = np.arange(512, dtype="f4").reshape(8, 8, 8)
     with ds.volume() as volume:
         filtered = volume.import_grid(image, name="Filtered")

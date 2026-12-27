@@ -38,7 +38,7 @@ def test_surface_from_live_grid_keeps_downstream_links(sources):
 
 
 def test_branch_build_and_bind_are_independent(sources):
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     attached = micn.Dataset.from_holder(ds.holder.object)
     tree = ds.volume.material.node_tree
     add = tree.nodes["Add Shaders"]
@@ -82,7 +82,7 @@ def test_label_mask_slicing_keeps_object_colors(sources):
     labels[2:6, 2:6, 2:6] = 1
     model = micn.DatasetModel.from_labels(labels, channel_names=["Objects"])
     model.slice_cube_mode = "GEOMETRY"
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     channel = ds.labelmask.channels["Objects"]
     tree = ds.labelmask.node_tree
     anchor = tree.nodes[f"SLICE_OUTPUT_{channel.import_node.node['_MiN_source_id']}"]

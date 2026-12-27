@@ -40,7 +40,7 @@ def test_open_ram(source, resolution, monkeypatch):
         scene.import_scale = "MICROMETER_SCALE"
     monkeypatch.setattr("microscopynodes.blender_state.in_memory.read_source_options",
                         lambda *args, **kw: pytest.fail("Rediscovered file levels"))
-    ds = min.open(source, resolution=resolution)
+    ds = min.Dataset(source, resolution=resolution)
     assert isinstance(ds, min.Dataset)
     assert ds.scene.scene == scene.scene
     assert ds.axes.object and ds.slicecube.object
@@ -86,7 +86,7 @@ def test_cache_locations(source, tmp_path, storage, monkeypatch):
     elif storage == "WITH_PROJECT":
         original = bpy.path.abspath
         monkeypatch.setattr(bpy.path, "abspath", lambda path, **kw: str(root) if path == "//" else original(path, **kw))
-    ds = min.open(source, cache_option=storage, cache_path=root if storage == "PATH" else None)
+    ds = min.Dataset(source, cache_option=storage, cache_path=root if storage == "PATH" else None)
     assert ds.holder.object["_MiN_scale"] != "DYNAMIC"
     inputs = next(iter(ds.volume.sources.values())).node.inputs
     assert Path(inputs["cache_dir"].default_value) == root
@@ -97,11 +97,11 @@ def test_cache_locations(source, tmp_path, storage, monkeypatch):
 def test_invalid_options(source):
     for index in (-1, 2, True):
         with pytest.raises(ValueError, match="resolution"):
-            min.open(source, resolution=index)
+            min.Dataset(source, resolution=index)
     with pytest.raises(ValueError, match="IN_RAM"):
-        min.open(source, resolution="dynamic", cache_option="TEMPORARY")
+        min.Dataset(source, resolution="dynamic", cache_option="TEMPORARY")
     with pytest.raises(ValueError, match="cache"):
-        min.open(source, cache_option="PATH")
+        min.Dataset(source, cache_option="PATH")
     assert not bpy.context.scene.objects
 
 
@@ -122,7 +122,7 @@ def test_script_edits_are_validated_on_load(source):
     channel.viz.cmap = "viridis"
     channel.viz.surface = True
     channel.data.affine[0][3] = 15.0
-    ds = min.load(model)
+    ds = min.Dataset(model)
     prepared = streams.stream_for_holder(ds.holder.object).channels[0].channel
     assert prepared.data.affine[0][3] == 15.0
     assert not hasattr(prepared, "viz")
@@ -135,9 +135,9 @@ def test_script_edits_are_validated_on_load(source):
 
 def test_cache_change_on_reused_model(source, tmp_path):
     model = min.DatasetModel.from_file(source, cache_option="PATH", cache_path=tmp_path / "old")
-    ds = min.load(model)
+    ds = min.Dataset(model)
     model.cache_path = str(tmp_path / "new")
-    second = min.load(model)
+    second = min.Dataset(model)
     for dataset, directory in [(ds, "old"), (second, "new")]:
         inputs = next(iter(dataset.volume.sources.values())).node.inputs
         assert Path(inputs["cache_dir"].default_value) == tmp_path / directory

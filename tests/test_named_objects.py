@@ -90,7 +90,7 @@ def test_named_imports_reserve_slots_and_keep_default_recipes_separate(sources):
 
 def test_named_reopen_and_reload(sources, tmp_path):
     model = micn.DatasetModel.from_file(sources[0], cache_option="PATH", cache_path=tmp_path)
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     with ds.volume("EM") as custom:
         imported = custom.import_grid(model.channels[0].source)
         signal = custom.add_channel("Density", grid=imported.o.grid)
@@ -222,7 +222,7 @@ def test_modifier_keys_are_independent_of_object_and_frame_names(sources):
 
 def test_moving_a_default_recipe_to_a_custom_key(sources):
     model = micn.DatasetModel.from_file(sources[0])
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     original = ds.volume.object
     name = next(iter(ds.volume.channels))
     live = ds.volume.channels

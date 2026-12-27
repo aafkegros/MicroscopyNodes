@@ -283,8 +283,7 @@ def test_dataset_builds_reader_from_model(reload_scene, monkeypatch, scale, expe
     scene.MiN_input_file = ""
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files",
                         lambda model: pytest.fail("RAM model requested file generation"))
-    from microscopynodes import load
-    dataset = load(model)
+    dataset = Dataset(model)
     assert not hasattr(model.channels[0], "generated")
     stream, = _streams
     assert stream.holder == dataset.holder.object

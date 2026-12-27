@@ -51,10 +51,9 @@ def check(directory):
     assert "microscopynodes" not in sys.modules
     for name in micn.api.__all__:
         assert getattr(micn, name) is getattr(micn.api, name)
-    for call, factory in [(micn.open, micn.DatasetModel.from_file),
-                          (micn.add_image, micn.DatasetModel.from_image),
+    for call, factory in [(micn.add_image, micn.DatasetModel.from_image),
                           (micn.add_labels, micn.DatasetModel.from_labels)]:
-        assert list(inspect.signature(call).parameters.values())[:-1] == list(
+        assert list(inspect.signature(call).parameters.values()) == list(
             inspect.signature(factory).parameters.values())
 
     paths = [str(directory / f"{name}.tif") for name in ("mask", "signal")]

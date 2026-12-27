@@ -177,7 +177,7 @@ def test_display_samples(example, tmp_path, storage):
     model = micn.DatasetModel.from_image(data, channel_axis=0, channel_names=["Signed", "R", "G", "B"])
     model.cache_option = storage
     model.cache_path = str(tmp_path)
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     signed_channel, red, green, blue = ds.volume.channels.values()
     signed_channel.shader.contrast_limits = stops
     unit_display_range(signed_channel)

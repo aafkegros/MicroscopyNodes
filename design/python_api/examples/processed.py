@@ -17,7 +17,7 @@ def specimen() -> np.ndarray:
     return np.stack([nucleus, signal]).astype("float32")
 
 
-def raw_and_smoothed(image: np.ndarray) -> np.ndarray:
+def smooth_volume(image: np.ndarray) -> np.ndarray:
     """Process a ZYX volume with 0.4, 0.1, 0.1 µm spacing."""
     if image.ndim != 3:
         raise ValueError("Expected ZYX")
@@ -27,13 +27,17 @@ def raw_and_smoothed(image: np.ndarray) -> np.ndarray:
     else:
         # Average a 5 × 5 neighborhood in each plane without wrapping the edges.
         padded = np.pad(image, ((0, 0), (2, 2), (2, 2)), mode="reflect")
-        windows = np.lib.stride_tricks.sliding_window_view(padded, (5, 5), axis=(1, 2))
-        smooth = windows.mean(axis=(-1, -2))
-    return np.stack([image, smooth]).astype("float32")
+        windows = np.lib.stride_tricks.sliding_window_view(padded, (1, 5, 5))
+        smooth = windows.mean(axis=(-3, -2, -1))
+    return smooth.astype("float32", copy=False)
 
 
 if __name__ == "__main__":
     rng = np.random.default_rng(42)
     raw = rng.poisson(specimen()[1] * 8).astype("float32")
-    ds = micn.add_image(raw_and_smoothed(raw), channel_axis=0, channel_names=["Raw", "Smoothed"],
-                        scale=(.4, .1, .1), colormap=["cyan", "magenta"])
+    smoothed = smooth_volume(raw)
+    spacing = (.1, .1, .4)  # XYZ, in µm
+    ds = micn.Dataset(name="Comparison", channels=[
+        micn.SourceModel.from_array(raw, name="Raw", pixel_size=spacing),
+        micn.SourceModel.from_array(smoothed, name="Smoothed", pixel_size=spacing),
+    ])

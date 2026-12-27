@@ -27,7 +27,13 @@ if TYPE_CHECKING:
     assert_type(surface_path.shader, ShaderSocket)
     ms.set_histogram(ms.draw_histogram([0, 1, 0]), [1, 2, 1])
 
-    ds = micn.open("example.zarr")
+    ds = micn.Dataset("example.zarr", emission=False, resolution="dynamic")
+    image = np.zeros((2, 4, 4, 4))
+    assert_type(micn.Dataset(image, axes_order="czyx", colormap=["cyan", None]), micn.Dataset)
+    recipe = micn.DatasetModel.from_file("example.zarr")
+    assert_type(micn.Dataset(recipe), micn.Dataset)
+    assert_type(micn.Dataset(channels=recipe.channels, name="Cells"), micn.Dataset)
+    micn.Dataset("example.zarr", "Cells")  # type: ignore[call-overload]
 
     ds.scene.import_scale = "MICROMETER_SCALE"
     ds.scene.import_scale = "invalid"  # type: ignore[assignment]
@@ -109,7 +115,7 @@ if TYPE_CHECKING:
 
     output.shader.copy().edit()  # type: ignore[attr-defined]
     micn.add_image(micn.SourceModel.from_file("example.zarr").data, channel_axis="first")  # type: ignore[arg-type]
-    micn.load(ds)  # type: ignore[arg-type]
+    micn.Dataset(ds)  # type: ignore[call-overload]
 
     imported.update_source(source)  # type: ignore[arg-type]
     micn.update_source(imported, source)  # type: ignore[arg-type]

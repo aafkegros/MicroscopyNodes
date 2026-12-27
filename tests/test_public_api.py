@@ -11,7 +11,10 @@ from microscopynodes.nodes.geometry import ImportMicroscopyMeshes, ImportMicrosc
 
 
 def test_scripting_signatures():
-    assert list(signature(micn.Dataset).parameters) == ["name", "cache_option", "cache_path", "dynamic_scale"]
+    check_hints(micn.Dataset.__init__)
+    name = signature(micn.Dataset).parameters["name"]
+    assert name.kind is name.KEYWORD_ONLY
+    assert not hasattr(micn, "load") and not hasattr(micn, "open")
     assert list(signature(micn.Scene).parameters) == ["scene"]
     assert list(signature(micn.MultiChannelObject).parameters) == ["obj"]
     assert list(signature(micn.Dataset.update).parameters) == ["self", "model", "update_data", "update_settings"]
@@ -133,6 +136,9 @@ def test_generated_reference(reference_pages):
     # Ignore syntax highlighting, type links and line wrapping.
     text = " ".join(html.unescape(re.sub(r"<[^>]*>", "", reference)).split())
     compact = text.replace(" ", "")
+    assert "Dataset(data:DatasetModel|Mapping[str,Any])" in compact
+    assert "Dataset(data:FilePath,*," in compact and "Dataset(data:Image,*," in compact
+    assert "Dataset(*,channels:Sequence[SourceModel|ChannelModel]" in compact
     assert "objects:Mapping[str,MultiChannelObject[VolumeChannel]|MultiChannelObject[MeshChannel]]" in compact
     assert "import_scale:ImportScale" in compact and "ImportScale=Literal[" in compact
     assert "contrast_input:FloatSocket" in compact

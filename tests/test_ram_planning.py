@@ -18,7 +18,7 @@ from .test_ram_requests import paired_model
 @pytest.mark.parametrize("mode", ["AUTO", "CAMERA"])
 def test_one_projection_and_all_plans_before_dispatch(sources, monkeypatch, mode):
     scene = bpy.context.scene
-    datasets = [micn.load(paired_model()) for _ in range(2)]
+    datasets = [micn.Dataset(paired_model()) for _ in range(2)]
     readers = [streams.stream_for_holder(ds.holder.object) for ds in datasets]
     prefs = addon_preferences()
     monkeypatch.setattr(prefs, "ram_view", mode)
@@ -44,7 +44,7 @@ def test_one_projection_and_all_plans_before_dispatch(sources, monkeypatch, mode
 
 def test_equal_views_and_independent_scale_choices(sources, monkeypatch):
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 1)
-    ds = micn.load(paired_model(28))
+    ds = micn.Dataset(paired_model(28))
     reader = streams.stream_for_holder(ds.holder.object)
     assert len(reader.channels) == 1 and reader.last_budget == 1 << 20
     vertices = len(reader.holder.data.vertices)
@@ -72,7 +72,7 @@ def test_equal_views_and_independent_scale_choices(sources, monkeypatch):
 
 
 def test_different_crops_have_separate_plans(sources, monkeypatch):
-    ds = micn.load(paired_model(24))
+    ds = micn.Dataset(paired_model(24))
     reader = streams.stream_for_holder(ds.holder.object)
     prefs = addon_preferences()
     monkeypatch.setattr(prefs, "ram_view", "AUTO")

@@ -100,7 +100,7 @@ def test_collect_is_read_only_and_delivery_adopts_copy(sources):
 def test_evaluated_affines_and_visibility(sources, monkeypatch):
     scene = bpy.context.scene
     scene.frame_set(0)
-    ds = micn.load(paired_model())
+    ds = micn.Dataset(paired_model())
     stream = streams.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     a = ds.volume.sources["DNA"].node
@@ -136,7 +136,7 @@ def test_evaluated_affines_and_visibility(sources, monkeypatch):
 
 
 def test_custom_matrix_forces_full_view_with_budget(sources, monkeypatch):
-    ds = micn.load(paired_model(48))
+    ds = micn.Dataset(paired_model(48))
     stream = streams.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     node = ds.surface.sources["DNA"].node

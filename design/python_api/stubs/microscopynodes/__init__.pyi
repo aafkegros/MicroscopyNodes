@@ -6,7 +6,7 @@ from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 from .models import (
     ChannelModel as ChannelModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,
-    SceneModel as SceneModel, Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path, Resolution,
+    SceneModel as SceneModel, Contrast as Contrast, PerChannel as PerChannel, Affine, Cache, Image, Palette, Path,
 )
 from .scene import (
     ChannelInput as ChannelInput, Scene as Scene, Dataset as Dataset, MultiChannelObject as MultiChannelObject,
@@ -22,18 +22,6 @@ _ImportNode = Node | ImportMicroscopyVolume | ImportMicroscopyMeshes
 
 def update_source(node: _ImportNode, source: SourceModel) -> ImportMicroscopyVolume | ImportMicroscopyMeshes: ...
 def update_affine(node: _ImportNode, affine: Affine) -> None: ...
-
-def load(model: DatasetModel) -> Dataset:
-    """Build the channels configured on the model."""
-    ...
-
-def open(
-    path: Path, *, resolution: Resolution | None = None,
-    cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
-    axes_order: str | None = None,
-) -> Dataset:
-    """Load DatasetModel.from_file(path, ...)."""
-    ...
 
 def add_image(
     data: Image, *, name: str | None = None,

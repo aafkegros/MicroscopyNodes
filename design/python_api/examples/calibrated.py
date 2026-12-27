@@ -47,6 +47,6 @@ for left, right in zip(native.channels, adapted.channels):
     assert left.viz.contrast_limits == right.viz.contrast_limits
     assert left.viz.cmap == right.viz.cmap
 
-ds = micn.load(adapted)
+ds = micn.Dataset(adapted)
 assert ds.volume.exists
 print(adapted.channels[1].source.data.shape, ds.volume.channels.keys())

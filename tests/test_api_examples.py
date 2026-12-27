@@ -17,7 +17,6 @@ def test_public_api():
         assert getattr(micn, name) is getattr(micn.api, name)
     assert "source" not in inspect.signature(micn.MultiChannelObject.add_channel).parameters
     for shortcut, factory in [
-        (micn.open, micn.DatasetModel.from_file),
         (micn.add_image, micn.DatasetModel.from_image),
         (micn.add_labels, micn.DatasetModel.from_labels),
     ]:

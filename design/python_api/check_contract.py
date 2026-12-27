@@ -27,6 +27,13 @@ def signature(function):
 
 
 def check_adapters():
+    def dataset_signatures(path):
+        cls = member(parse(path), "Dataset")
+        return [signature(fn) for fn in cls.body if isinstance(fn, ast.FunctionDef)
+                and fn.name == "__init__" and fn.decorator_list]
+
+    constructors = dataset_signatures(EXT / "blender_state/dataset.py")
+    assert constructors and constructors == dataset_signatures(STUBS / "scene.pyi")
     public = parse(STUBS / "__init__.pyi")
     model = member(parse(STUBS / "models.pyi"), "DatasetModel")
     runtime = parse(EXT / "api/api.py")
@@ -36,8 +43,9 @@ def check_adapters():
     for factory in ("from_array", "from_file", "affine_from_pixel_size"):
         assert signature(member(source, factory)) == signature(member(source_stub, factory)), factory
     assert signature(member(dataset, "from_array")) == signature(member(model, "from_array"))
+    assert signature(member(dataset, "from_file")) == signature(member(model, "from_file"))
     for shortcut, factory in [
-        ("open", "from_file"), ("add_image", "from_image"), ("add_labels", "from_labels")
+        ("add_image", "from_image"), ("add_labels", "from_labels")
     ]:
         call = member(public, shortcut)
         constructor = member(model, factory)

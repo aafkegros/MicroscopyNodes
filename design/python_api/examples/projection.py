@@ -23,7 +23,7 @@ model = micn.DatasetModel.from_image(
 )
 model.channels[0].viz.surface = True
 model.channels[0].viz.volume = False
-ds = micn.load(model)
+ds = micn.Dataset(model)
 assert ds.volume.exists and ds.surface.exists
 
 with ds.surface() as surface:

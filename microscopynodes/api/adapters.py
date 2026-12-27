@@ -44,16 +44,18 @@ def channel_values(value, count, name):
 
 
 def apply_image_settings(
-    model: DatasetModel, colormap: Palette | Sequence[Palette] | None,
+    model: DatasetModel, colormap: Palette | Sequence[Palette | None] | None,
     contrast_limits: Contrast | PerChannel[Contrast] | None,
     opacity: float | Sequence[float] | None,
+    emission: bool | Sequence[bool] | None = None,
 ) -> None:
     """Apply explicit settings while retaining each source's native defaults."""
     count = len(model.channels)
     palettes = channel_values(colormap, count, "colormap")
     limits = channel_values(contrast_limits, count, "contrast_limits")
     strengths = channel_values(opacity, count, "opacity")
-    for ch, palette, contrast, strength in zip(model.channels, palettes, limits, strengths):
+    emissions = channel_values(emission, count, "emission")
+    for ch, palette, contrast, strength, emit in zip(model.channels, palettes, limits, strengths, emissions):
         settings = dict(ch.viz)
         if palette is not None:
             settings["cmap"] = palette
@@ -61,4 +63,6 @@ def apply_image_settings(
             settings["contrast_limits"] = contrast
         if strength is not None:
             settings["opacity"] = strength
+        if emit is not None:
+            settings["emission"] = emit
         ch.viz = ChannelVizModel.model_validate(settings)

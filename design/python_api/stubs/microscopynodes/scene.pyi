@@ -7,7 +7,7 @@ from bpy.types import NodesModifier, Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
 from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
-from .models import Affine, Image, PixelSize, Resolution, Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
+from .models import Palette, Contrast, PerChannel, Affine, Image, PixelSize, Resolution, Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 class Scene:
@@ -182,12 +182,42 @@ class Dataset:
     def surface(self) -> MultiChannelObject[MeshChannel]: ...
     @property
     def labelmask(self) -> MultiChannelObject[MeshChannel]: ...
+    @overload
     def __init__(
-        self, name: str = "Microscopy Dataset", *, cache_option: Cache = "IN_RAM",
+        self, *, name: str | None = None, cache_option: Cache = "IN_RAM",
         cache_path: Path | None = None, dynamic_scale: bool = False,
-    ) -> None:
-        """Create an editable holder without computing bounds or reading data."""
-        ...
+    ) -> None: ...
+
+    @overload
+    def __init__(self, data: DatasetModel | Mapping[str, Any]) -> None: ...
+
+    @overload
+    def __init__(
+        self, *, channels: Sequence[SourceModel | ChannelModel], name: str | None = None,
+        cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
+        dynamic_scale: bool = False, slice_cube_mode: Literal["GEOMETRY", "SHADER"] = "SHADER",
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self, data: Path, *, name: str | None = None, resolution: Resolution | None = None,
+        cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
+        axes_order: str | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
+        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self, data: Image, *, name: str | None = None, axes_order: str | None = None,
+        pixel_size: PixelSize | None = None, affine: Affine | None = None,
+        unit: str | float = "µm", channel_names: Sequence[str] = (),
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
+        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+    ) -> None: ...
+
     def import_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportMicroscopyVolume | ImportMicroscopyMeshes: ...
     def import_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[ImportMicroscopyVolume | ImportMicroscopyMeshes]: ...
     def update(self, model: DatasetModel, *, update_data: bool = True, update_settings: bool = True) -> None: ...

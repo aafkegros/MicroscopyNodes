@@ -104,7 +104,7 @@ def test_image_branch_settings_and_reload(sources):
     model = micn.DatasetModel.from_image(data, channel_axis=0, channel_names=["A", "B"],
                         colormap=["cyan", "magenta"], opacity=.7,
                         contrast_limits=micn.PerChannel([(.1, .7), curve]))
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     nodes = ds.volume.material.node_tree.nodes
 
     def stops(i):
@@ -169,7 +169,7 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     data = da.ones((2, 2, 8, 8, 8), chunks=(1, 1, 4, 4, 4), dtype="f4")
     model = micn.DatasetModel.from_image(data, axes_order="tczyx", channel_names=["A", "B"])
     model.channels[0].viz.surface = True
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     stream = streams.stream_for_holder(ds.holder.object)
     a, b = stream.channels
     assert len(a.nodes) == 2 and len(b.nodes) == 1
@@ -222,7 +222,7 @@ def test_array_lifetime_and_cross_object_reads(sources):
 
 def test_array_cache_switch_and_cancellation(sources, tmp_path):
     model = micn.DatasetModel.from_image(np.ones((5, 6, 7), dtype="f4"))
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     holder = ds.holder.object
     previous = streams.stream_for_holder(holder)
     request = import_pipeline.build_request(model, holder=holder)
@@ -257,7 +257,7 @@ def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
         da.ones((2, 48, 48, 48), chunks=(1, 8, 8, 8), dtype="f4"), axes_order="tzyx",
     )
     model.dynamic_scale = True
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     stream = streams.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     assert channel.view is None and channel.key
@@ -290,7 +290,7 @@ def test_dynamic_array_budget_and_undo_rebind(sources, monkeypatch):
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 1)
     model = micn.DatasetModel.from_image(da.ones((48, 48, 48), chunks=8, dtype="f4"))
     model.dynamic_scale = True
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     stream = streams.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     assert channel.key and channel.step == (2, 2, 2)

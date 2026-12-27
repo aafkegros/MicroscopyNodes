@@ -43,7 +43,7 @@ def test_scripted_inputs_follow_blender(sources):
 
 def test_include_drives_ram_and_survives_reload(sources):
     model = micn.DatasetModel.from_file(sources[0])
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     channel = next(iter(ds.volume.channels.values()))
     assert list(channel.inputs) == ["Include"]
     include = channel.inputs["Include"]
@@ -73,7 +73,7 @@ def test_default_thresholds_keep_identifiers(sources, tmp_path):
     for recipe in model.channels:
         recipe.viz.surface = True
         recipe.viz.volume = False
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     obj = ds.surface
     first, second = obj.channels.values()
     assert _panels(obj) == ["DNA", "Signal"]

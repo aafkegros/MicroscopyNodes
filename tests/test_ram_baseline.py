@@ -154,7 +154,7 @@ def test_ram_baseline(image, case, fetches, dense_count, monkeypatch, tmp_path):
     if case in {"independent", "overlap"}:
         second.source = first.source.model_copy(update={"name": "Copy"})
     model.channels = [first] if case in {"shared", "holders"} else [first, second]
-    datasets = [micn.load(model) for _ in range(2 if case == "holders" else 1)]
+    datasets = [micn.Dataset(model) for _ in range(2 if case == "holders" else 1)]
     active = [streams.stream_for_holder(ds.holder.object) for ds in datasets]
     # Check the measured consumers against the actual Blender instances.
     for ds, stream in zip(datasets, active, strict=True):
@@ -193,7 +193,7 @@ def test_ram_baseline(image, case, fetches, dense_count, monkeypatch, tmp_path):
 
 
 def test_budget_selects_native_level(image):
-    ds = micn.open(image, resolution="dynamic")
+    ds = micn.Dataset(image, resolution="dynamic")
     stream = streams.stream_for_holder(ds.holder.object)
     reference = zarr.open_group(image, mode="r")
     requested = {ch: (0, 0, 0) for ch in stream.channels}
@@ -205,7 +205,7 @@ def test_budget_selects_native_level(image):
 
 
 def test_completed_view_superseded_before_commit(image, tmp_path, monkeypatch):
-    ds = micn.open(image, resolution=0)
+    ds = micn.Dataset(image, resolution=0)
     stream = streams.stream_for_holder(ds.holder.object)
     metrics, requested = start_probe(monkeypatch, tmp_path, [stream])
     for channel in stream.channels:

@@ -22,7 +22,7 @@ def specimen() -> np.ndarray:
 
 
 def masked_signal(image_path: str, mask_path: str) -> micn.Dataset:
-    with micn.Dataset("Overlay").volume() as volume:
+    with micn.Dataset(name="Overlay").volume() as volume:
         ds = volume.dataset
         signal = volume.import_grid(image_path, name="Signal")
         mask = volume.import_grid(mask_path, name="Mask")

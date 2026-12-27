@@ -67,7 +67,7 @@ def test_native_group_reuse():
 
 
 def test_reuse_renamed_import(sources):
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     source = next(iter(ds.volume.sources.values()))
     entry = ds.volume.channels[source.node.label]
     raw = entry.import_node.node
@@ -96,7 +96,7 @@ def test_reuse_renamed_import(sources):
 
 
 def test_reject_incompatible_import(sources):
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     source = next(iter(ds.volume.sources.values()))
     raw = ds.volume.channels[source.node.label].import_node.node
     raw.node_tree = mg.MaskGrid.create_group()
@@ -198,7 +198,7 @@ def test_legacy_shader_definition_keeps_users(group):
 
 
 def test_growing_shader_group_preserves_slots(sources):
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     volume = ds.volume
     channel = next(iter(volume.channels.values()))
     channel.visible = False
@@ -217,7 +217,7 @@ def test_growing_shader_group_preserves_slots(sources):
 
 
 def test_default_volume_branch_and_slicing(sources):
-    ds = micn.open(sources[0])
+    ds = micn.Dataset(sources[0])
     tree = ds.volume.material.node_tree
     channel = next(iter(ds.volume.channels.values()))
     combined = tree.nodes["Add Shaders"]

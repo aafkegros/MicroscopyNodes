@@ -78,7 +78,7 @@ if __name__ == "__main__":
                                          channel_axis=0, channel_names=["Cells", "Signal"])
     model.channels[0].viz.surface = True
     model.channels[0].viz.volume = False
-    ds = micn.load(model)
+    ds = micn.Dataset(model)
     assert ds.holder is not None
     with ds.surface() as surface:
         projected = micn.nodes.geometry.ProjectGridToMesh(
