@@ -12,6 +12,7 @@ from .styles import MeshBranch, VolumeBranch
 
 from .. import blender_objects as _objects
 from ..blender_state.sources import _wrap_volume, wrap_import
+from ..nodes.shader.builders import combiner
 from ..nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 
 
@@ -88,6 +89,8 @@ class _Channel:
             raise ReferenceError(f"The channel bundle on {self._key!r} was removed or replaced")
         for socket in bundle.inputs:
             if socket.identifier == self._socket_id:
+                if socket.type != ("VALUE" if isinstance(self, VolumeChannel) else "GEOMETRY"):
+                    raise ReferenceError("The bundle entry changed type")
                 return socket
         raise ReferenceError("The bundle entry was removed")
 
@@ -151,7 +154,7 @@ class _Channel:
         materials = self._owner.object.data.materials
         if not materials or not materials[0] or not materials[0].node_tree:
             return None
-        add = materials[0].node_tree.nodes.get("Add Shaders")
+        add = combiner(materials[0].node_tree, volume=isinstance(self, VolumeChannel))
         if add is None:
             return None
         for index, socket in enumerate(add.inputs):

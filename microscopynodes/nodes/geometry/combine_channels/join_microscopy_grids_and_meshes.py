@@ -6,6 +6,7 @@ from nodebpy.builder import (
 )
 from nodebpy.types import InputBoolean, InputBundle
 
+from ....handle_blender_structs.min_keys import MESH_ATTRIBUTE
 from .iterate_over_grids import IterateOverGrids
 from .iterate_over_meshes import IterateOverMeshes
 
@@ -127,9 +128,17 @@ class JoinMicroscopyGridsAndMeshes(CustomGeometryGroup):
             iterate_meshes.node.inputs["Closure"],
         )
 
-        g.JoinGeometry(
-            geometry=[
-                iterate_grids.o["Accumulated Geometry"],
-                iterate_meshes.o["Accumulated Geometry"],
-            ]
-        ).o.geometry >> geometry
+        grids = iterate_grids.o.accumulated_geometry
+        # Blender computes a mesh object's dimensions from its mesh component.
+        # Only supply loose bounding corners when there are no mesh channels.
+        bounds = g.BoundingBox(geometry=grids).o.bounding_box
+        corners = g.DeleteGeometry(bounds, selection=True, mode="EDGE_FACE", domain="EDGE").o.geometry
+        mesh_count = g.ListLength.string(iterate_meshes.o.geometry_names).o.length
+        surfaces = g.StoreNamedAttribute.point.float(
+            geometry=iterate_meshes.o.accumulated_geometry, name=MESH_ATTRIBUTE, value=1.,
+        ).o.geometry
+        meshes = g.Switch.geometry(
+            switch=g.Compare.integer.equal(mesh_count, 0).o.result,
+            true=corners, false=surfaces,
+        ).o.output
+        g.JoinGeometry(geometry=[grids, meshes]).o.geometry >> geometry

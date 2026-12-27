@@ -73,7 +73,7 @@ def check(directory):
         exec(compile(code, script.name, "exec"), result)
         if "micn" in result:
             assert result["micn"] is micn
-        if name in ("masking", "projection"):
+        if name in ("masking", "projection", "mixed_channels"):
             render(result["ds"], directory / f"{name}.png")
         if name == "classes":
             result["class_layout"](str(EXAMPLES / "classes.csv"))

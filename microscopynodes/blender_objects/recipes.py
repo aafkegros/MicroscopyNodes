@@ -14,11 +14,10 @@ from ..nodes.shader.builders import BranchDefaults
 from ..nodes.shader.histogram import update_histogram
 from ..ui.preferences import addon_preferences
 from .channel_inputs import update_legacy_inputs
-from .channels import associated_input, set_included
+from .channels import MeshChannel, VolumeChannel, associated_input, set_included
 
 if TYPE_CHECKING:
     from .multichannel import MultiChannelObject
-    from .channels import MeshChannel, VolumeChannel
 
 
 DEFAULT_NAMES = ("volume", "surface", "labelmask")
@@ -86,8 +85,9 @@ def update_default_channel(obj: "MultiChannelObject", entry, ch, viz):
         return
     branch = entry.shader
     branch.frame.label = entry.name
-    branch._apply_defaults(viz.volume_shader if obj.is_volume else viz.mesh_shader)
-    if obj.is_volume:
+    volume = isinstance(entry, VolumeChannel)
+    branch._apply_defaults(viz.volume_shader if volume else viz.mesh_shader)
+    if volume:
         grid = ch.products.get("grid")
         if grid is not None and "histogram" in grid.metadata:
             update_histogram(branch.node_tree, ch.identifier, grid.metadata["histogram"])

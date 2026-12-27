@@ -53,7 +53,9 @@ class AddShaders(CustomShaderGroup):
     def _build_group(self, tree):
         tree._arrange = "simple"
         shader = tree.outputs.shader("Shader")
+        self._combine(tree) >> shader
 
+    def _combine(self, tree):
         branches = [tree.inputs.shader(str(i)) for i in range(self.count)]
         while len(branches) > 1:
             pairs = zip(branches[::2], branches[1::2])
@@ -61,4 +63,4 @@ class AddShaders(CustomShaderGroup):
             if len(branches) % 2:
                 combined.append(branches[-1])
             branches = combined
-        branches[0] >> shader
+        return branches[0]

@@ -49,18 +49,18 @@ if TYPE_CHECKING:
     ds.scene.import_scale = "invalid"  # type: ignore[assignment]
     assert_type(ds.volume.exists, bool)
     with micn.Dataset().volume() as volume:
-        assert_type(volume, micn.MultiChannelObject[micn.VolumeChannel])
+        assert_type(volume, micn.MultiChannelObject)
         assert_type(volume.dataset, micn.Dataset)
     with ds.volume("Fluorescence") as fluorescence:
-        assert_type(fluorescence, micn.MultiChannelObject[micn.VolumeChannel])
-    with ds.mesh("Annotations") as annotations:
-        assert_type(annotations, micn.MultiChannelObject[micn.MeshChannel])
+        assert_type(fluorescence, micn.MultiChannelObject)
+    with ds.object("Annotations") as annotations:
+        assert_type(annotations, micn.MultiChannelObject)
         assert_type(annotations.local_name, str)
-    assert_type(ds.objects["Annotations"], micn.MultiChannelObject[micn.VolumeChannel] | micn.MultiChannelObject[micn.MeshChannel])
+    assert_type(ds.objects["Annotations"], micn.MultiChannelObject)
     with ds.surface() as surface:
-        assert_type(surface, micn.MultiChannelObject[micn.MeshChannel])
+        assert_type(surface, micn.MultiChannelObject)
     with ds.labelmask() as labels:
-        assert_type(labels, micn.MultiChannelObject[micn.MeshChannel])
+        assert_type(labels, micn.MultiChannelObject)
     assert_type(micn.SourceModel.from_file("example.zarr", channel=2), micn.SourceModel)
     model = micn.DatasetModel.from_file("example.zarr")
     assert_type(model.channels[0], micn.ChannelModel)
@@ -72,7 +72,9 @@ if TYPE_CHECKING:
         volume.import_grid(model.channels[0])  # type: ignore[call-overload]
     assert_type(viz.volume_shader, micn.VolumeShader)
     assert_type(viz.mesh_shader, micn.MeshShader)
-    target = ds.volume.channels["DNA"].import_node
+    dna = ds.volume.channels["DNA"]
+    assert isinstance(dna, micn.VolumeChannel)
+    target = dna.import_node
     assert_type(target, mg.ImportMicroscopyVolume | None)
     assert_type(ds.surface.channels["DNA"].import_node, mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes | None)
     ds.update(model, update_data=False)
@@ -90,7 +92,8 @@ if TYPE_CHECKING:
     assert_type(ds.import_channels([micn.SourceModel.from_file("example.zarr")]), list[mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes])
     assert_type(ds.volume.bundle_socket, BundleSocket)
     output = ds.volume.channels["DNA"]
-    assert_type(output, micn.VolumeChannel)
+    assert_type(output, micn.VolumeChannel | micn.MeshChannel)
+    assert isinstance(output, micn.VolumeChannel)
     assert_type(output.shader, micn.VolumeBranch)
     gradient: ColormapLike = [(0., "blue"), (.25, "white"), (1., "red")]
     output.shader.colormap = gradient
@@ -101,15 +104,17 @@ if TYPE_CHECKING:
     micn.Dataset(image, axes_order="czyx", colormap=[stops, ["black", "cyan"]],
                  contrast_limits=[[(0., 0.), (.5, .2), (1., 1.)], (0., .9)])
     micn.Dataset(image, axes_order="czyx", colormap=Colormap(gradient))
-    assert_type(ds.surface.channels["DNA"].shader, micn.MeshBranch)
+    outline = ds.surface.channels["DNA"]
+    assert isinstance(outline, micn.MeshChannel)
+    assert_type(outline.shader, micn.MeshBranch)
     assert_type(ds.surface.channels["DNA"].shader.emission, bool)
-    assert_type(ds.labelmask.channels["Labels"], micn.MeshChannel)
+    assert_type(ds.labelmask.channels["Labels"], micn.VolumeChannel | micn.MeshChannel)
     with output.shader.edit() as branch:
         assert_type(branch.intensity, FloatSocket)
         assert_type(branch.output, ShaderSocket)
 
     with ds.volume.edit() as volume:
-        assert_type(volume, micn.MultiChannelObject[micn.VolumeChannel])
+        assert_type(volume, micn.MultiChannelObject)
         imported = volume.import_grid("image.tif", channel=1, name="Signal", resolution="dynamic")
         assert_type(volume.import_grid(np.ones((4, 5)), scale=(.2, .5), resolution=0), mg.ImportMicroscopyVolume)
         volume.import_grid(source)  # type: ignore[call-overload]
@@ -128,8 +133,8 @@ if TYPE_CHECKING:
         assert_type(projected.o.mesh, GeometrySocket)
         assert_type(volume.add_channel("Signal", grid=imported.o.grid), micn.VolumeChannel)
         assert_type(surface.add_channel("Cells", mesh=projected.o.mesh), micn.MeshChannel)
-        volume.add_channel("Bad", mesh=projected.o.mesh)  # type: ignore[call-arg]
-        surface.replace_channel("Bad", grid=imported.o.grid)  # type: ignore[call-arg]
+        assert_type(volume.add_channel("Outline", mesh=projected.o.mesh), micn.MeshChannel)
+        volume.add_channel("Bad", mesh=projected.o.mesh, shader=micn.VolumeShader())  # type: ignore[call-overload]
         volume.read_grid(source)  # type: ignore[arg-type]
         volume.import_grid(output)  # type: ignore[call-overload]
 

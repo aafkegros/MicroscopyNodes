@@ -21,6 +21,7 @@ def open_em(path: str, density: float = 1.0) -> micn.Dataset:
     model.channels = model.channels[:1]
     ds = micn.Dataset(model)
     output = next(iter(ds.volume.channels.values()))
+    assert isinstance(output, micn.VolumeChannel)
     output.shader.apply(micn.VolumeShader(
         alpha_mode="Constant Alpha", alpha_limits=(0., 1.), opacity=density / 10,
         contrast_limits=(0., 1.), emission=False,

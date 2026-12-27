@@ -28,6 +28,7 @@ ds = micn.add_image(
 assert ds.volume.exists
 nucleus = ds.volume.channels["Nucleus"].shader
 signal = ds.volume.channels["Signal"].shader
+assert isinstance(nucleus, micn.VolumeBranch) and isinstance(signal, micn.VolumeBranch)
 
 # On a single shader, the list describes one gradient.
 signal.colormap = [(0., "black"), (.3, "darkred"), (1., "gold")]

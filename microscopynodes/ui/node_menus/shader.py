@@ -25,11 +25,10 @@ class MIN_MT_SHADER_NODES_ADD(bpy.types.Menu):
     bl_label = "Microscopy Nodes"
 
     def draw(self, context):
-        self.layout.operator(
-            "microscopynodes.add_empty_channel",
-            text="Add Empty Channel",
-            icon="ADD",
-        )
+        for kind, label in (("GRID", "Volume"), ("MESH", "Mesh")):
+            self.layout.operator(
+                "microscopynodes.add_empty_channel", text=f"Add Empty {label} Channel", icon="ADD",
+            ).kind = kind
         self.layout.menu("MIN_MT_CMAP_ADD", text="LUTs", icon="COLOR")
 
 

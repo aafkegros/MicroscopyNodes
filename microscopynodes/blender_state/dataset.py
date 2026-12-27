@@ -10,7 +10,6 @@ from cmap import Colormap
 from pydantic_core import core_schema
 
 from ..blender_objects import recipes
-from ..blender_objects.channels import MeshChannel, VolumeChannel
 from ..blender_objects.factories import MinObjectFactory
 from ..blender_objects.holder import Holder
 from ..blender_objects.multichannel import MultiChannelObject, local_name, modifier_name
@@ -28,7 +27,7 @@ from .scene import Scene
 from .sources import Import, source_id, wrap_import
 
 
-class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]):
+class _Objects(Mapping[str, MultiChannelObject]):
     """Resolve current holder children by dataset-local modifier name."""
 
     def __init__(self, dataset: "Dataset"):
@@ -45,7 +44,7 @@ class _Objects(Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObje
     def __len__(self) -> int:
         return len(self.dataset._objects_by_name())
 
-    def __getitem__(self, name: str) -> MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]:
+    def __getitem__(self, name: str) -> MultiChannelObject:
         child = self.dataset._objects_by_name().get(name)
         if child is None:
             raise KeyError(name)
@@ -279,16 +278,17 @@ class Dataset:
         return children
 
     @cached_property
-    def objects(self) -> Mapping[str, MultiChannelObject[VolumeChannel] | MultiChannelObject[MeshChannel]]:
-        """Live volume and mesh objects keyed by the name in each managed modifier."""
+    def objects(self) -> Mapping[str, MultiChannelObject]:
+        """Live multichannel objects keyed by the name in each managed modifier."""
         return _Objects(self)
 
-    def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject[MeshChannel]]:
-        """Edit a named mesh, creating its empty bundle on first use."""
-        return self._named_object(name, volume=False)
+    def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject]:
+        """Open a named graph, equivalent to `object(name)`."""
+        return self.object(name)
 
     @contextmanager
-    def _named_object(self, name: str, *, volume: bool):
+    def object(self, name: str) -> Iterator[MultiChannelObject]:
+        """Edit a named graph, creating it on first use. Grids and meshes can share one graph."""
         from .import_pipeline import _preserve_selection
 
         modifier_name(name)
@@ -296,26 +296,23 @@ class Dataset:
         if obj is None:
             with _preserve_selection(bpy.context):
                 obj = MultiChannelObject._wrap(self)
-                obj._init_obj(name=name, volume=volume)
-        elif obj.is_volume != volume:
-            expected = "volume" if volume else "mesh"
-            raise TypeError(f"Object {name!r} is not a {expected}")
+                obj._init_obj(name=name)
         with obj.edit() as active:
             yield active
 
     # Cache only the Python handles. Each resolves its current Blender child on access.
     @cached_property
-    def volume(self) -> MultiChannelObject[VolumeChannel]:
+    def volume(self) -> MultiChannelObject:
         """Lazy handle for the named volume graph. Call it to edit the tree."""
-        return MultiChannelObject._wrap(self, name="volume", volume=True)
+        return MultiChannelObject._wrap(self, name="volume")
 
     @cached_property
-    def surface(self) -> MultiChannelObject[MeshChannel]:
+    def surface(self) -> MultiChannelObject:
         """Lazy handle for the named surface graph. Call it to edit the tree."""
         return MultiChannelObject._wrap(self, name="surface")
 
     @cached_property
-    def labelmask(self) -> MultiChannelObject[MeshChannel]:
+    def labelmask(self) -> MultiChannelObject:
         """Lazy handle for the named labelmask graph. Call it to edit the tree."""
         return MultiChannelObject._wrap(self, name="labelmask")
 

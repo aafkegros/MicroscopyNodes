@@ -410,13 +410,13 @@ def test_custom_mesh_in_label_tree_survives_default_updates(sources, extra_impor
     assert not any(n.name.startswith("GRID_TO_MESH_") for n in tree.nodes)
 
 
-def test_multichannel_rejects_mixed_inputs_before_mutation(sources):
+def test_multichannel_rejects_invalid_inputs_before_mutation(sources):
     ds = micn.Dataset()
     with ds.volume() as volume:
         grid = volume.import_grid(sources[0]).o.grid
         cube = g.Cube().o.mesh
-        with pytest.raises(TypeError, match="grid="):
-            volume.add_channel("Wrong", mesh=cube)
+        with pytest.raises(TypeError, match="Shader"):
+            volume.add_channel("Wrong", mesh=cube, shader=micn.VolumeShader())
         with pytest.raises(TypeError, match="grid="):
             volume.add_channel("Both", grid=grid, mesh=cube)
         with pytest.raises(TypeError, match="Shader"):
@@ -427,6 +427,5 @@ def test_multichannel_rejects_mixed_inputs_before_mutation(sources):
             volume.replace_channel("Original", mesh=cube)
         assert signal.grid.socket == grid.socket
     with ds.surface() as meshes:
-        with pytest.raises(TypeError, match="mesh="):
-            meshes.add_channel("Wrong", grid=meshes.read_grid(signal))
-        assert not meshes.channels
+        copied = meshes.add_channel("Copy", grid=meshes.read_grid(signal))
+        assert isinstance(copied, micn.VolumeChannel)

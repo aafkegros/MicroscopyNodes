@@ -50,6 +50,9 @@ class _EditSession:
 
     def replace(self, name, socket, shader):
         entry = self.obj.channels[name]
+        if entry._input.type != socket.type:
+            argument = "grid" if isinstance(entry, VolumeChannel) else "mesh"
+            raise TypeError(f"Use {argument}= to replace this channel without changing its type")
         self.node_tree.links.new(socket, entry._input)
         if shader is not None:
             entry.shader.apply(shader)

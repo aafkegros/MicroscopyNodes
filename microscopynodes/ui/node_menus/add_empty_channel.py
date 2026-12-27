@@ -9,7 +9,14 @@ class MIN_OT_Add_Empty_Channel(Operator):
     bl_label = "Add Empty Channel"
     bl_options = {"REGISTER", "UNDO"}
 
+    kind: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Channel Type",
+        items=[("GRID", "Volume", "Float grid channel"), ("MESH", "Mesh", "Geometry channel")],
+        default="GRID",
+    )
+
     def execute(self, context):
+        from ...data_model import MeshShader, VolumeShader
         from ...blender_objects.multichannel import MultiChannelObject, local_name
 
         obj = context.object
@@ -31,5 +38,6 @@ class MIN_OT_Add_Empty_Channel(Operator):
         index = len(channels)
         while f"Channel {index}" in channels:
             index += 1
-        min_object._add_channel(f"Channel {index}", socket=None)
+        style = VolumeShader() if self.kind == "GRID" else MeshShader()
+        min_object._add_channel(f"Channel {index}", socket=None, shader=style)
         return {"FINISHED"}

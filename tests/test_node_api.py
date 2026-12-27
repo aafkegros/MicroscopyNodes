@@ -117,7 +117,7 @@ def test_node_menu_registration():
     rows = []
     menu = SimpleNamespace(layout=SimpleNamespace(
         menu=lambda identifier, **kwargs: rows.append(identifier),
-        operator=lambda identifier, **kwargs: rows.append(identifier),
+        operator=lambda identifier, **kwargs: rows.append(identifier) or SimpleNamespace(),
     ))
     menus.MIN_MT_GEOMETRY_NODES_ADD.draw(menu, None)
     assert rows == [
@@ -126,7 +126,7 @@ def test_node_menu_registration():
     ]
     rows.clear()
     node_menus.shader.MIN_MT_SHADER_NODES_ADD.draw(menu, None)
-    assert rows == ["microscopynodes.add_empty_channel", "MIN_MT_CMAP_ADD"]
+    assert rows == ["microscopynodes.add_empty_channel"] * 2 + ["MIN_MT_CMAP_ADD"]
 
 
 def test_geometry_menu_and_lookup():

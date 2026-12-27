@@ -143,7 +143,7 @@ def test_generated_reference(reference_pages):
     assert "Dataset(data:DatasetModel|Mapping[str,Any])" in compact
     assert "Dataset(data:FilePath,*," in compact and "Dataset(data:Image,*," in compact
     assert "Dataset(*,channels:Sequence[SourceModel|ChannelModel]" in compact
-    assert "objects:Mapping[str,MultiChannelObject[VolumeChannel]|MultiChannelObject[MeshChannel]]" in compact
+    assert "objects:Mapping[str,MultiChannelObject]" in compact
     assert "import_scale:ImportScale" in compact and "ImportScale=Literal[" in compact
     assert "contrast_input:FloatSocket" in compact
     assert "import_node:ImportMicroscopyVolume|ImportMicroscopyMeshes|None" in compact

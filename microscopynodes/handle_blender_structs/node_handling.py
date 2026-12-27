@@ -85,34 +85,44 @@ def layout_slicing_nodes(slicecube, texcoord, source_node, output_node):
     )
 
 
+def slicing_node(target):
+    if target.is_linked:
+        node = target.links[0].from_node
+        if node.name.startswith(SLICE_CUBE_SHADER_NODE):
+            return node
+    return None
+
+
 def insert_slicing(group, slice_obj):
+    output = group.get_output_node("ALL")
+    if output is None:
+        return None
+    first = None
+    for name in ("Surface", "Volume"):
+        target = output.inputs[name]
+        if target.is_linked:
+            node = _slice_output(group, target, slice_obj)
+            if first is None:
+                first = node
+    return first
+
+
+def _slice_output(group, output_input, slice_obj):
     from ..nodes.shader import SliceCube
 
-    nodes = group.nodes
     links = group.links
-    existing = nodes.get(SLICE_CUBE_SHADER_NODE)
+    outnode = output_input.node
+    existing = slicing_node(output_input)
     if existing is not None:
-        texcoord = nodes.get(SLICE_CUBE_TEXCOORD_NODE)
-        if texcoord is not None:
-            texcoord.object = slice_obj
-            shader_input = existing.inputs.get("Shader")
-            shader_output = existing.outputs.get("Shader")
-            if shader_input.links and shader_output.links:
-                layout_slicing_nodes(
-                    existing,
-                    texcoord,
-                    shader_input.links[0].from_node,
-                    shader_output.links[0].to_node,
-                )
+        coords = existing.inputs["Slicing Object"]
+        shader = existing.inputs["Shader"]
+        if coords.is_linked and shader.is_linked:
+            texcoord = coords.links[0].from_node
+            if texcoord.name.startswith(SLICE_CUBE_TEXCOORD_NODE):
+                texcoord.object = slice_obj
+                layout_slicing_nodes(existing, texcoord, shader.links[0].from_node, outnode)
         return existing
 
-    outnode = next((node for node in nodes if node.type == "OUTPUT_MATERIAL" and node.is_active_output), None)
-    if outnode is None:
-        return None
-    output_input = next((outnode.inputs[name] for name in ("Surface", "Volume")
-                         if outnode.inputs[name].is_linked), None)
-    if output_input is None:
-        return None
     source_socket = output_input.links[0].from_socket
     lastnode = source_socket.node
 
@@ -138,12 +148,15 @@ def insert_slicing(group, slice_obj):
 
 
 def remove_slicing(group):
+    for node in [n for n in group.nodes if n.name.startswith(SLICE_CUBE_SHADER_NODE)]:
+        _remove_slicer(group, node)
+
+
+def _remove_slicer(group, slicecube):
     nodes = group.nodes
     links = group.links
-    slicecube = nodes.get(SLICE_CUBE_SHADER_NODE)
-    if slicecube is None:
-        return
-
+    coords = slicecube.inputs["Slicing Object"]
+    texcoord = coords.links[0].from_node if coords.is_linked else None
     shader_input = slicecube.inputs.get("Shader")
     shader_output = slicecube.outputs.get("Shader")
     source_socket = shader_input.links[0].from_socket if shader_input.links else None
@@ -159,6 +172,5 @@ def remove_slicing(group):
             )
 
     nodes.remove(slicecube)
-    texcoord = nodes.get(SLICE_CUBE_TEXCOORD_NODE)
-    if texcoord is not None:
+    if texcoord is not None and texcoord.name.startswith(SLICE_CUBE_TEXCOORD_NODE) and not any(o.is_linked for o in texcoord.outputs):
         nodes.remove(texcoord)

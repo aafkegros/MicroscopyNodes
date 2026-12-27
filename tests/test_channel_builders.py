@@ -48,7 +48,7 @@ def test_branch_build_and_bind_are_independent(sources):
     shader = shaders.volume_branch(frame, name="Test", identifier="test", slot=0, style=micn.VolumeShader(), low=.12, high=.8)
     assert isinstance(shader, ShaderSocket) and not shader.socket.is_linked
     assert shader.node.parent == frame
-    shaders.connect_branch(shader, preferred_slot=0)
+    shaders.connect_branch(add, shader, preferred_slot=0)
     assert add.inputs[0].links[0].from_socket == original
     assert add.inputs[1].links[0].from_socket == shader.socket
     shaders.ensure_capacity(tree, count + 2)
@@ -120,10 +120,11 @@ def test_only_gui_can_add_empty_channel(sources, kind):
 
     bpy.context.view_layer.objects.active = obj.object
     nodes = set(obj.node_tree.nodes)
-    assert bpy.ops.microscopynodes.add_empty_channel() == {"FINISHED"}
+    assert bpy.ops.microscopynodes.add_empty_channel(kind="GRID" if kind == "volume" else "MESH") == {"FINISHED"}
     assert set(obj.node_tree.nodes) == nodes
     attached = micn.Dataset.from_holder(ds.holder.object)
     channel = getattr(attached, kind).channels["Channel 0"]
+    assert isinstance(channel, micn.VolumeChannel if kind == "volume" else micn.MeshChannel)
     target = obj.node_tree.nodes["Channel Bundle"].inputs[channel.name]
     assert not target.is_linked and channel.import_node is None
     assert channel.shader.frame["_MiN_bundle_socket"] == target.identifier

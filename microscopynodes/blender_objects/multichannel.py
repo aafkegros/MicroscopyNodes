@@ -5,7 +5,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from os import PathLike
-from typing import Generic, Self, TypeVar, cast, overload
+from typing import Self, overload
 
 import bpy
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
@@ -32,8 +32,6 @@ from .editing import _EditSession, _edit_representation
 
 
 from ..blender_state import dataset as _dataset
-
-ChannelT = TypeVar("ChannelT", MeshChannel, VolumeChannel)
 
 
 _PREFIX = "[Microscopy Nodes "
@@ -63,7 +61,7 @@ def local_name(obj: bpy.types.Object) -> str | None:
     return name or None
 
 
-class MultiChannelObject(MiNObject, Generic[ChannelT]):
+class MultiChannelObject(MiNObject):
     """Wrap a holder child, resolving its object, sockets and material from Blender."""
     min_type = min_keys.MULTICHANNEL
     dataset: _dataset.Dataset
@@ -81,41 +79,27 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         """Edit this graph in place and bind new imports on successful exit."""
         return _edit_representation(self)
 
-    @overload
-    def __call__(self) -> AbstractContextManager[Self]: ...
-
-    @overload
-    def __call__(
-        self: MultiChannelObject[VolumeChannel], name: str,
-    ) -> AbstractContextManager[MultiChannelObject[VolumeChannel]]: ...
-
-    def __call__(self, name: str | None = None) -> AbstractContextManager:
-        """Edit this tree, or use ds.volume(name) to open another volume."""
-        if name is None:
-            return self.edit()
-        if not self.is_volume:
-            raise TypeError("Use ds.volume(name) or ds.mesh(name) to edit a named object")
-        return self.dataset._named_object(name, volume=True)
+    def __call__(self, name: str | None = None) -> AbstractContextManager[MultiChannelObject]:
+        """Edit this tree or open another named graph on the same dataset."""
+        return self.edit() if name is None else self.dataset.object(name)
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         """Read a processed volume channel, using a named grid across trees."""
         return self._editing.read_grid(channel)
 
     def __init__(self, obj: bpy.types.Object) -> None:
-        """Wrap an existing managed child. Create graphs through Dataset.volume or Dataset.mesh."""
+        """Wrap an existing managed child. Create graphs through Dataset.object."""
         if local_name(obj) is None:
             raise ValueError("Expected a managed volume or mesh")
         self.dataset = _dataset.Dataset.from_holder(obj.parent)
         self._selector: str | None = None
-        self._volume_on_create = False
         BlenderObject.__init__(self, obj)
 
     @classmethod
-    def _wrap(cls, dataset, obj=None, *, name=None, volume=False):
+    def _wrap(cls, dataset, obj=None, *, name=None):
         handle = cls.__new__(cls)
         handle.dataset = dataset
         handle._selector = name
-        handle._volume_on_create = volume
         BlenderObject.__init__(handle, obj)
         return handle
 
@@ -168,18 +152,13 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         return BundleSocket(self.node_tree.nodes["Channel Bundle"].outputs["Bundle"])
 
     @property
-    def channels(self) -> Mapping[str, ChannelT]:
+    def channels(self) -> Mapping[str, VolumeChannel | MeshChannel]:
         """Live visualization channels by name, including derived grids and meshes."""
         return _Channels(self)
 
     def sort_channel_inputs(self) -> None:
         """Match modifier panels to current channel names and bundle order."""
         sort_panels(self)
-
-    @property
-    def is_volume(self) -> bool:
-        """Use the Blender object type for an existing tree, including after replacement."""
-        return self.object.type == "VOLUME" if self.exists else self._volume_on_create
 
     def _gn_frame(self):
         bundle = self.node_tree.nodes.get("Channel Bundle")
@@ -204,16 +183,13 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
             if mat and mat.use_nodes and mat.node_tree:
                 shaders.ensure_capacity(mat.node_tree, count)
 
-    def _init_obj(self, *, name: str | None = None, volume: bool = False):
+    def _init_obj(self, *, name: str | None = None):
         if self._selector is not None:
-            name, volume = self._selector, self._volume_on_create
+            name = self._selector
         if name is None:
             raise ReferenceError("This named object no longer belongs to the dataset")
         label = modifier_name(name)
-        if volume:
-            bpy.ops.object.volume_add(align='WORLD', location=(0, 0, 0), scale=(1, 1, 1))
-        else:
-            bpy.ops.mesh.primitive_cube_add()
+        bpy.ops.mesh.primitive_cube_add()
         obj = bpy.context.view_layer.objects.active
         obj.name = name
         obj.parent = self.dataset.holder.object
@@ -242,7 +218,7 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
             tree = mat.node_tree
             tree.nodes.clear()
             frame = channel_frame(tree, "[Multichannel Shader Frame]", self.local_name, (0.48, 0.55, 0.56))
-            shaders.initialize(tree, frame, count=count, volume=self.is_volume)
+            shaders.initialize(tree, frame, count=count)
         set_material = self.node_group.nodes.get("Set Material")
         if set_material is not None and set_material.inputs.get("Material").default_value is None:
             set_material.inputs.get("Material").default_value = mat
@@ -338,11 +314,11 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         return session.import_grid(model, name, resolution)
 
     @overload
-    def add_channel(self: MultiChannelObject[VolumeChannel], name: str, *, grid: FloatSocketGrid,
+    def add_channel(self, name: str, *, grid: FloatSocketGrid,
                     shader: VolumeShader | None = None) -> VolumeChannel: ...
 
     @overload
-    def add_channel(self: MultiChannelObject[MeshChannel], name: str, *, mesh: GeometrySocket,
+    def add_channel(self, name: str, *, mesh: GeometrySocket,
                     shader: MeshShader | None = None) -> MeshChannel: ...
 
     def add_channel(self, name: str, *, grid: FloatSocketGrid | None = None, mesh: GeometrySocket | None = None,
@@ -353,11 +329,11 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         return self._add_channel(name, socket, shader)
 
     @overload
-    def replace_channel(self: MultiChannelObject[VolumeChannel], name: str, *, grid: FloatSocketGrid,
+    def replace_channel(self, name: str, *, grid: FloatSocketGrid,
                         shader: VolumeShader | None = None) -> VolumeChannel: ...
 
     @overload
-    def replace_channel(self: MultiChannelObject[MeshChannel], name: str, *, mesh: GeometrySocket,
+    def replace_channel(self, name: str, *, mesh: GeometrySocket,
                         shader: MeshShader | None = None) -> MeshChannel: ...
 
     def replace_channel(self, name: str, *, grid: FloatSocketGrid | None = None, mesh: GeometrySocket | None = None,
@@ -367,15 +343,13 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         return session.replace(name, self._channel_socket(grid, mesh, shader), shader)
 
     def _channel_socket(self, grid, mesh, shader):
-        volume = self.is_volume
+        if (grid is None) == (mesh is None):
+            raise TypeError("Expected a nodebpy output for exactly one of grid= or mesh=")
+        volume = grid is not None
         value = grid if volume else mesh
-        if volume and mesh is not None:
-            raise TypeError("Use grid= for a volume")
-        if not volume and grid is not None:
-            raise TypeError("Use mesh= for a mesh object")
         expected = FloatSocketGrid if volume else GeometrySocket
         if shader is not None and not isinstance(shader, VolumeShader if volume else MeshShader):
-            raise TypeError("Shader settings must match the representation")
+            raise TypeError("Shader settings must match the channel")
         if not isinstance(value, expected):
             argument = "grid" if volume else "mesh"
             raise TypeError(f"Expected a nodebpy {expected.__name__} for {argument}=")
@@ -399,20 +373,21 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
 
     def _add_channel(self, name: str, socket: bpy.types.NodeSocket | None,
                      shader: VolumeShader | MeshShader | None = None,
-                     defaults: shaders.BranchDefaults | None = None) -> ChannelT:
+                     defaults: shaders.BranchDefaults | None = None) -> VolumeChannel | MeshChannel:
         """Create a bundle input and shader. Only the GUI passes an unlinked input."""
         if not name or not name.strip():
             raise ValueError("A channel needs a name")
         names = set(self.channels)
         name = unique_channel_name(validate_channel_name(name), names)
         tree = self._add_material().node_tree
-        volume = self.is_volume
+        volume = socket.type == "VALUE" if socket is not None else isinstance(shader, VolumeShader)
+        combined = shaders.ensure_combiner(tree, volume=volume)
         target = geometry.add_bundle_input(self.node_tree, name, socket, grid=volume)
         if shader is None:
             shader = VolumeShader() if volume else MeshShader()
         if shader.colormap is None:
             shader = replace(shader, colormap=default_colormap(len(names)))
-        shaders.add_branch(tree, target, shader, defaults)
+        shaders.add_branch(combined, target, shader, defaults)
         return self.channels[target.name]
 
     def _channel_bundle_input(self, ch):
@@ -421,11 +396,11 @@ class MultiChannelObject(MiNObject, Generic[ChannelT]):
         return associated_input(channel_bundle, node) if node is not None else None
 
 
-class _Channels(Mapping[str, ChannelT]):
+class _Channels(Mapping[str, VolumeChannel | MeshChannel]):
     """Resolve names on demand and bind each returned channel to its current Blender socket."""
 
-    def __init__(self, obj: MultiChannelObject[ChannelT]):
-        self._obj: MultiChannelObject[ChannelT] = obj
+    def __init__(self, obj: MultiChannelObject):
+        self._obj: MultiChannelObject = obj
 
     def _sockets(self) -> Iterator[bpy.types.NodeSocket]:
         if self._obj.exists:
@@ -433,10 +408,10 @@ class _Channels(Mapping[str, ChannelT]):
             if bundle is not None:
                 yield from (s for s in bundle.inputs if s.bl_idname != "NodeSocketVirtual")
 
-    def __getitem__(self, name: str) -> ChannelT:
+    def __getitem__(self, name: str) -> VolumeChannel | MeshChannel:
         for socket in self._sockets():
             if socket.name == name:
-                channel = cast(type[ChannelT], VolumeChannel if self._obj.is_volume else MeshChannel)
+                channel = VolumeChannel if socket.type == "VALUE" else MeshChannel
                 return channel(self._obj, socket)
         raise KeyError(name)
 

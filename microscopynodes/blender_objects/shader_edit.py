@@ -101,7 +101,7 @@ def edit_shader(editor):
             if node.parent is None:
                 node.parent = frame
         for target, source in editor._pending.items():
-            if target.node.name == "Add Shaders" and source.node.parent != frame:
+            if isinstance(editor, VolumeShaderEdit) and target == editor._output_input and source.node.parent != frame:
                 # A shared upstream shader must keep its own frame and identity.
                 relay = tree.nodes.new("NodeReroute")
                 relay.parent = frame
