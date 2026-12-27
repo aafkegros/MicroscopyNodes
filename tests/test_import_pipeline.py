@@ -201,6 +201,47 @@ def test_settings_only_offline(scene, monkeypatch):
     assert material.node_tree.nodes["[microscopy_shading_ch_id0]"].inputs["Emission / Scattering"].default_value == 1
 
 
+def test_modal_worker_only_exports_missing_channels(scene, monkeypatch):
+    import json
+    import sys
+    from microscopynodes.io.local_file_worker import main
+    from microscopynodes.handle_blender_structs.progress_handling import set_progress_path
+
+    # Cache only the volume. The second request also needs the label mesh.
+    first = ops.gui_request(bpy.context)
+    pipeline.generate_local_files(first.model.model_copy(update={"channels": first.model.channels[:1]}))
+    request = ops.gui_request(bpy.context)
+    grid, mesh = request.model.channels
+    original = mesh.data
+
+    def launch(command, **kwargs):
+        folder = Path(command[command.index("--job-dir") + 1])
+        payload = json.loads((folder / "request.json").read_text())
+        assert [item["slot"] for item in payload["channels"]] == [mesh.slot]
+        assert payload["channels"][0]["products"] == {"label_mesh": {}}
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "argv", command)
+            try:
+                main()
+            finally:
+                set_progress_path(None)
+        return SimpleNamespace(poll=lambda: 0)
+
+    monkeypatch.setattr("microscopynodes.io.local_file_process.subprocess.Popen", launch)
+    controller = pipeline.LocalFileProcess
+    monkeypatch.setattr(pipeline, "LocalFileProcess", lambda model, **kw:
+                        controller(model, "/fake/blender", kw["package_name"]))
+    job = pipeline.prepare_data(request, modal=True)
+    try:
+        assert grid.files_ready and not mesh.files_ready
+        assert job.poll(bpy.context)
+        assert mesh.data is original and mesh.files_ready
+        dataset = pipeline.apply_import(job)
+        assert dataset.volume.exists and dataset.labelmask.exists
+    finally:
+        job.close()
+
+
 def test_modal_worker_result_consumed_once(scene, monkeypatch):
     request = ops.gui_request(bpy.context)
     export = pipeline.generate_local_files

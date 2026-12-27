@@ -114,7 +114,7 @@ def test_settings_only_keeps_data(reload_scene, monkeypatch, start):
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", unexpected)
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files", unexpected)
     monkeypatch.setattr("microscopynodes.blender_state.in_memory.StreamingDataset.__init__", unexpected)
-    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.resolve_cache", unexpected)
+    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.channel_cache_path", unexpected)
     scene.MiN_update_data = False
     scene.MiN_cache_option = "WITH_PROJECT" if start == "IN_RAM" else "IN_RAM"
     scene.MiN_selected_array_option = "0" if start == "IN_RAM" else "DYNAMIC"

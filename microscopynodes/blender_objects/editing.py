@@ -6,7 +6,6 @@ from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid
 
 from ..blender_state.sources import _wrap_volume, source_id
-from ..io.artifacts import ChannelImportModel
 from ..data_model import CacheOption, FilePath, Resolution, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume
 from ..nodes.geometry.utilities._import_access import is_bound
@@ -97,8 +96,7 @@ class _EditSession:
         else:
             slot = int(source_id(node).removeprefix("ch_id"))
         check_units(ds, source)
-        local = SourceImport(data=source, name=name, slot=slot, products={"grid": ChannelImportModel()},
-                             cache_option=option, cache_root=root)
+        local = SourceImport.plan(source, name=name, slot=slot, cache_option=option, cache_root=root)
         if node is None:
             node = self.obj._create_import(local)
             node.inputs["Holder"].default_value = holder

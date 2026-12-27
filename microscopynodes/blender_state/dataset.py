@@ -407,8 +407,7 @@ class Dataset:
             result.append(wrap_import(obj._import_node(item)))
         return result
 
-    def _apply_batch(self, dataset_model, visualization, *, slice_cube_mode, update_data,
-                       update_settings, stream, append=False, targets=(), independent=()):
+    def _apply_batch(self, request, stream):
         """Create or update this dataset's Blender objects and their node links.
 
         For a data update, prepare_data has already supplied file paths and
@@ -421,7 +420,10 @@ class Dataset:
         A settings-only update keeps the existing data and stream. A data-only
         update preserves existing styling and initializes new representations.
         """
-        if not update_data:
+        dataset_model, visualization = request.model, request.visualization
+        slice_cube_mode, update_settings = request.slice_cube_mode, request.update_settings
+        append, targets, independent = request.append, request.targets, request.independent
+        if not request.update_data:
             objects = (self.volume, self.surface, self.labelmask)
             channels = list(zip(dataset_model.channels, visualization, strict=True))
             if update_settings:
@@ -434,14 +436,15 @@ class Dataset:
 
         # Do not move a holder or publish RAM samples before detecting protected inputs.
         if targets:
-            for node in targets:
+            for node, source in zip(targets, dataset_model.channels, strict=True):
+                if not geometry.prepared_product(node, source):
+                    raise ValueError(f"No prepared data for import {source.name!r}")
                 affine.check_writable(node)
         elif not append:
-            products = {item.identifier: item.products for item in dataset_model.channels}
+            sources = {item.identifier: item for item in dataset_model.channels}
             for node in recipes.dataset_imports(self):
-                kind = "grid" if "Grid" in node.outputs else "label_mesh"
-                product = products.get(source_id(node), {}).get(kind)
-                if product is not None and product.constructors:
+                source = sources.get(source_id(node))
+                if source is not None and geometry.prepared_product(node, source):
                     affine.check_writable(node)
         extending = (append or bool(independent)) and self.holder.DATASET_INPUT_SCALE in self.holder.object
         if extending:
@@ -465,9 +468,7 @@ class Dataset:
 
         if targets:
             for node, source in zip(targets, dataset_model.channels, strict=True):
-                if not geometry.bind_import(node, source, self.holder.object, origin, dataset_model):
-                    raise ValueError(f"No prepared data for import {source.name!r}")
-                node["_MiN_source_id"] = source.identifier
+                geometry.bind_import(node, source, self.holder.object, origin)
         else:
             self._apply_recipes(dataset_model, visualization, slice_cube_mode, origin,
                                 append=append, update_settings=update_settings)

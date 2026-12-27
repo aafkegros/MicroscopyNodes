@@ -34,8 +34,9 @@ def main():
     dataset = data_model.ImportBatch.model_validate_json(
         (job_dir / "request.json").read_text(encoding="utf-8")
     )
-    generator.generate_local_files(dataset)
-    write_atomic(job_dir / "result.json", dataset.model_dump_json())
+    artifacts = importlib.import_module(f"{arguments.package}.io.artifacts")
+    products = generator.generate_local_files(dataset)
+    write_atomic(job_dir / "result.json", artifacts.file_results.dump_json(products).decode("utf-8"))
 
 
 if __name__ == "__main__":

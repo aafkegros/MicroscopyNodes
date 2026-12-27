@@ -93,23 +93,6 @@ def file_model(path, channels, preferences, *, cache_option, cache_path, dynamic
     )
 
 
-def resolve_cache(model):
-    """Resolve each source independently, including after edits to the model."""
-    from ..io.artifacts import ChannelImportModel
-    from ..io.generate import channel_cache_path
-
-    if model.dynamic_scale and model.cache_option != "IN_RAM":
-        raise ValueError("Dynamic resolution requires IN_RAM storage")
-    for channel in model.channels:
-        option = channel.cache_option or model.cache_option
-        root = channel.cache_root if channel.cache_option else model.cache_path
-        path = channel_cache_path(option, root, channel.data.source)
-        if path != channel.cache_path:
-            # Prepared imports may still point at an earlier cache directory.
-            channel.products = {key: ChannelImportModel() for key in channel.products}
-            channel.cache_path = path
-
-
 def from_file(path, preferences, *, resolution, cache_option, cache_path, axes_order):
     options = read_options(str(path), preferences, axes_order=axes_order)
     if not options:

@@ -54,4 +54,4 @@ def generate_local_files(dataset_model, *, cached_only=False):
         with source_progress(messages, channel.data.source):
             if prepare_channel_files(channel, cached_only=cached_only) is None:
                 return None
-    return dataset_model
+    return {ch.identifier: ch.products for ch in dataset_model.channels}

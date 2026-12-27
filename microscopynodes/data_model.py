@@ -8,7 +8,7 @@ import numpy as np
 import cmap
 from cmap import Color, Colormap
 from .handle_blender_structs.units import output_scale_for_import_scale, unit_label_from_value, unit_value
-from .io.artifacts import ChannelImportModel
+from .io.artifacts import ChannelImportModel, Products
 
 #######
 #
@@ -527,13 +527,36 @@ class SourceImport(BaseModel):
     name: str
     slot: int = Field(ge=0)
     # Keys describe requested products. Preparation fills the constructors and metadata.
-    products: dict[Literal["grid", "label_mesh"], ChannelImportModel]
+    products: Products
     mesh_resolution: int = 0
-    # Optional per-import override. cache_path is the resolved artifact directory.
-    cache_option: CacheOption | None = None
+    # Effective policy on the node. cache_path is the resolved artifact directory.
+    cache_option: CacheOption = "IN_RAM"
     cache_root: str = ""
     cache_path: str = ""
     force_remaking_files: bool = False
+
+    @classmethod
+    def plan(cls, source: SourceModel, *, slot: int, name: str, cache_option: CacheOption = "IN_RAM",
+             cache_root: str = "", grid: bool = True, mesh_resolution: int | None = None,
+             force_remaking_files: bool = False):
+        """Describe one binding without copying its lazy data or touching Blender."""
+        products: Products = {}
+        if grid:
+            products["grid"] = ChannelImportModel()
+        if mesh_resolution is not None:
+            products["label_mesh"] = ChannelImportModel()
+        data = source.model_copy(update={"affine": [row[:] for row in source.affine]})
+        return cls(data=data, slot=slot, name=name, products=products, mesh_resolution=mesh_resolution or 0,
+                   cache_option=cache_option, cache_root=cache_root if cache_option == "PATH" else "",
+                   force_remaking_files=force_remaking_files)
+
+    @property
+    def in_ram(self) -> bool:
+        return self.cache_option == "IN_RAM"
+
+    @property
+    def files_ready(self) -> bool:
+        return all(product.file_backed for product in self.products.values())
 
     @property
     def identifier(self):
@@ -587,11 +610,11 @@ class _Dataset(BaseModel, Generic[_Channel]):
 
 
 class ImportBatch(_Dataset[SourceImport]):
-    """Serializable data for one export or RAM read, including shared storage and bounds."""
+    """Ordered source plans with dataset defaults, placement and frame bounds."""
 
     @property
     def local_files_exist(self):
-        return all(product.file_backed for ch in self.channels for product in ch.products.values())
+        return all(ch.files_ready for ch in self.channels)
 
 
 class DatasetModel(_Dataset[ChannelModel]):

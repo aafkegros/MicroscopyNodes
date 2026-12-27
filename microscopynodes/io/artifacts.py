@@ -1,8 +1,8 @@
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
 
 import numpy as np
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, TypeAdapter, field_serializer
 
 
 def file_revision(source: str) -> str:
@@ -43,6 +43,10 @@ class ChannelImportModel(BaseModel):
     @field_serializer("metadata", when_used="json")
     def serialize_metadata(self, metadata):
         return _json_safe(metadata)
+
+
+Products = dict[Literal["grid", "label_mesh"], ChannelImportModel]
+file_results = TypeAdapter(dict[str, Products])
 
 
 def write_mask(cache_path, mask):

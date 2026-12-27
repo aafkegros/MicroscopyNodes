@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ..data_model import ImportBatch
+from .artifacts import file_results
 
 
 class LocalFileProcess:
@@ -12,12 +12,19 @@ class LocalFileProcess:
         if not blender_binary:
             raise ValueError("Blender executable path is unavailable")
 
+        self.expected = {ch.identifier: set(ch.products) for ch in dataset_model.channels}
         self.job_dir = Path(tempfile.mkdtemp(prefix="microscopynodes-local-files-"))
         self.process = None
         self.log_handle = None
         try:
             (self.job_dir / "request.json").write_text(
-                dataset_model.model_dump_json(),
+                dataset_model.model_dump_json(include={"channels": {"__all__": {
+                    "slot": True, "name": True, "mesh_resolution": True,
+                    "data": {"source", "internal_path", "unit", "ix", "dataset_resolution",
+                             "axes_order", "source_axes_order", "frame_start", "frame_end", "mask_path", "min_rescale_xyz"},
+                    "cache_path": True, "force_remaking_files": True,
+                    "products": {"__all__": set()},
+                }}}),
                 encoding="utf-8",
             )
             self.log_handle = (self.job_dir / "worker.log").open("w", encoding="utf-8")
@@ -58,9 +65,10 @@ class LocalFileProcess:
         if returncode != 0:
             raise RuntimeError(self.error())
         self._close_log()
-        return ImportBatch.model_validate_json(
-            (self.job_dir / "result.json").read_text(encoding="utf-8")
-        )
+        products = file_results.validate_json((self.job_dir / "result.json").read_bytes())
+        if {key: set(items) for key, items in products.items()} != self.expected:
+            raise ValueError("File worker returned unexpected import products")
+        return products
 
     def error(self):
         self._close_log()

@@ -76,11 +76,17 @@ def apply_volume_metadata(node, metadata):
     node.inputs["Grid Name"].default_value = "data"
 
 
-def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Object, origin, batch) -> bool:
+def prepared_product(node: bpy.types.Node, source: SourceImport):
+    """Select the prepared grid or mesh that can feed this Blender node."""
+    artifact = source.products.get("grid" if "Grid" in node.outputs else "label_mesh")
+    return artifact if artifact is not None and artifact.constructors else None
+
+
+def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Object, origin) -> bool:
     """Bind this instance if its product is available. Leave Include and styling to the caller."""
     grid = "Grid" in node.outputs
-    artifact = source.products.get("grid" if grid else "label_mesh")
-    if artifact is None or not artifact.constructors:
+    artifact = prepared_product(node, source)
+    if artifact is None:
         return False
     if grid and "Vertex Offset" not in node.inputs:
         affine.check_writable(node)
@@ -90,9 +96,10 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     if grid:
         bind_grid_data(node, artifact)
         if isinstance(node, MicroscopyVolumeNode):
-            node.bound(source, batch)
+            node.bound(source)
     else:
         _write_import_inputs(node, artifact.constructors[0])
+    node["_MiN_source_id"] = source.identifier
     node.label = source.name
     if not node.inputs["Holder"].is_linked:
         node.inputs["Holder"].default_value = holder

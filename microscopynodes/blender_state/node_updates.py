@@ -5,7 +5,6 @@ import bpy
 
 from ..blender_objects.channel_inputs import is_animated
 from ..data_model import Affine, SourceImport, SourceModel, unique_channel_name, validate_channel_name
-from ..io.artifacts import ChannelImportModel
 from ..nodes.geometry.import_node import MicroscopyVolumeNode
 from ..nodes.geometry.utilities._import_access import ImportSettings, applied_settings, is_bound, reference_level
 from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, affine as calibration
@@ -86,19 +85,18 @@ def _replacement_request(ds, node, source, settings: ImportSettings | None, *, r
     else:
         slot = int(key.removeprefix("ch_id"))
     name = unique_channel_name(validate_channel_name(source.name), names)
-    grid = "Grid" in node.outputs
-    item = SourceImport(
-        data=source, slot=slot, name=name,
-        products={"grid": ChannelImportModel()} if grid else {"label_mesh": ChannelImportModel()},
-        mesh_resolution=0 if grid else node.inputs["resolution"].default_value,
+    holder = ds.holder.object
+    location = settings.cache_option if settings else holder["_MiN_cache_option"]
+    if location is None:
+        raise ValueError("Choose a cache_option with update_storage() before replacing this source")
+    item = SourceImport.plan(
+        source, slot=slot, name=name, grid=settings is not None,
+        mesh_resolution=None if settings else node.inputs["resolution"].default_value,
+        cache_option=location,
+        cache_root=(settings.cache_path or "") if settings else holder["_MiN_cache_path"],
         force_remaking_files=reload,
     )
-    if settings is None:
-        return node_request(ds, {node: item})
-    if settings.cache_option is None:
-        raise ValueError("Choose a cache_option with update_storage() before replacing this source")
-    return node_request(ds, {node: item}, cache_option=settings.cache_option,
-                        cache_path=settings.cache_path or "", dynamic_scale=settings.resolution == "dynamic")
+    return node_request(ds, {node: item}, dynamic_scale=bool(settings and settings.resolution == "dynamic"))
 
 
 def _read_options(node, path=None):

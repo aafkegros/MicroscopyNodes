@@ -14,10 +14,14 @@ Follow-up to the [custom import node](import_node.md), [Python API](implementati
 
 ## 2. Import preparation and binding
 
-- Trace a single import from `import_grid()`, a recipe, a replacement and a reload. Identify which fields belong to the requested edit, a worker payload, a generated file or the running job.
-- Review `ImportRequest`, `ImportBatch`, `SourceImport`, `ChannelImportModel` and `ImportJob` against those lifetimes. Remove duplicate fields and conversions where the same information is already available. Keep Blender references in the main process and serialize only inputs the worker needs.
-- Make preparing and binding one import the common operation. Dataset coordination reserves slots, groups compatible work, validates all targets, updates placement and timeline once, and applies recipes and scene settings. Preserve order and avoid one worker or mesh rebuild per channel.
-- Audit compatibility against released Blender files. Keep fixtures for supported ordinary groups. Remove development-only fallbacks only after identifying their provenance. Review the public `"current"` resolution default separately, preserving omission, explicit `None` and fixed levels in signatures and type hints.
+Implemented. Blender owns the live bindings. Each job keeps references and snapshots only for the duration of preparation and application.
+
+- Recipes, scripted edits, replacements and reloads use `SourceImport.plan()` to select products and storage per source. A plan copies the affine and retains lazy data. `ImportBatch` orders the plans and supplies dataset defaults, bounds and timing.
+- `ImportRequest` holds the batch, Blender targets, stale-edit checks and optional visualization settings. `ImportJob` owns the pending worker, staged RAM reader and temporary replacement directory. It reads the batch from the request.
+- Check each file cache separately. Export anonymous arrays locally. For modal imports, send reopenable cache misses to one file worker. It returns only `ChannelImportModel` products keyed by slot and kind. Validate those keys before merging into the original plans.
+- Validate the intended targets before changing placement or packing. The same binding helper applies a prepared grid or mesh to recipe and explicit nodes. Dataset coordination handles placement, timeline, recipes and scene settings once.
+- Keep ordinary groups where the existing sockets and names are sufficient. Some older group names and affine helpers shipped in 3.1.4. Full 3.x migration is outside this pass.
+- Keep `update_storage(resolution="current")`. Omission preserves the applied RAM mode or uses the reference level for file storage. Explicit `None` requests dynamic sampling and an integer pins a level.
 
 **Checks** Compare GUI and Python bindings, multi-source appends, settings-only updates, and mixed batches. Inject a failed source, cancellation and a changed target during a modal export. Verify that working data and custom links survive and temporary resources are released.
 

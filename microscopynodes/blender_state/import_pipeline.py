@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import bpy
 
@@ -19,10 +19,10 @@ from ..data_model import (
     ChannelModel, ChannelVizModel, DatasetModel, ImportBatch, SourceImport, SourceModel,
     unique_channel_name,
 )
-from ..io.artifacts import ChannelImportModel, file_revision
+from ..io.artifacts import file_revision
 from ..handle_blender_structs.dependent_props import valid_reload_object
-from ..file_to_array.options import resolve_cache
-from ..io.generate import generate_local_files
+from ..io import generate
+from ..io.generate import channel_cache_path, generate_local_files
 from ..io.local_file_process import LocalFileProcess
 from ..nodes.geometry.utilities._import_access import applied_settings, is_bound, reference_level, scale_mode
 from .dataset import Dataset
@@ -47,14 +47,14 @@ def _binding(node, source):
 @dataclass(frozen=True)
 class ImportRequest:
     model: ImportBatch
-    visualization: tuple[ChannelVizModel, ...]
-    slice_cube_mode: str
     scene: bpy.types.Scene
     holder: bpy.types.Object | None
-    update_data: bool
-    update_settings: bool
-    overwrite_background_color: bool
-    overwrite_render_settings: bool
+    visualization: tuple[ChannelVizModel, ...] = ()
+    slice_cube_mode: str = "SHADER"
+    update_data: bool = True
+    update_settings: bool = False
+    overwrite_background_color: bool = False
+    overwrite_render_settings: bool = False
     append: bool = False
     # Keep explicit node targets on the main thread in batch order.
     targets: tuple[bpy.types.Node, ...] = ()
@@ -73,84 +73,78 @@ class ImportRequest:
 
 
 def build_request(
-    model: DatasetModel | ImportBatch, *, context=None, holder=None, update_data=True, update_settings=True,
-    overwrite_background_color=False, overwrite_render_settings=False, append=False, reserved_slots=(), targets=(),
+    model: DatasetModel, *, context=None, holder=None, update_data=True, update_settings=True,
+    overwrite_background_color=False, overwrite_render_settings=False, append=False, reserved_slots=(),
 ) -> ImportRequest:
     """Freeze caller options and editable fields without copying lazy arrays or reading data."""
     context = context or bpy.context
-    if targets and (not isinstance(model, ImportBatch) or len(targets) != len(model.channels)):
-        raise ValueError("Explicit targets require one node per prepared source")
     if not model.channels:
         raise ValueError("Import requires at least one source channel")
     if holder is None and update_settings and not update_data:
         raise ValueError("A settings-only update requires a reload holder")
     independent: tuple[bpy.types.Node, ...] = ()
-    visualization: tuple[ChannelVizModel, ...] = ()
-    slice_cube_mode = "SHADER"
-    if isinstance(model, DatasetModel):
-        # Snapshot visualization independently. RAM and file workers only
-        # receive the data batch, including explicit requested artifacts.
-        channels = [ch.model_copy(update={"viz": ChannelVizModel.model_validate(dict(ch.viz))})
-                    for ch in model.channels]
-        config = DatasetModel(**{**dict(model), "channels": channels})
-        visualization = tuple(ch.viz for ch in config.channels)
-        slice_cube_mode = config.slice_cube_mode
-        used = set(reserved_slots)
-        recipe_slots: dict[int, set[int]] = {}
-        if holder is not None and not append:
-            ds = Dataset.from_holder(holder)
-            managed = set(recipes.dataset_imports(ds))
-            preserved = []
-            for node in ds._imports():
-                index = source_id(node).removeprefix("ch_id")
-                if not index.isdigit():
-                    continue
-                if node not in managed:
-                    used.add(int(index))
-                    if is_bound(node):
-                        preserved.append(node)
-                elif "channel_ix" in node.inputs:
-                    recipe_slots.setdefault(node.inputs["channel_ix"].default_value, set()).add(int(index))
-            independent = tuple(preserved)
-            if independent and update_data:
-                check_units(ds, config.channels[0].source)
-        imports = []
-        for name, ch in zip(config.sources, config.channels):
-            source = ch.source
-            # Reuse the recipe's slot even if another import occupies the file index.
-            existing = recipe_slots.get(source.ix, set()) - used
-            if existing:
-                slot = min(existing)
-                used.add(slot)
-            else:
-                slot = allocate_slot(source, used)
-            products: dict[Literal["grid", "label_mesh"], ChannelImportModel] = {}
-            if ch.viz.volume or ch.viz.surface:
-                products["grid"] = ChannelImportModel()
-            if ch.viz.labelmask:
-                products["label_mesh"] = ChannelImportModel()
-            imports.append(SourceImport(
-                data=source, slot=slot, name=name, products=products,
-                mesh_resolution=ch.viz.surf_resolution if ch.viz.labelmask else 0,
-                force_remaking_files=ch.force_remaking_files,
-            ))
-        model = ImportBatch(name=config.name, channels=imports, cache_option=config.cache_option,
-                            cache_path=config.cache_path, dynamic_scale=config.dynamic_scale)
-    for item in model.channels:
-        item.data = item.data.model_copy(update={"affine": [row[:] for row in item.data.affine]})
+    # Snapshot visualization independently. RAM and file workers only
+    # receive the data batch, including explicit requested artifacts.
+    channels = [ch.model_copy(update={"viz": ChannelVizModel.model_validate(dict(ch.viz))})
+                for ch in model.channels]
+    config = DatasetModel(**{**dict(model), "channels": channels})
+    if update_data and config.dynamic_scale and config.cache_option != "IN_RAM":
+        raise ValueError("Dynamic resolution requires IN_RAM storage")
+    used = set(reserved_slots)
+    recipe_slots: dict[int, set[int]] = {}
+    if holder is not None and not append:
+        ds = Dataset.from_holder(holder)
+        managed = set(recipes.dataset_imports(ds))
+        preserved = []
+        for node in ds._imports():
+            index = source_id(node).removeprefix("ch_id")
+            if not index.isdigit():
+                continue
+            if node not in managed:
+                used.add(int(index))
+                if is_bound(node):
+                    preserved.append(node)
+            elif "channel_ix" in node.inputs:
+                recipe_slots.setdefault(node.inputs["channel_ix"].default_value, set()).add(int(index))
+        independent = tuple(preserved)
+        if independent and update_data:
+            check_units(ds, config.channels[0].source)
+    imports = []
+    for name, ch in zip(config.sources, config.channels):
+        source = ch.source
+        # Reuse the recipe's slot even if another import occupies the file index.
+        existing = recipe_slots.get(source.ix, set()) - used
+        if existing:
+            slot = min(existing)
+            used.add(slot)
+        else:
+            slot = allocate_slot(source, used)
+        imports.append(SourceImport.plan(
+            source, slot=slot, name=name, cache_option=config.cache_option, cache_root=config.cache_path,
+            grid=ch.viz.volume or ch.viz.surface,
+            mesh_resolution=ch.viz.surf_resolution if ch.viz.labelmask else None,
+            force_remaking_files=ch.force_remaking_files,
+        ))
+    batch = ImportBatch(name=config.name, channels=imports, cache_option=config.cache_option,
+                        cache_path=config.cache_path, dynamic_scale=config.dynamic_scale)
+    return _request(batch, context=context, holder=holder, visualization=tuple(ch.viz for ch in config.channels),
+                    slice_cube_mode=config.slice_cube_mode, independent=independent,
+                    update_data=update_data, update_settings=update_settings, append=append or holder is None,
+                    overwrite_background_color=overwrite_background_color,
+                    overwrite_render_settings=overwrite_render_settings)
+
+
+def _request(model: ImportBatch, *, context, holder, targets=(), **options) -> ImportRequest:
+    """Resolve storage and capture the live bindings guarded by this job."""
     request = ImportRequest(
-        model=model, visualization=visualization, slice_cube_mode=slice_cube_mode,
-        scene=context.scene, holder=holder,
-        update_data=update_data, update_settings=update_settings,
-        overwrite_background_color=overwrite_background_color,
-        overwrite_render_settings=overwrite_render_settings, append=append or holder is None,
-        targets=targets, independent=independent,
+        model=model, scene=context.scene, holder=holder, targets=targets, **options,
         original_bindings=tuple(_binding(n, ch) for n, ch in zip(targets, model.channels)),
         registration=holder.get("_MiN_stream_id") if holder is not None else None,
     )
     request.validate_target(context)
-    if update_data:
-        resolve_cache(request.model)
+    if request.update_data:
+        for item in model.channels:
+            item.cache_path = channel_cache_path(item.cache_option, item.cache_root, item.data.source)
     return request
 
 
@@ -236,13 +230,15 @@ def retry_import(obj, pending, source, name):
                  and node.inputs["channel_ix"].default_value == source.ix), None)
 
 
-def node_request(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport], **storage) -> ImportRequest:
+def node_request(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport], *,
+                 dynamic_scale: bool | None = None) -> ImportRequest:
     """Stage selected imports using their requested settings, without changing active sockets."""
     holder = dataset.holder.object
     options = _storage(holder)
-    options.update(storage)
+    if dynamic_scale is not None:
+        options["dynamic_scale"] = dynamic_scale
     model = ImportBatch(channels=list(pending.values()), **options)
-    return build_request(model, holder=holder, append=True, update_settings=False, targets=tuple(pending))
+    return _request(model, context=bpy.context, holder=holder, targets=tuple(pending), append=True)
 
 
 def bind_pending_imports(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport]):
@@ -268,12 +264,15 @@ class ImportJob:
     """
 
     request: ImportRequest
-    model: ImportBatch
     stream: "StreamingDataset | None" = None
     worker: LocalFileProcess | None = None
     reload_cache: TemporaryDirectory | None = None
     ready: bool = False
     closed: bool = False
+
+    @property
+    def model(self) -> ImportBatch:
+        return self.request.model
 
     def poll(self, context) -> bool:
         """Advance a modal job without applying anything to the target holder."""
@@ -284,10 +283,7 @@ class ImportJob:
             if self.stream is not None:
                 self.ready = self.stream.refresh()
             elif self.worker is not None and self.worker.poll() is not None:
-                result = self.worker.result()
-                # A worker only sees reopenable sources. Merge its artifacts without
-                # losing anonymous arrays or lazy reader state on the original request.
-                products = {ch.identifier: ch.products for ch in result.channels}
+                products = self.worker.result()
                 for ch in self.model.channels:
                     if ch.identifier in products:
                         ch.products = products[ch.identifier]
@@ -323,8 +319,7 @@ def _reopen_grids(nodes):
             data = SourceModel.from_file(bpy.path.abspath(path), channel=settings.channel,
                                          resolution=reference_level(node),
                                          axes_order=node.get("_MiN_axes"))
-            channels[key] = SourceImport(data=data, slot=int(key[5:]), name=node.label,
-                                         products={"grid": ChannelImportModel()})
+            channels[key] = SourceImport.plan(data, slot=int(key[5:]), name=node.label)
         except Exception as exc:
             missing[key] = (path, f"{node.label or node.name}: {exc}")
     return list(channels.values()), missing
@@ -336,7 +331,9 @@ def _prepare_ram(job, context, *, modal):
     from .streams import stream_for_holder
 
     request, model = job.request, job.model
-    channels = [ch for ch in model.channels if (ch.cache_option or model.cache_option) == "IN_RAM"]
+    channels = [ch for ch in model.channels if ch.in_ram]
+    if not channels:
+        return True
     previous = None
     missing = {}
     replacing = set(request.targets)
@@ -348,18 +345,15 @@ def _prepare_ram(job, context, *, modal):
         retained = live - replacing
         if not retained:
             previous = None
-        elif previous is None and channels:
+        elif previous is None:
             reopened, missing = _reopen_grids(retained)
             channels.extend(reopened)
-    if not channels:
-        # A file-only job can leave the active reader in place until commit.
-        return True
     ram = model.model_copy(update={"channels": channels, "cache_option": "IN_RAM"})
     pending = {node: ch.identifier for node, ch in zip(request.targets, model.channels)
-               if (ch.cache_option or model.cache_option) == "IN_RAM"}
+               if ch.in_ram}
     planned = tuple((ch.identifier, kind)
                     for ch, viz in zip(model.channels, request.visualization)
-                    if (ch.cache_option or model.cache_option) == "IN_RAM"
+                    if ch.in_ram
                     for kind in ("volume", "surface") if getattr(viz, kind))
     job.stream = StreamingDataset(context, ram, previous=previous, replacing=replacing)
     job.stream.unavailable.update(missing)
@@ -368,6 +362,32 @@ def _prepare_ram(job, context, *, modal):
         request.holder, model, interactive=modal, pending_imports=pending, recipes=planned,
         append=request.append or bool(request.independent),
     )
+
+
+def _prepare_files(job: ImportJob, *, modal: bool):
+    """Reuse each cache independently and send only reopenable misses to one worker."""
+    local, remote = [], []
+    for item in job.model.channels:
+        if item.in_ram or (item.files_ready and not item.force_remaking_files):
+            continue
+        if generate.prepare_channel_files(item, cached_only=True) is not None:
+            continue
+        if len(job.request.targets) == 1 and item.force_remaking_files:
+            # Leave the currently bound files intact if the replacement is cancelled.
+            cache = Path(item.cache_path)
+            job.reload_cache = TemporaryDirectory(dir=cache.parent, prefix=cache.name + "-", delete=False)
+            item.cache_path = job.reload_cache.name
+        if modal and not item.data.is_anonymous:
+            remote.append(item)
+        else:
+            local.append(item)
+    if local:
+        generate_local_files(job.model.model_copy(update={"channels": local}))
+    if remote:
+        job.worker = LocalFileProcess(
+            job.model.model_copy(update={"channels": remote}),
+            blender_binary=bpy.app.binary_path, package_name=__package__.rsplit(".", 1)[0],
+        )
 
 
 def prepare_data(request: ImportRequest, *, context=None, modal=False) -> ImportJob:
@@ -392,35 +412,14 @@ def prepare_data(request: ImportRequest, *, context=None, modal=False) -> Import
     """
     context = context or bpy.context
     request.validate_target(context)
-    model = request.model
-    job = ImportJob(request, model)
+    job = ImportJob(request)
     try:
         if not request.update_data:
             job.ready = True
             return job
-        files = [ch for ch in model.channels if (ch.cache_option or model.cache_option) != "IN_RAM"]
-        if len(request.targets) == 1 and files and files[0].force_remaking_files:
-            # A cancelled reload must never overwrite the VDBs still in use.
-            cache = Path(files[0].cache_path)
-            job.reload_cache = TemporaryDirectory(dir=cache.parent, prefix=cache.name + "-", delete=False)
-            files[0].cache_path = job.reload_cache.name
-        if files:
-            # Each item carries its own resolved directory. One worker can write
-            # multiple cache locations without changing the order of the request.
-            batch = model.model_copy(update={"channels": files})
-            cached = batch.local_files_exist and not any(ch.force_remaking_files for ch in files)
-            if not cached and generate_local_files(batch, cached_only=True) is None:
-                local = [ch for ch in files if not modal or ch.data.is_anonymous]
-                if local:
-                    generate_local_files(batch.model_copy(update={"channels": local}))
-                if modal:
-                    reopenable = [ch for ch in files if not ch.data.is_anonymous]
-                    if reopenable:
-                        job.worker = LocalFileProcess(
-                            batch.model_copy(update={"channels": reopenable}),
-                            blender_binary=bpy.app.binary_path, package_name=__package__.rsplit(".", 1)[0],
-                        )
-                        return job
+        _prepare_files(job, modal=modal)
+        if job.worker is not None:
+            return job
         job.ready = _prepare_ram(job, context, modal=modal)
         return job
     except Exception:
@@ -480,15 +479,14 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         for node, ch, original in zip(request.targets, job.model.channels, request.original_bindings, strict=True):
             if node not in live or _binding(node, ch) != original:
                 raise ValueError("The target import node changed during preparation")
-            if (ch.cache_option or job.model.cache_option) != "IN_RAM" and not all(
-                    product.file_backed for product in ch.products.values()):
-                raise ValueError("Missing data for the target import node")
     elif request.append and dataset is not None:
         # A modal export can outlive another append to this same holder.
         occupied = _reserved_slots(dataset)
         names = dataset._source_names()
         if any(ch.slot in occupied or ch.name in names for ch in job.model.channels):
             raise ValueError("The dataset changed during import. Retry adding these channels.")
+    if request.update_data and any(not ch.in_ram and not ch.files_ready for ch in job.model.channels):
+        raise ValueError("Missing data for the target import node")
     if request.update_settings:
         if request.overwrite_background_color:
             set_background_color(request.visualization)
@@ -497,10 +495,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     with _preserve_selection(context):
         if dataset is None:
             dataset = Dataset._from_scene(request.scene)
-        dataset._apply_batch(request.model, request.visualization, slice_cube_mode=request.slice_cube_mode,
-                               update_data=request.update_data, update_settings=request.update_settings,
-                               stream=job.stream, append=request.append, targets=request.targets,
-                               independent=request.independent)
+        dataset._apply_batch(request, job.stream)
         # Blender now owns the attached stream and any newly bound VDB paths.
         job.stream = None
         job.reload_cache = None

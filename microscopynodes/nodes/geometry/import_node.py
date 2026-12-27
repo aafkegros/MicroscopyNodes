@@ -85,15 +85,13 @@ class MicroscopyVolumeNode(bpy.types.GeometryNodeCustomGroup):
         self["_MiN_channels"], self["_MiN_levels"] = choices
         self["_MiN_menu_path"] = self.file_path
 
-    def bound(self, source, batch):
+    def bound(self, source):
         """Reflect only committed data. No reader or source model is stored on the node."""
         from ...file_to_array.options import source_choices
 
         data = source.data
-        location = source.cache_option or batch.cache_option
-        root = source.cache_root if source.cache_option else batch.cache_path
-        self["_MiN_location"] = location
-        self["_MiN_cache_root"] = root if location == "PATH" else ""
+        self["_MiN_location"] = source.cache_option
+        self["_MiN_cache_root"] = source.cache_root
         self["_MiN_axes"] = data.source_axes_order or data.axes_order
         settings = self.applied_settings
         self["channel"] = settings.channel

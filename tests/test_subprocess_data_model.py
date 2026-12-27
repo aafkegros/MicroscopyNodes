@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -139,11 +140,7 @@ def test_local_file_worker_round_trips_a_json_job(tmp_path, monkeypatch):
     run_local_file_worker()
     set_progress_path(None)
 
-    restored = ImportBatch.model_validate_json(
-        (job_dir / "result.json").read_text(encoding="utf-8")
-    )
-    assert restored.name == dataset.name
-    assert restored.local_files_exist
+    assert json.loads((job_dir / "result.json").read_text()) == {"ch_id0": {}}
 
 
 def test_local_file_process_owns_command_protocol_and_cleanup(tmp_path, monkeypatch):
@@ -173,10 +170,10 @@ def test_local_file_process_owns_command_protocol_and_cleanup(tmp_path, monkeypa
         launched["command"] = command
         job_dir = Path(command[command.index("--job-dir") + 1])
         request = job_dir / "request.json"
-        (job_dir / "result.json").write_text(
-            request.read_text(encoding="utf-8"),
-            encoding="utf-8",
-        )
+        payload = json.loads(request.read_text())
+        assert set(payload) == {"channels"}
+        assert "cache_root" not in payload["channels"][0]
+        (job_dir / "result.json").write_text(json.dumps({"ch_id0": {}}))
         (job_dir / "progress.txt").write_text("working", encoding="utf-8")
         return CompletedProcess()
 
@@ -191,7 +188,10 @@ def test_local_file_process_owns_command_protocol_and_cleanup(tmp_path, monkeypa
     assert launched["command"][0] == "/path/to/blender"
     assert "--background" in launched["command"]
     assert controller.progress() == "working"
-    assert controller.result().name == dataset.name
+    assert controller.result() == {"ch_id0": {}}
+    (job_dir / "result.json").write_text("{}")
+    with pytest.raises(ValueError, match="unexpected import products"):
+        controller.result()
 
     controller.close()
     assert not job_dir.exists()
