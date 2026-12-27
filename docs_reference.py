@@ -139,15 +139,24 @@ def _node_reference(namespace, groups):
         ])
         if name == "ImportMicroscopyVolume":
             sections.append("**Managed import** returned by `MultiChannelObject.import_grid()`")
-            properties = ["| Applied property | Type |", "| --- | --- |"]
-            for method in members.values():
-                if isinstance(method, ast.FunctionDef) and any(
-                        ast.unparse(d) == "property" for d in method.decorator_list):
+            access = ast.parse(path.with_name("_import_access.py").read_text(encoding="utf-8"))
+            base = next(cls for cls in access.body if isinstance(cls, ast.ClassDef) and cls.name == "_ImportAccess")
+            properties = ["| Property | Type |", "| --- | --- |"]
+            methods = []
+            for method in [*base.body, *group.body]:
+                if not isinstance(method, ast.FunctionDef) or method.name.startswith("_"):
+                    continue
+                if any(ast.unparse(d) == "property" for d in method.decorator_list):
                     properties.append(f"| `.{method.name}` | `{ast.unparse(method.returns)}` |")
-            update = members["update_storage"]
-            update.args.args.pop(0)
-            sections.extend(["\n".join(properties), _node_signature("import_node", update.name, update.args, update.returns),
-                             ast.get_docstring(update) or "", "**Geometry Nodes sockets**"])
+                else:
+                    method.args.args.pop(0)
+                    methods.extend([_node_signature("import_node", method.name, method.args, method.returns),
+                                    ast.get_docstring(method) or ""])
+            fields = next(cls for cls in access.body if isinstance(cls, ast.ClassDef) and cls.name == "ImportSettings")
+            settings = [f"`.{ast.unparse(f.target)}` (`{ast.unparse(f.annotation)}`)"
+                        for f in fields.body if isinstance(f, ast.AnnAssign)]
+            sections.extend(["\n".join(properties), "**ImportSettings**", ", ".join(settings),
+                             *methods, "**Geometry Nodes sockets**"])
         rows = ["| Socket | Type |", "| --- | --- |"]
         for accessor, prefix in (("_Inputs", "i"), ("_Outputs", "o")):
             sockets = [

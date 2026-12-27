@@ -87,6 +87,9 @@ def test_runtime_type_hints():
         check_hints(cls.affine.fget)
         check_hints(cls.update_source)
         check_hints(cls.update_affine)
+    for prop in ("is_bound", "is_ram", "requested_settings", "applied_settings"):
+        check_hints(getattr(ImportMicroscopyVolume, prop).fget)
+    check_hints(ImportMicroscopyVolume.apply_settings)
     assert get_type_hints(micn.VolumeChannel.import_node.fget)["return"] == ImportMicroscopyVolume | None
     assert get_type_hints(micn.MeshChannel.import_node.fget)["return"] == (
         ImportMicroscopyVolume | ImportMicroscopyMeshes | None
@@ -155,6 +158,9 @@ def test_generated_reference(reference_pages):
     assert "_apply_batch" not in text and "_defaults:" not in text
 
     assert "import_node.update_storage(" in compact
+    assert "import_node.apply_settings()" in compact
+    assert "<code>.is_bound</code>" in reference_pages["geometry"]
+    assert "<code>.requested_settings</code>" in reference_pages["geometry"]
     assert "<code>.cache_option</code>" in reference_pages["geometry"]
     assert "<code>.i.mask</code>" in reference_pages["geometry"]
     assert "<code>.o.inside_mask</code>" in reference_pages["geometry"]

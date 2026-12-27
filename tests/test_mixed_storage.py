@@ -124,7 +124,7 @@ def test_cancel_node_export(sources, tmp_path, monkeypatch):
         assert bpy.ops.microscopynodes.cancel_load() == {"FINISHED"}
         operator = SimpleNamespace(job=job, _cleanup=lambda context: job.close())
         assert MIN_OT_Apply_Import.modal(operator, context, SimpleNamespace(type="TIMER")) == {"CANCELLED"}
-        assert closed and node.applied_location == "IN_RAM"
+        assert closed and node.applied_settings.cache_option == "IN_RAM"
     finally:
         wm.MiN_load_running = wm.MiN_cancel_load_requested = False
         job.close()

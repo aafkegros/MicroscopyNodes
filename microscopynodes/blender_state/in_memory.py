@@ -8,6 +8,7 @@ from mathutils import Matrix
 
 from ..blender_objects.holder import Holder
 from ..nodes.geometry.builders import apply_volume_metadata
+from ..nodes.geometry.utilities._import_access import scale_mode
 from ..file_to_array.options import read_source_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
@@ -270,9 +271,8 @@ class StreamingDataset:
             # job must not edit the active stream or its metadata on cancellation.
             from .dataset import Dataset
             from .sources import source_id
-            live = {source_id(n) for n in Dataset.from_holder(previous.holder)._imports()
-                    if n not in replacing and not n.get("_MiN_unloaded") and "Source" in n.inputs
-                    and n.inputs["Source"].default_value == "In RAM"}
+            live = {source_id(n) for n in Dataset.from_holder(previous.holder)._ram_imports()
+                    if n not in replacing}
             self.dataset_origin = previous.dataset_origin
             self.unavailable = {key: error for key, error in previous.unavailable.items() if key in live}
             for old in previous.channels:
@@ -296,7 +296,7 @@ class StreamingDataset:
         self._staging_holder = holder if append else None
         self._pending_imports = dict(pending_imports)
         # Preserve a scripted scale choice even when Include defers the first read.
-        modes = {key: n.inputs["Scale Mode"].default_value for n, key in self._pending_imports.items()
+        modes = {key: scale_mode(n) for n, key in self._pending_imports.items()
                  if "Scale Mode" in n.inputs and n.get("_MiN_unloaded") and n.inputs["original_path"].default_value}
         for channel in self.channels:
             if channel.channel.identifier in modes:
@@ -453,9 +453,8 @@ class StreamingDataset:
     def offline_nodes(self):
         from .dataset import Dataset
         from .sources import source_id
-        for node in Dataset._from_scene(self.scene, self.holder)._imports():
-            if (source_id(node) in self.unavailable and not node.get("_MiN_unloaded")
-                    and "Source" in node.inputs and node.inputs["Source"].default_value == "In RAM"):
+        for node in Dataset._from_scene(self.scene, self.holder)._ram_imports():
+            if source_id(node) in self.unavailable:
                 yield node
 
     def store_volume_data(self):

@@ -9,6 +9,7 @@ from ..blender_objects.channels import inclusion_control
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..io.multiscale import Frustum
 from ..nodes.geometry import affine as calibration
+from ..nodes.geometry.utilities._import_access import is_ram, scale_mode
 from .sources import is_stream_input, source_id
 
 
@@ -59,7 +60,7 @@ def _required_trees(holder, deps, render):
 def _channel(node, sources, pending, bound):
     if node in pending:
         return sources[pending[node]]
-    if node.get("_MiN_unloaded") or node.inputs["Source"].default_value != "In RAM":
+    if not is_ram(node):
         return None
     # Use the actual instance on ordinary refreshes. Graph IDs resolve a
     # recipe on attachment, a new duplicate, or a fresh tree after undo.
@@ -137,7 +138,7 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
                     affine = calibration.read(current)
                 except ValueError:
                     affine = None  # Custom links require an uncropped view within budget.
-            mode = channel.mode if node in pending else current.inputs["Scale Mode"].default_value
+            mode = channel.mode if node in pending else scale_mode(current)
             add(channel, node, None, world, mode, affine)
 
     for key, recipe in recipes:

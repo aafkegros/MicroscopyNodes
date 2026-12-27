@@ -71,9 +71,10 @@ def read(node) -> np.ndarray:
 def absolute(node) -> np.ndarray:
     """Undo the physical offset applied before storing single-precision coefficients."""
     from ...blender_objects.holder import Holder
+    from .utilities._import_access import is_bound
 
     holder = node.inputs["Holder"]
-    if holder.is_linked or holder.default_value is None or node.get("_MiN_unloaded"):
+    if holder.is_linked or holder.default_value is None or not is_bound(node):
         raise ValueError("Reading calibration requires a bound import with a directly assigned holder")
     bounds = holder.default_value.get(Holder.DATASET_INTERMEDIATE_BBOX)
     if bounds is None:

@@ -19,7 +19,7 @@ from nodebpy.types import (
 
 from ....data_model import CacheOption, FilePath, Resolution
 from .. import affine
-from ._import_access import _ImportAccess
+from ._import_access import ImportSettings, _ImportAccess, applied_settings, is_ram
 from .packed_volume import PackedVolume
 from .holder_bundle_inputs import HolderBundleInputs
 
@@ -30,24 +30,47 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
     _name = "Import Microscopy Volume"
 
     @property
+    def is_ram(self) -> bool:
+        """Whether this binding uses packed RAM samples, including saved offline samples."""
+        return is_ram(self.node)
+
+    @property
+    def applied_settings(self) -> ImportSettings:
+        """Read path, channel, resolution, cache_option and cache_path from the live binding."""
+        return applied_settings(self.node)
+
+    @property
+    def requested_settings(self) -> ImportSettings:
+        """Read the editor controls. Ordinary groups only have applied settings."""
+        settings = getattr(self.node, "requested_settings", None)
+        return settings if settings is not None else self.applied_settings
+
+    @property
     def cache_option(self) -> CacheOption | None:
         """Applied storage, or None if a legacy group has no identifiable cache location."""
-        from ....blender_state.node_updates import applied_storage
-        return applied_storage(self.node)[0]
+        return self.applied_settings.cache_option
 
     @property
     def cache_path(self) -> str | None:
         """Custom cache root for PATH storage, otherwise None."""
-        from ....blender_state.node_updates import applied_storage
-        return applied_storage(self.node)[1] or None
+        return self.applied_settings.cache_path
 
     @property
     def resolution(self) -> Resolution:
         """Applied zero-based level or `"dynamic"` for adaptive RAM sampling."""
-        inputs = self.node.inputs
-        if "Scale Mode" in inputs and inputs["Scale Mode"].default_value == "Multiscale":
-            return "dynamic"
-        return inputs["scale"].default_value
+        return self.applied_settings.resolution
+
+    def apply_settings(self) -> Self:
+        """Apply pending node edits synchronously, including any required file export.
+
+        Returns this wrapper. Unchanged settings leave the current binding in place.
+        """
+        from ....blender_state.import_pipeline import run_import
+        from ....blender_state.node_updates import settings_request
+
+        if self.requested_settings != self.applied_settings:
+            run_import(settings_request(self.node))
+        return self
 
     def update_storage(
         self, *, cache_option: CacheOption | None = None, cache_path: FilePath | None = None,

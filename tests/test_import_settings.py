@@ -132,7 +132,7 @@ def test_storage_change_preserves_sibling(sources, tmp_path):
     a.resolution = "0"
     stream = streams.stream_for_holder(ds.holder.object)
     apply(a)
-    assert a.applied_location == "TEMPORARY"
+    assert a.applied_settings.cache_option == "TEMPORARY"
     assert streams.stream_for_holder(ds.holder.object) is stream
     assert {node for c in stream.channels for node in c.nodes} == {b}
     bpy.context.scene.frame_set(1)
@@ -154,7 +154,7 @@ def test_ram_edits_coalesce_and_files_wait_for_apply(sources, monkeypatch):
     node.file_path = "invalid.tif"
     node.file_path = str(sources[1])
     assert volume._flush_edits() == pytest.approx(.3)
-    assert node.applied_settings[0] == str(sources[0])
+    assert node.applied_settings.path == str(sources[0])
     now = 1.
     assert volume._flush_edits() is None
     assert node.requested_settings == node.applied_settings
@@ -168,10 +168,50 @@ def test_ram_edits_coalesce_and_files_wait_for_apply(sources, monkeypatch):
     node.resolution = "0"
     now = 3.
     assert volume._flush_edits() is None
-    assert node.applied_location == "IN_RAM"
+    assert node.applied_settings.cache_option == "IN_RAM"
     apply(node)
-    assert node.applied_location == "TEMPORARY"
+    assert node.applied_settings.cache_option == "TEMPORARY"
     node.cache_option = "IN_RAM"
     node.id_data.nodes.remove(node)
     now = 4.
     assert volume._flush_edits() is None
+
+
+def test_live_wrapper_settings_and_apply(sources, tmp_path, monkeypatch):
+    ds = micn.Dataset()
+    with ds.object("Mix") as obj:
+        raw = obj.import_grid(sources[0], name="DNA")
+        assert not raw.is_bound and not raw.is_ram
+
+    n = raw.node
+    assert raw.is_bound and raw.is_ram
+    original = raw.applied_settings
+    assert original.path == str(sources[0]) and original.channel == 0
+    assert original.cache_option == "IN_RAM" and original.cache_path is None
+    assert original.resolution == "dynamic"
+    with pytest.raises(AttributeError):
+        original.channel = 3
+
+    with monkeypatch.context() as patch:
+        patch.setattr(node_updates, "_read_options", lambda *args: pytest.fail("Unexpected metadata read"))
+        assert raw.apply_settings() is raw
+        n.inputs["Scale Mode"].default_value = "Static Scale"
+        assert raw.applied_settings.resolution == raw.resolution == 0
+        assert original.resolution == raw.requested_settings.resolution == "dynamic"
+        n.inputs["Scale Mode"].default_value = "Multiscale"
+        n.inputs["Include"].default_value = False
+        assert n in ds._ram_imports() and raw.is_ram
+        n.inputs["Include"].default_value = True
+        n.cache_option = "PATH"
+        n.cache_path = str(tmp_path)
+        assert raw.requested_settings.cache_path == str(tmp_path)
+        with pytest.raises(ValueError, match="fixed level"):
+            raw.apply_settings()
+        assert raw.applied_settings == original
+
+    n.resolution = "0"
+    assert raw.apply_settings() is raw
+    assert raw.is_bound and not raw.is_ram and not list(ds._ram_imports())
+    assert raw.applied_settings == raw.requested_settings
+    assert raw.cache_option == "PATH" and raw.cache_path == str(tmp_path)
+    assert original.cache_option == "IN_RAM"

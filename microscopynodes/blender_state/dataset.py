@@ -23,8 +23,9 @@ from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..nodes.geometry import affine, builders as geometry
+from ..nodes.geometry.utilities._import_access import is_bound, is_ram
 from .scene import Scene
-from .sources import Import, ImportGroup, source_id, wrap_import
+from .sources import Import, ImportGroup, is_stream_input, source_id, wrap_import
 
 
 class _Objects(Mapping[str, MultiChannelObject]):
@@ -263,11 +264,16 @@ class Dataset:
         for obj in self.objects.values():
             yield from obj._import_nodes()
 
+    def _ram_imports(self) -> Iterator[ImportGroup]:
+        """Live RAM bindings including hidden or excluded imports and saved samples."""
+        holder = self.holder.object
+        return (node for node in self._imports() if is_stream_input(node, holder) and is_ram(node))
+
     def _bound_imports(self, key: str) -> Iterator[ImportGroup]:
-        return (n for n in self._imports() if source_id(n) == key and not n.get("_MiN_unloaded"))
+        return (n for n in self._imports() if source_id(n) == key and is_bound(n))
 
     def _source_names(self) -> set[str]:
-        return {node.label for node in self._imports() if not node.get("_MiN_unloaded")}
+        return {node.label for node in self._imports() if is_bound(node)}
 
     def _objects_by_name(self) -> dict[str, bpy.types.Object]:
         children: dict[str, bpy.types.Object] = {}
@@ -327,7 +333,7 @@ class Dataset:
             # Validate every transform before moving the holder or any of its children.
             affine.write_all(
                 (node, affine.translated(affine.read(node), shift))
-                for node in self._imports() if not node.get("_MiN_unloaded")
+                for node in self._imports() if is_bound(node)
             )
         self._expand_bounds(model, bounds, shift)
         self.holder.set_data(model, bounds=bounds)
@@ -449,9 +455,7 @@ class Dataset:
         previous = streams.stream_for_holder(self.holder.object)
         # Keep the existing packing until the new sockets have been bound.
         saved_ram = stream is None and previous is None and any(
-            n not in targets and not n.get("_MiN_unloaded") and "Source" in n.inputs
-            and n.inputs["Source"].default_value == "In RAM"
-            for n in (self._imports() if append else independent)
+            n not in targets and (append or n in independent) for n in self._ram_imports()
         )
         self.holder.enable_packed_volume_data(stream is not None or previous is not None or saved_ram)
         if stream is not None:

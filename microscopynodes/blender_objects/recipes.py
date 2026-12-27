@@ -10,6 +10,7 @@ from nodebpy.builder import FloatSocketGrid
 from ..blender_state.sources import source_id
 from ..handle_blender_structs.node_handling import insert_slicing, remove_slicing
 from ..nodes.geometry import builders as geometry
+from ..nodes.geometry.utilities._import_access import is_bound
 from ..nodes.shader.builders import BranchDefaults
 from ..nodes.shader.histogram import update_histogram
 from ..ui.preferences import addon_preferences
@@ -155,7 +156,7 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
             node = add_default_channel(obj, ch, viz, artifact.metadata, geometry_mode)
         if node is None:
             continue
-        unloaded = node.get("_MiN_unloaded")
+        unloaded = not is_bound(node)
         bound = geometry.bind_import(node, ch, holder.object, origin, model)
         if bound and unloaded:
             set_included(obj, node, True)
@@ -196,7 +197,7 @@ def update_channel_settings(obj: "MultiChannelObject", ch, viz):
     if socket is None:
         return
     node = obj._import_node(ch)
-    if node.get("_MiN_unloaded"):
+    if not is_bound(node):
         return
     node.label = ch.name
     set_included(obj, node, getattr(viz, obj.local_name))

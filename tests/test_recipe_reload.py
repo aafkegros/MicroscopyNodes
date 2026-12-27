@@ -89,7 +89,7 @@ def test_reload_preserves_independent_ram_file(sources, destination, tmp_path):
     assert current.node.inputs["Source"].default_value == "In RAM"
     assert any(current.node in c.nodes and c.key for c in reader.channels)
     recipe, = ds.volume.sources.values()
-    assert recipe.node.applied_location == destination
+    assert recipe.node.applied_settings.cache_option == destination
 
 
 def test_matching_scripted_inputs_share_recipe_budget(sources, monkeypatch):

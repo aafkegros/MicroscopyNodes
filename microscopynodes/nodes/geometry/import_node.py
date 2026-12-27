@@ -6,6 +6,7 @@ import bpy
 
 from ...handle_blender_structs.min_keys import CACHE_OPTIONS
 from . import ImportMicroscopyVolume
+from .utilities._import_access import ImportSettings, applied_settings
 
 
 @cache
@@ -71,24 +72,14 @@ class MicroscopyVolumeNode(bpy.types.GeometryNodeCustomGroup):
         self["resolution"] = -1
 
     @property
-    def applied_location(self):
-        if self.inputs["Source"].default_value == "In RAM":
-            return "IN_RAM"
-        policy = self.get("_MiN_location", "PATH")
-        return "PATH" if policy == "IN_RAM" else policy
+    def applied_settings(self) -> ImportSettings:
+        return applied_settings(self)
 
     @property
-    def applied_settings(self):
-        inputs = self.inputs
-        level = -1 if inputs["Scale Mode"].default_value == "Multiscale" else inputs["scale"].default_value
-        location = self.applied_location
-        path = self.get("_MiN_cache_root", inputs["cache_dir"].default_value) if location == "PATH" else ""
-        return (inputs["original_path"].default_value, inputs["channel_ix"].default_value, level, location, path)
-
-    @property
-    def requested_settings(self):
-        return (self.file_path, self.get("channel", 0), self.get("resolution", 0),
-                self.cache_option, self.cache_path if self.cache_option == "PATH" else "")
+    def requested_settings(self) -> ImportSettings:
+        level = self.get("resolution", 0)
+        return ImportSettings(self.file_path, self.get("channel", 0), "dynamic" if level == -1 else level,
+                              self.cache_option, (self.cache_path or None) if self.cache_option == "PATH" else None)
 
     def set_choices(self, choices):
         self["_MiN_channels"], self["_MiN_levels"] = choices
@@ -104,10 +95,12 @@ class MicroscopyVolumeNode(bpy.types.GeometryNodeCustomGroup):
         self["_MiN_location"] = location
         self["_MiN_cache_root"] = root if location == "PATH" else ""
         self["_MiN_axes"] = data.source_axes_order or data.axes_order
-        path, channel, level, location, directory = self.applied_settings
-        self["channel"], self["resolution"] = channel, level
-        self.cache_option, self.cache_path = location, directory
-        self.file_path = path
+        settings = self.applied_settings
+        self["channel"] = settings.channel
+        self["resolution"] = -1 if settings.resolution == "dynamic" else settings.resolution
+        self.cache_option = settings.cache_option
+        self.cache_path = settings.cache_path or ""
+        self.file_path = settings.path
         self.set_choices(data._source_choices or source_choices(data._source_levels or (data,), (data,)))
         self.import_error = ""
         self.inputs["Scale Mode"].hide = True

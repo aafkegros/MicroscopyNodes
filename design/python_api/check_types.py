@@ -120,6 +120,11 @@ if TYPE_CHECKING:
         volume.import_grid(source)  # type: ignore[call-overload]
         volume.import_grid("image.tif", pixel_size=2)  # type: ignore[call-overload]
         assert_type(imported, mg.ImportMicroscopyVolume)
+        assert_type(imported.is_bound, bool)
+        assert_type(imported.is_ram, bool)
+        assert_type(imported.applied_settings.channel, int)
+        assert_type(imported.requested_settings.path, str)
+        assert_type(imported.apply_settings(), mg.ImportMicroscopyVolume)
         cached = volume.import_grid("image.tif", cache_option="PATH", cache_path="/tmp", resolution=0)
         assert_type(cached.cache_path, str | None)
         assert_type(cached.update_storage(cache_option="IN_RAM", resolution=None), mg.ImportMicroscopyVolume)

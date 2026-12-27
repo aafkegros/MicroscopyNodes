@@ -8,6 +8,7 @@ from ...blender_state import node_updates, streams
 from ...blender_state.import_pipeline import apply_import
 from ...handle_blender_structs.min_keys import CACHE_OPTIONS
 from ...nodes.geometry.import_node import MicroscopyVolumeNode
+from ...nodes.geometry.utilities._import_access import is_bound, is_ram
 from ..ops import ImportOperator
 from ..preferences import addon_preferences
 
@@ -133,7 +134,7 @@ def _actions(layout, node):
     if node.cache_option != "IN_RAM":
         layout.operator("microscopynodes.apply_import", icon="CHECKMARK").reload = False
     layout.operator("microscopynodes.apply_import", text="Reload Source", icon="FILE_REFRESH").reload = True
-    if node.applied_location == "IN_RAM":
+    if is_ram(node):
         layout.operator("microscopynodes.restart_reader", text="Restart RAM Reader")
 
 
@@ -186,9 +187,9 @@ def draw_import(node, context, layout):
                 icon="TRIA_DOWN" if node.show_storage else "TRIA_RIGHT")
     if node.show_storage:
         _storage(node, context, layout)
-    if node.applied_location == "IN_RAM":
+    if is_ram(node):
         stream = streams.stream_for_holder(node.inputs["Holder"].default_value)
-        if not stream and not node.get("_MiN_unloaded") and "_MiN_source_id" in node:
+        if not stream:
             layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
         if stream:
             if node.get("_MiN_source_id") in stream.unavailable:
@@ -208,8 +209,9 @@ def draw_import(node, context, layout):
             layout.label(text=context.scene.MiN_progress_str or "Loading…", icon="TIME")
             layout.operator("microscopynodes.cancel_load", text="Cancel", icon="CANCEL")
     elif node.file_path and node.requested_settings != node.applied_settings:
-        location = next(label for key, label, *_ in CACHE_OPTIONS if key == node.applied_location)
-        if node.inputs["original_path"].default_value:
+        if is_bound(node):
+            option = node.applied_settings.cache_option
+            location = next((label for key, label, *_ in CACHE_OPTIONS if key == option), "Unknown")
             layout.label(text=f"Pending edits · Active: {location}", icon="INFO")
         if node.cache_option != "IN_RAM":
             layout.operator("microscopynodes.apply_import", icon="CHECKMARK").reload = False

@@ -9,6 +9,7 @@ from ..blender_state.sources import _wrap_volume, source_id
 from ..io.artifacts import ChannelImportModel
 from ..data_model import CacheOption, FilePath, Resolution, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume
+from ..nodes.geometry.utilities._import_access import is_bound
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel
 
@@ -73,16 +74,16 @@ class _EditSession:
 
         ds = self.dataset
         holder = ds.holder.object
-        from ..blender_state.node_updates import storage_settings
+        from ..blender_state.node_updates import validate_storage
 
         option = holder["_MiN_cache_option"] if cache_option is None else cache_option
         if cache_path is None and option == "PATH":
             cache_path = holder["_MiN_cache_path"]
-        root = storage_settings(option, cache_path)
+        root = validate_storage(option, cache_path)
         in_ram = option == "IN_RAM"
         if resolution == "dynamic" and not in_ram:
             raise ValueError("Dynamic resolution requires IN_RAM storage")
-        names = {n.label for n in self.obj._import_nodes() if not n.get("_MiN_unloaded")}
+        names = {n.label for n in self.obj._import_nodes() if is_bound(n)}
         names.update(ch.name for ch in self._pending.values())
         label = source.name if name is None else validate_channel_name(name)
         name = unique_channel_name(label, names)

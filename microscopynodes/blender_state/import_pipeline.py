@@ -24,6 +24,7 @@ from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array.options import resolve_cache
 from ..io.generate import generate_local_files
 from ..io.local_file_process import LocalFileProcess
+from ..nodes.geometry.utilities._import_access import applied_settings, is_bound, reference_level, scale_mode
 from .dataset import Dataset
 from .scene import set_background_color, set_render_settings
 from .sources import source_id
@@ -106,7 +107,7 @@ def build_request(
                     continue
                 if node not in managed:
                     used.add(int(index))
-                    if not node.get("_MiN_unloaded"):
+                    if is_bound(node):
                         preserved.append(node)
                 elif "channel_ix" in node.inputs:
                     recipe_slots.setdefault(node.inputs["channel_ix"].default_value, set()).add(int(index))
@@ -314,12 +315,13 @@ def _reopen_grids(nodes):
         key = source_id(node)
         if key in channels or key in missing:
             continue
-        path = node.inputs["original_path"].default_value
+        settings = applied_settings(node)
+        path = settings.path
         try:
             if path.startswith("array://"):
                 raise ValueError("The original array is unavailable. Supply a replacement source.")
-            data = SourceModel.from_file(bpy.path.abspath(path), channel=node.inputs["channel_ix"].default_value,
-                                         resolution=node.inputs["scale"].default_value,
+            data = SourceModel.from_file(bpy.path.abspath(path), channel=settings.channel,
+                                         resolution=reference_level(node),
                                          axes_order=node.get("_MiN_axes"))
             channels[key] = SourceImport(data=data, slot=int(key[5:]), name=node.label,
                                          products={"grid": ChannelImportModel()})
@@ -340,11 +342,10 @@ def _prepare_ram(job, context, *, modal):
     replacing = set(request.targets)
     if request.holder is not None:
         previous = stream_for_holder(request.holder)
-        live = set(Dataset.from_holder(request.holder)._imports())
+        live = set(Dataset.from_holder(request.holder)._ram_imports())
         if not request.append:
             replacing = live.difference(request.independent)
-        retained = [n for n in live - replacing if not n.get("_MiN_unloaded") and "Source" in n.inputs
-                    and n.inputs["Source"].default_value == "In RAM"]
+        retained = live - replacing
         if not retained:
             previous = None
         elif previous is None and channels:
@@ -466,7 +467,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     if not request.visualization and not request.targets:
         raise ValueError("Applying a data batch requires explicit import nodes")
     if dataset is not None and not request.append and request.update_data:
-        current = {n for n in dataset._imports() if not n.get("_MiN_unloaded")}
+        current = {n for n in dataset._imports() if is_bound(n)}
         current.difference_update(recipes.dataset_imports(dataset))
         if current != set(request.independent) or dataset.holder.object.get("_MiN_stream_id") != request.registration:
             raise ValueError("The dataset changed during preparation. Retry the reload.")
@@ -506,10 +507,10 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         if len(request.targets) == 1:
             item, = request.model.channels
             holder = dataset.holder.object
-            if not any(source_id(n) != item.identifier and not n.get("_MiN_unloaded") for n in dataset._imports()):
+            if not any(source_id(n) != item.identifier and is_bound(n) for n in dataset._imports()):
                 holder["_MiN_source"] = item.data.source
                 node, = request.targets
-                dynamic = "Scale Mode" in node.inputs and node.inputs["Scale Mode"].default_value == "Multiscale"
+                dynamic = scale_mode(node) == "Multiscale"
                 holder["_MiN_scale"] = ("DYNAMIC" if dynamic and holder["_MiN_cache_option"] == "IN_RAM"
                                         else str(item.data.dataset_resolution))
     job.close()

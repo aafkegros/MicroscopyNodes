@@ -7,6 +7,7 @@ from ..blender_objects.channel_inputs import is_animated
 from ..data_model import Affine, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..io.artifacts import ChannelImportModel
 from ..nodes.geometry.import_node import MicroscopyVolumeNode
+from ..nodes.geometry.utilities._import_access import ImportSettings, applied_settings, is_bound, reference_level
 from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, affine as calibration
 from . import streams
 from .dataset import Dataset
@@ -23,7 +24,7 @@ def _target(target: ImportNode, *, allow_empty=False):
         raise TypeError("Expected a managed microscopy import node")
     if not all(name in node.inputs for name in ("original_path", "channel_ix", "Channel Affine Matrix")):
         raise ValueError("Missing microscopy import sockets")
-    if node.get("_MiN_unloaded") and not allow_empty:
+    if not allow_empty and not is_bound(node):
         raise ValueError("Finish the import before updating this node")
     holder = node.inputs["Holder"]
     if holder.is_linked or holder.default_value is None:
@@ -64,18 +65,12 @@ def update_source(node: ImportNode, source: SourceModel) -> Import:
     if not isinstance(source, SourceModel):
         raise TypeError("Pass a SourceModel to update_source(). To reuse a grid, link its .o.grid output.")
     ds, node = _target(node)
-    storage = {}
-    if "Grid" in node.outputs:
-        location, path = applied_storage(node)
-        if location is None:
-            raise ValueError("Choose a cache_option with update_storage() before replacing this source")
-        dynamic = "Scale Mode" in node.inputs and node.inputs["Scale Mode"].default_value == "Multiscale"
-        storage = dict(cache_option=location, cache_path=path, dynamic_scale=dynamic)
-    run_import(replacement_request(ds, node, source, **storage), dataset=ds)
+    settings = applied_settings(node) if "Grid" in node.outputs else None
+    run_import(_replacement_request(ds, node, source, settings), dataset=ds)
     return wrap_import(node)
 
 
-def replacement_request(ds, node, source, *, reload=False, **storage):
+def _replacement_request(ds, node, source, settings: ImportSettings | None, *, reload=False):
     """Validate a replacement before either the modal or synchronous preparation path."""
     calibration.check_writable(node)
     for socket in node.inputs:
@@ -98,7 +93,12 @@ def replacement_request(ds, node, source, *, reload=False, **storage):
         mesh_resolution=0 if grid else node.inputs["resolution"].default_value,
         force_remaking_files=reload,
     )
-    return node_request(ds, {node: item}, **storage)
+    if settings is None:
+        return node_request(ds, {node: item})
+    if settings.cache_option is None:
+        raise ValueError("Choose a cache_option with update_storage() before replacing this source")
+    return node_request(ds, {node: item}, cache_option=settings.cache_option,
+                        cache_path=settings.cache_path or "", dynamic_scale=settings.resolution == "dynamic")
 
 
 def _read_options(node, path=None):
@@ -129,15 +129,16 @@ def refresh_choices(node: MicroscopyVolumeNode):
     return options
 
 
-def _selected_source(node, ds, settings=None):
+def _selected_source(node, ds, settings: ImportSettings, options):
     import numpy as np
     from ..file_to_array.options import select_source
 
-    path, index, level, location, _ = settings or node.requested_settings
-    inputs = node.inputs
-    same_file = path == inputs["original_path"].default_value
+    path, index = settings.path, settings.channel
+    selected = 0 if settings.resolution == "dynamic" else settings.resolution
+    current = applied_settings(node)
+    same_file = path == current.path
     if path.startswith("array://"):
-        if level not in (-1, 0):
+        if selected != 0:
             raise ValueError("An array has only resolution 0")
         stream = streams.stream_for_holder(ds.holder.object)
         if stream and same_file:
@@ -146,20 +147,14 @@ def _selected_source(node, ds, settings=None):
                 if data.source == path and data.ix == index:
                     return data.model_copy(update={"affine": calibration.absolute(node).tolist()})
         raise ValueError("The session array is unavailable. Supply a replacement source.")
-    if settings is None and node.get("_MiN_menu_path") != path:
-        if location != "IN_RAM":
-            raise ValueError("Refresh the file's channel and scale choices before applying")
-        options = refresh_choices(node)
-        _, index, level, _, _ = node.requested_settings
-    else:
+    if options is None:
         options = _read_options(node, path)
-    selected = max(0, level)
     if selected >= len(options) or any(index >= len(option.sources) for option in options):
         raise ValueError("Channel or level unavailable. Refresh choices and select a valid entry.")
-    source = select_source(options, selected, index, cache_option=location)
-    if same_file and index == inputs["channel_ix"].default_value:
+    source = select_source(options, selected, index, cache_option=settings.cache_option)
+    if same_file and index == current.channel:
         # Keep manual registration in physical space. Native levels may also translate.
-        previous = inputs["scale"].default_value
+        previous = reference_level(node)
         if previous >= len(options):
             raise ValueError("The bound level is no longer available. Replace the source explicitly.")
         old = options[previous].sources[index].affine_matrix
@@ -168,7 +163,7 @@ def _selected_source(node, ds, settings=None):
     return source
 
 
-def storage_settings(location, path):
+def validate_storage(location, path):
     """Validate a node's cache policy before adding or replacing an import."""
     from pathlib import Path
     from ..handle_blender_structs.min_keys import CACHE_OPTIONS
@@ -184,72 +179,45 @@ def storage_settings(location, path):
     return str(path or "")
 
 
-def applied_storage(node):
-    if isinstance(node, MicroscopyVolumeNode):
-        return node.applied_settings[3:]
-    if "Source" in node.inputs and node.inputs["Source"].default_value == "In RAM":
-        return "IN_RAM", ""
-    # Legacy groups store a resolved directory. A holder default is only
-    # evidence when it resolves to the same location as the actual socket.
-    from pathlib import Path
-    from ..io.generate import channel_cache_path
-
-    root = node.inputs["cache_dir"].default_value
-    if not root:
-        return None, ""
-    holder = node.inputs["Holder"].default_value
-    policy = holder.get("_MiN_cache_option") if holder else None
-    path = holder.get("_MiN_cache_path", "") if holder else ""
-    actual = Path(bpy.path.abspath("//" if root == "/" else root))
-    for option in dict.fromkeys((policy, "WITH_PROJECT", "TEMPORARY")):
-        if option not in {"WITH_PROJECT", "TEMPORARY", "PATH"}:
-            continue
-        if (option == "WITH_PROJECT" and not bpy.data.filepath) or (option == "PATH" and not path):
-            continue
-        if Path(channel_cache_path(option, path, "")).parent == actual:
-            return option, path if option == "PATH" else ""
-    return ("PATH", str(actual)) if actual.is_absolute() and root != "/" else (None, "")
-
-
 def update_storage(node, cache_option, cache_path, resolution):
     """Use applied sockets, even while the node editor has unrelated pending edits."""
     ds, node = _target(node)
-    option, directory = applied_storage(node)
-    location = option if cache_option is None else cache_option
+    current = applied_settings(node)
+    location = current.cache_option if cache_option is None else cache_option
     if location is None:
         raise ValueError("Choose a cache_option for this legacy import")
     if cache_path is None and location == "PATH":
-        cache_path = directory or ds.holder.object.get("_MiN_cache_path")
-    root = storage_settings(location, cache_path)
-    inputs = node.inputs
+        cache_path = current.cache_path or ds.holder.object.get("_MiN_cache_path")
     if resolution == "current":
-        dynamic = "Scale Mode" in inputs and inputs["Scale Mode"].default_value == "Multiscale"
-        level = -1 if dynamic and location == "IN_RAM" else inputs["scale"].default_value
-    elif resolution in (None, "dynamic") and location == "IN_RAM":
-        level = -1
-    elif type(resolution) is int and resolution >= 0:
-        level = resolution
-    else:
-        raise ValueError("Expected a fixed zero-based level or dynamic resolution in RAM")
-    settings = inputs["original_path"].default_value, inputs["channel_ix"].default_value, level, location, root
-    request = _storage_request(ds, node, settings, reload=False)
-    run_import(request, dataset=ds)
+        resolution = current.resolution if location == "IN_RAM" else reference_level(node)
+    elif resolution is None:
+        resolution = "dynamic"
+    settings = current._replace(resolution=resolution, cache_option=location,
+                                cache_path=str(cache_path) if cache_path else None)
+    run_import(_request_from_settings(ds, node, settings), dataset=ds)
 
 
 def settings_request(node: MicroscopyVolumeNode, *, reload=False):
-    """Prepare a single node's pending edits, keeping the previous binding live."""
+    """Use the editor's requested settings for both modal and synchronous Apply."""
     ds, node = _target(node, allow_empty=not node.inputs["original_path"].default_value)
-    _, _, level, location, path = node.requested_settings
-    if level == -1 and location != "IN_RAM":
-        raise ValueError("Select a fixed level for file storage")
-    storage_settings(location, path)
-    return _storage_request(ds, node, None, reload=reload)
+    options = None
+    if not node.file_path.startswith("array://") and node.get("_MiN_menu_path") != node.file_path:
+        if node.cache_option != "IN_RAM":
+            raise ValueError("Refresh the file's channel and scale choices before applying")
+        # A new file resets the channel and scale. Read the resulting settings once.
+        options = refresh_choices(node)
+    return _request_from_settings(ds, node, node.requested_settings, options, reload=reload)
 
 
-def _storage_request(ds, node, settings, *, reload):
-    source = _selected_source(node, ds, settings)
-    _, _, level, location, path = settings or node.requested_settings
+def _request_from_settings(ds, node, settings: ImportSettings, options=None, *, reload=False):
+    level = settings.resolution
+    if level == "dynamic":
+        if settings.cache_option != "IN_RAM":
+            raise ValueError("Select a fixed level for file storage")
+    elif type(level) is not int or level < 0:
+        raise ValueError("Expected a fixed zero-based level or dynamic resolution in RAM")
+    validate_storage(settings.cache_option, settings.cache_path)
+    source = _selected_source(node, ds, settings, options)
     if node.label:
         source.name = node.label
-    return replacement_request(ds, node, source, reload=reload, cache_option=location,
-                               cache_path=path, dynamic_scale=level == -1)
+    return _replacement_request(ds, node, source, settings, reload=reload)

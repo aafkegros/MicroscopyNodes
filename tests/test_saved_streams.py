@@ -79,6 +79,9 @@ def test_restart_mixed_in_fresh_process(sources, tmp_path):
         live = obj.sources["Live"]
         disk = obj.sources["Disk"]
         assert not streams._streams
+        assert live.is_bound and live.is_ram
+        assert live.requested_settings.cache_option == "TEMPORARY"
+        assert live.applied_settings.cache_option == "IN_RAM"
         assert bpy.ops.microscopynodes.restart_reader.poll()
         state = disk.node.inputs["dataset_hash"].default_value
         links = len(obj.node_tree.links)
@@ -190,6 +193,9 @@ def test_legacy_storage_from_sockets(sources, tmp_path):
         node.inputs[name].default_value = current.inputs[name].default_value
     legacy = ds.volume.sources["Legacy"]
     assert legacy.cache_option == "PATH" and legacy.cache_path == str(tmp_path)
+    assert legacy.is_bound and not legacy.is_ram
+    assert legacy.requested_settings == legacy.applied_settings
+    assert legacy.apply_settings() is legacy
     node.inputs["cache_dir"].default_value = ""
     assert legacy.cache_option is None
     with pytest.raises(ValueError, match="cache_option"):

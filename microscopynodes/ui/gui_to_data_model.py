@@ -10,6 +10,7 @@ from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
 from ..io.artifacts import write_mask
 from ..io.generate import channel_cache_path
 from ..nodes.geometry import ActiveGridPositions
+from ..nodes.geometry.utilities._import_access import is_bound
 from .preferences import addon_preferences
 
 
@@ -26,7 +27,7 @@ def parse_blender_ui():
         paths = {
             node.inputs["original_path"].default_value
             for node in recipes.dataset_imports(dataset)
-            if "original_path" in node.inputs and not node.get("_MiN_unloaded")
+            if "original_path" in node.inputs and is_bound(node)
         }
         if len(paths) > 1:
             raise ValueError("The reload panel supports one source file. Use Python to update this dataset.")

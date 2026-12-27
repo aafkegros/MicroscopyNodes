@@ -79,13 +79,11 @@ def _resume(context, dataset, previous):
     from ..data_model import ImportBatch
     from .import_pipeline import _reopen_grids
     from .in_memory import StreamingDataset
-    from .sources import is_stream_input, source_id
+    from .sources import source_id
 
     holder = dataset.holder.object
     opened = {c.channel.identifier for c in previous.channels} if previous else set()
-    nodes = [node for node in dataset._imports() if not node.get("_MiN_unloaded")
-             and is_stream_input(node, holder) and node.inputs["Source"].default_value == "In RAM"
-             and source_id(node) not in opened]
+    nodes = [node for node in dataset._ram_imports() if source_id(node) not in opened]
     channels, missing = _reopen_grids(nodes)
     for node in nodes:
         if hasattr(node, "import_error"):
