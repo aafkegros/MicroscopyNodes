@@ -14,6 +14,7 @@ def add_image(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
+    emission: bool | Sequence[bool | None] | None = None,
     colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
     contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
     opacity: float | Sequence[float | None] | None = None,
@@ -24,15 +25,15 @@ def add_image(
     `axes_order` to identify time explicitly. Supply `scale` and `translate` in spatial array
     order, omitting time and channel axes.
 
-    A colormap name, `Colormap`, opacity or contrast tuple applies to every channel.
-    Lists require one entry per channel. Each entry can be a custom gradient, opacity
-    or contrast range or curve respectively. `None` preserves a channel default.
+    Set `emission=False` for scattering instead of emission. A single emission flag,
+    colormap name, `Colormap`, opacity or contrast tuple applies to every channel.
+    Lists require one entry per channel. `None` preserves the channel default.
     For an editable configuration use `DatasetModel.from_image`.
     """
     return Dataset(DatasetModel.from_image(
         data, name=name, channel_axis=channel_axis, axes_order=axes_order,
         channel_names=channel_names, scale=scale, translate=translate, unit=unit,
-        colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
+        emission=emission, colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
     ))
 
 
@@ -41,6 +42,7 @@ def add_labels(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
+    emission: bool | Sequence[bool | None] | None = None,
     colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
     cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
 ) -> Dataset:
@@ -48,7 +50,8 @@ def add_labels(
 
     Accepts integer or boolean NumPy and Dask arrays. Axis inference, `scale` and `translate`
     follow `add_image`. The resulting mesh channels are available on
-    `dataset.labelmask.channels`.
+    `dataset.labelmask.channels`. Set `emission` for all meshes or supply one flag per
+    channel, using `None` to preserve individual defaults.
 
     Label meshes require file storage. The default cache is temporary. Set `cache_option="PATH"`
     and `cache_path` to keep the generated files for later sessions.
@@ -56,5 +59,5 @@ def add_labels(
     return Dataset(DatasetModel.from_labels(
         data, name=name, channel_axis=channel_axis, axes_order=axes_order,
         channel_names=channel_names, scale=scale, translate=translate, unit=unit,
-        colormap=colormap, cache_option=cache_option, cache_path=cache_path,
+        emission=emission, colormap=colormap, cache_option=cache_option, cache_path=cache_path,
     ))

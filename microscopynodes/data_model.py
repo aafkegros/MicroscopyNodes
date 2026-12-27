@@ -690,6 +690,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
         contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
@@ -702,7 +703,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         return cls.from_array(
             data, name=name, axes_order=axes, channel_names=channel_names, unit=unit,
             affine=spatial_affine(axes, scale, translate),
-            colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
+            emission=emission, colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
         )
 
     @classmethod
@@ -711,6 +712,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
         cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
     ) -> "DatasetModel":
@@ -721,7 +723,8 @@ class DatasetModel(_Dataset[ChannelModel]):
             raise TypeError("Labels must be an integer or boolean NumPy or Dask array")
         model = cls.from_image(
             data, name=name, channel_axis=channel_axis, axes_order=axes_order,
-            channel_names=channel_names, scale=scale, translate=translate, unit=unit, colormap=colormap,
+            channel_names=channel_names, scale=scale, translate=translate, unit=unit,
+            emission=emission, colormap=colormap,
         )
         model.cache_option = cache_option
         model.cache_path = str(cache_path or "")

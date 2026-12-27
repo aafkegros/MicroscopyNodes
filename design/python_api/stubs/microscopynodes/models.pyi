@@ -182,6 +182,7 @@ class DatasetModel(BaseModel):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
         contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
         opacity: float | Sequence[float | None] | None = None,
@@ -194,6 +195,7 @@ class DatasetModel(BaseModel):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
         cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
     ) -> DatasetModel:

@@ -152,6 +152,23 @@ def test_image_branch_settings_and_reload(sources):
     np.testing.assert_allclose(stops(1), curve)
 
 
+@pytest.mark.parametrize("add, factory, representation", [
+    (micn.add_image, micn.DatasetModel.from_image, "volume"),
+    (micn.add_labels, micn.DatasetModel.from_labels, "labelmask"),
+])
+def test_adapter_emission(sources, add, factory, representation):
+    data = np.zeros((2, 8, 8, 8), dtype="u2")
+    data[:, 2:6, 2:6, 2:6] = 1
+    model = factory(data, channel_axis=0, emission=False)
+    assert all(not ch.viz.emission for ch in model.channels)
+    with pytest.raises(ValueError, match="emission"):
+        add(data, channel_axis=0, emission=[True])
+    ds = add(data, channel_axis=0, channel_names=["A", "B"], emission=[False, None])
+    channels = getattr(ds, representation).channels
+    assert not channels["A"].shader.emission
+    assert channels["B"].shader.emission
+
+
 def test_label_export_and_ram_rejection(sources):
     data = np.zeros((8, 8, 8), dtype="u2")
     data[2:6, 2:6, 2:6] = 4

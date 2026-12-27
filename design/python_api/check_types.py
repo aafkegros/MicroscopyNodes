@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
     ds = micn.Dataset("example.zarr", emission=False, resolution="dynamic")
     image = np.zeros((2, 4, 4, 4))
+    assert_type(micn.add_image(image, channel_axis=0, emission=[None, False]), micn.Dataset)
+    assert_type(micn.add_labels(image.astype("uint16"), channel_axis=0, emission=False), micn.Dataset)
     assert_type(micn.Dataset(
         image, axes_order="czyx", colormap=["cyan", None], emission=[False, None],
         volume=[None, False], surface=[False, True], opacity=[None, .5],
