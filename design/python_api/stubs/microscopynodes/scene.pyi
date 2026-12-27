@@ -203,9 +203,13 @@ class Dataset:
         self, data: Path, *, name: str | None = None, resolution: Resolution | None = None,
         cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
         axes_order: str | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> None: ...
 
     @overload
@@ -213,9 +217,14 @@ class Dataset:
         self, data: Image, *, name: str | None = None, axes_order: str | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         unit: str | float = "µm", channel_names: Sequence[str] = (),
+        cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> None: ...
 
     def import_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> ImportMicroscopyVolume | ImportMicroscopyMeshes: ...

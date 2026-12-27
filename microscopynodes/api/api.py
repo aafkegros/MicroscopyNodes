@@ -12,9 +12,9 @@ def add_image(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette] | None = None,
-    contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-    opacity: float | Sequence[float] | None = None,
+    colormap: Palette | Sequence[Palette | None] | None = None,
+    contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+    opacity: float | Sequence[float | None] | None = None,
 ) -> Dataset:
     """Create a volume dataset from a NumPy or Dask array in the current scene.
 
@@ -38,7 +38,7 @@ def add_labels(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette] | None = None,
+    colormap: Palette | Sequence[Palette | None] | None = None,
     cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
 ) -> Dataset:
     """Create a new dataset with one label mesh channel per input channel.

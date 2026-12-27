@@ -74,11 +74,11 @@ if __name__ == "__main__":
     z, y, x = np.ogrid[-12:13, -20:21, -32:33]
     cells = (np.abs(x) - 14)**2 + y**2 + z**2 < 100
     signal = np.where(cells, np.where(x < 0, .35, 1.), 0.)
-    model = micn.DatasetModel.from_image(np.stack([cells, signal]).astype("float32"),
-                                         channel_axis=0, channel_names=["Cells", "Signal"])
-    model.channels[0].viz.surface = True
-    model.channels[0].viz.volume = False
-    ds = micn.Dataset(model)
+    ds = micn.Dataset(
+        np.stack([cells, signal]).astype("float32"),
+        axes_order="czyx", channel_names=["Cells", "Signal"],
+        surface=[True, False], volume=[False, True], emission=[False, None],
+    )
     assert ds.holder is not None
     with ds.surface() as surface:
         projected = micn.nodes.geometry.ProjectGridToMesh(

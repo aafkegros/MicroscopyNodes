@@ -248,6 +248,7 @@ def test_explicit_viz_shaders(sources):
         assert mesh.shader.principled.inputs["Emission Strength"].default_value == 0
         assert mesh.shader.copy().emission is False
         mesh.shader.principled.inputs["Emission Strength"].default_value = 2.
+        assert mesh.shader.emission
         assert mesh.shader.copy().emission is None
         assert mesh.import_node is None
 

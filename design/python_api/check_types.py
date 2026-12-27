@@ -29,8 +29,15 @@ if TYPE_CHECKING:
 
     ds = micn.Dataset("example.zarr", emission=False, resolution="dynamic")
     image = np.zeros((2, 4, 4, 4))
-    assert_type(micn.Dataset(image, axes_order="czyx", colormap=["cyan", None]), micn.Dataset)
-    recipe = micn.DatasetModel.from_file("example.zarr")
+    assert_type(micn.Dataset(
+        image, axes_order="czyx", colormap=["cyan", None], emission=[False, None],
+        volume=[None, False], surface=[False, True], opacity=[None, .5],
+        contrast_limits=micn.PerChannel([(0., 1.), None]),
+    ), micn.Dataset)
+    assert_type(micn.DatasetModel.from_array(
+        image, axes_order="czyx", labelmask=[None, True], cache_option="TEMPORARY",
+    ), micn.DatasetModel)
+    recipe = micn.DatasetModel.from_file("example.zarr", volume=False, surface=True)
     assert_type(micn.Dataset(recipe), micn.Dataset)
     assert_type(micn.Dataset(channels=recipe.channels, name="Cells"), micn.Dataset)
     micn.Dataset("example.zarr", "Cells")  # type: ignore[call-overload]
@@ -83,6 +90,7 @@ if TYPE_CHECKING:
     assert_type(output, micn.VolumeChannel)
     assert_type(output.shader, micn.VolumeBranch)
     assert_type(ds.surface.channels["DNA"].shader, micn.MeshBranch)
+    assert_type(ds.surface.channels["DNA"].shader.emission, bool)
     assert_type(ds.labelmask.channels["Labels"], micn.MeshChannel)
     with output.shader.edit() as branch:
         assert_type(branch.intensity, FloatSocket)

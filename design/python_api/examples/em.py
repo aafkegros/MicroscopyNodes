@@ -14,13 +14,11 @@ import bl_ext.blender_org.microscopynodes as micn
 def open_em(path: str, density: float = 1.0) -> micn.Dataset:
     if not 0 <= density <= 1000:
         raise ValueError("Choose density in [0, 1000]")
-    model = micn.DatasetModel.from_file(path)
+    model = micn.DatasetModel.from_file(
+        path, volume=True, surface=False, labelmask=False,
+        emission=False, colormap=Colormap(["black", "white"]),
+    )
     model.channels = model.channels[:1]
-    channel = model.channels[0]
-    channel.viz.volume = True
-    channel.viz.surface = channel.viz.labelmask = False
-    channel.viz.emission = False
-    channel.viz.cmap = Colormap(["black", "white"])
     ds = micn.Dataset(model)
     output = next(iter(ds.volume.channels.values()))
     output.shader.apply(micn.VolumeShader(

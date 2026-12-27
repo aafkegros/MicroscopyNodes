@@ -96,7 +96,7 @@ PixelSize = float | tuple[float, float] | tuple[float, float, float]
 Affine = Sequence[Sequence[float]] | np.ndarray
 Palette = str | Colormap
 Contrast = tuple[float, float] | list[tuple[float, float]]
-_T = TypeVar("_T")
+_T = TypeVar("_T", covariant=True)
 
 
 @dataclass(frozen=True)
@@ -602,17 +602,33 @@ class DatasetModel(_Dataset[ChannelModel]):
         cls, path: FilePath, *, resolution: Resolution | None = None,
         cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
         axes_order: str | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> "DatasetModel":
         """Read metadata and lazy levels using the same defaults as the GUI.
 
         Resolution is a zero-based option index. RAM defaults to dynamic
         sampling. File caches default to the last available static option.
+        Set volume, surface and labelmask independently. Each visualization setting
+        accepts a single value or one per channel. `None` keeps the GUI default.
+        Label masks require file storage.
         """
+        from .api.adapters import apply_visualization_settings
         from .file_to_array.options import from_file
         from .ui.preferences import addon_preferences
 
-        return from_file(path, addon_preferences(), resolution=resolution, cache_option=cache_option,
-                         cache_path=cache_path, axes_order=axes_order)
+        model = from_file(path, addon_preferences(), resolution=resolution, cache_option=cache_option,
+                          cache_path=cache_path, axes_order=axes_order)
+        apply_visualization_settings(
+            model, volume=volume, surface=surface, labelmask=labelmask, emission=emission,
+            colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
+        )
+        return model
 
     @property
     def sources(self) -> Mapping[str, SourceModel]:
@@ -635,12 +651,24 @@ class DatasetModel(_Dataset[ChannelModel]):
         unit: str | float = "µm", channel_names: Sequence[str] = (),
         source: FilePath | None = None, dataset_resolution: int = 0,
         internal_path: str | None = None,
+        cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> "DatasetModel":
         """Build lazy channels with XYZ pixel sizes or a homogeneous XYZ affine.
 
         Defaults are YX, ZYX and TCZYX for 2D, 3D and 5D arrays. File readers supply a
         reopenable source and may provide partial labels from their metadata.
+        Pass one visualization value or a sequence in channel order. `None` keeps
+        the channel default. Use `PerChannel` for separate contrast curves.
+        For label masks choose file storage, e.g. `cache_option="TEMPORARY"`.
         """
+        from .api.adapters import apply_visualization_settings
         from .file_to_array.arrays import array_sources
 
         sources = array_sources(
@@ -648,10 +676,16 @@ class DatasetModel(_Dataset[ChannelModel]):
             channel_names=channel_names, source=source, dataset_resolution=dataset_resolution,
             internal_path=internal_path,
         )
-        model = cls(name=name, channels=[ChannelModel(source=item, viz=ChannelVizModel(ix=item.ix))
-                                         for item in sources])
+        model = cls(
+            name=name, cache_option=cache_option, cache_path=str(cache_path or ""),
+            channels=[ChannelModel(source=item, viz=ChannelVizModel(ix=item.ix)) for item in sources],
+        )
         if source is None:
             model.apply_viz_defaults([])
+        apply_visualization_settings(
+            model, volume=volume, surface=surface, labelmask=labelmask, emission=emission,
+            colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
+        )
         return model
 
     @classmethod
@@ -660,22 +694,20 @@ class DatasetModel(_Dataset[ChannelModel]):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
-        colormap: Palette | Sequence[Palette] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-        opacity: float | Sequence[float] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> "DatasetModel":
         """Map scale and translation in array order, skipping time and channel axes."""
-        from .api.adapters import apply_image_settings, spatial_affine
-
+        from .api.adapters import spatial_affine
         from .file_to_array.arrays import array_axes
 
         axes = array_axes(data, axes_order, channel_axis)
-        model = cls.from_array(
+        return cls.from_array(
             data, name=name, axes_order=axes, channel_names=channel_names, unit=unit,
             affine=spatial_affine(axes, scale, translate),
+            colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
         )
-        apply_image_settings(model, colormap, contrast_limits, opacity)
-        return model
 
     @classmethod
     def from_labels(
@@ -683,7 +715,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
-        colormap: Palette | Sequence[Palette] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
         cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
     ) -> "DatasetModel":
         """Build integer labelmask meshes using temporary files by default."""

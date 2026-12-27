@@ -28,9 +28,9 @@ def add_image(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette] | None = None,
-    contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-    opacity: float | Sequence[float] | None = None,
+    colormap: Palette | Sequence[Palette | None] | None = None,
+    contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+    opacity: float | Sequence[float | None] | None = None,
 ) -> Dataset:
     """Load DatasetModel.from_image(data, ...)."""
     ...
@@ -40,7 +40,7 @@ def add_labels(
     channel_axis: int | None = None, axes_order: str | None = None,
     channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
     translate: Sequence[float] | None = None, unit: str | float = "µm",
-    colormap: Palette | Sequence[Palette] | None = None,
+    colormap: Palette | Sequence[Palette | None] | None = None,
     cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
 ) -> Dataset:
     """Load DatasetModel.from_labels(data, ...)."""

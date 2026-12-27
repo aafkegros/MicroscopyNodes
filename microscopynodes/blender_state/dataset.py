@@ -61,8 +61,11 @@ class Dataset:
     A positional string is a path. Set the holder name with `name=`.
     File resolution defaults to dynamic in RAM and the last level for file caches.
     Array pixel sizes use XYZ order. Supply `axes_order` for ambiguous arrays.
-    Visualization settings accept a scalar or one value per channel. Wrap separate
-    contrast curves in `PerChannel`.
+    Volume, surface and labelmask are independent. For a surface alone, set
+    `surface=True, volume=False`. Label masks require a file cache such as
+    `cache_option="TEMPORARY"`. Visualization settings accept a scalar or one
+    value per channel. `None` preserves the corresponding channel default.
+    Wrap separate contrast curves in `PerChannel`.
 
     Pydantic validation of a `Dataset` field imports a configuration into Blender
     or reuses an existing handle. Use `DatasetModel` for scene-free validation.
@@ -95,9 +98,13 @@ class Dataset:
         self, data: FilePath, *, name: str | None = None, resolution: Resolution | None = None,
         cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
         axes_order: str | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> None: ...
 
     @overload
@@ -105,27 +112,34 @@ class Dataset:
         self, data: Image, *, name: str | None = None, axes_order: str | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         unit: str | float = "µm", channel_names: Sequence[str] = (),
+        cache_option: CacheOption = "IN_RAM", cache_path: FilePath | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> None: ...
 
     def __init__(
         self, data: FilePath | Image | DatasetModel | Mapping[str, Any] | None = None, *,
         name: str | None = None, channels: Sequence[SourceModel | ChannelModel] | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
         colormap: Palette | Sequence[Palette | None] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-        opacity: float | Sequence[float] | None = None, emission: bool | Sequence[bool] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
         **options: Any,
     ) -> None:
-        from ..api.adapters import apply_image_settings
         from .import_pipeline import build_request, run_import
 
         if data is not None and channels is not None:
             raise TypeError("Pass either data or channels")
-        has_settings = any(v is not None for v in (colormap, contrast_limits, opacity, emission))
         if data is None or isinstance(data, (DatasetModel, Mapping)):
-            if has_settings:
+            if any(v is not None for v in (volume, surface, labelmask, emission, colormap, contrast_limits, opacity)):
                 raise TypeError("Set visualization options on each channel or pass a file or array")
             if channels is not None:
                 model = self._channel_model(channels, name=name, **options)
@@ -137,6 +151,10 @@ class Dataset:
                     raise TypeError("Set import options on the supplied DatasetModel")
                 model = DatasetModel.model_validate(data)
         else:
+            options.update(
+                volume=volume, surface=surface, labelmask=labelmask, emission=emission,
+                colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
+            )
             if isinstance(data, (str, PathLike)):
                 model = DatasetModel.from_file(data, **options)
                 if name is not None:
@@ -145,8 +163,6 @@ class Dataset:
                 model = DatasetModel.from_array(data, name=name, **options)
             else:
                 raise TypeError("Expected a file path, array or dataset configuration")
-            if has_settings:
-                apply_image_settings(model, colormap, contrast_limits, opacity, emission)
 
         loaded = run_import(build_request(model))
         assert loaded is not None  # New imports always request data and settings.

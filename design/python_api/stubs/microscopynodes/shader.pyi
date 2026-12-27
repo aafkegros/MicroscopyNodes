@@ -72,6 +72,7 @@ class VolumeBranch(_Branch):
     def edit(self) -> AbstractContextManager[VolumeShaderEdit]: ...
 
 class MeshBranch(_Branch):
+    emission: bool
     @property
     def signal_attribute(self) -> ShaderNodeAttribute | None: ...
     @property

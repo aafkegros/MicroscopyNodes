@@ -43,26 +43,27 @@ def channel_values(value, count, name):
     return values
 
 
-def apply_image_settings(
-    model: DatasetModel, colormap: Palette | Sequence[Palette | None] | None,
-    contrast_limits: Contrast | PerChannel[Contrast] | None,
-    opacity: float | Sequence[float] | None,
-    emission: bool | Sequence[bool] | None = None,
+def apply_visualization_settings(
+    model: DatasetModel, *,
+    volume: bool | Sequence[bool | None] | None = None,
+    surface: bool | Sequence[bool | None] | None = None,
+    labelmask: bool | Sequence[bool | None] | None = None,
+    emission: bool | Sequence[bool | None] | None = None,
+    colormap: Palette | Sequence[Palette | None] | None = None,
+    contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+    opacity: float | Sequence[float | None] | None = None,
 ) -> None:
-    """Apply explicit settings while retaining each source's native defaults."""
+    """Override only explicit values after resolving reader and channel defaults."""
+    settings = dict(volume=volume, surface=surface, labelmask=labelmask, emission=emission,
+                    colormap=colormap, contrast_limits=contrast_limits, opacity=opacity)
     count = len(model.channels)
-    palettes = channel_values(colormap, count, "colormap")
-    limits = channel_values(contrast_limits, count, "contrast_limits")
-    strengths = channel_values(opacity, count, "opacity")
-    emissions = channel_values(emission, count, "emission")
-    for ch, palette, contrast, strength, emit in zip(model.channels, palettes, limits, strengths, emissions):
-        settings = dict(ch.viz)
-        if palette is not None:
-            settings["cmap"] = palette
-        if contrast is not None:
-            settings["contrast_limits"] = contrast
-        if strength is not None:
-            settings["opacity"] = strength
-        if emit is not None:
-            settings["emission"] = emit
-        ch.viz = ChannelVizModel.model_validate(settings)
+    overrides = {
+        ("cmap" if name == "colormap" else name): channel_values(value, count, name)
+        for name, value in settings.items() if value is not None
+    }
+    if not overrides:
+        return
+    for i, channel in enumerate(model.channels):
+        changes = {key: values[i] for key, values in overrides.items() if values[i] is not None}
+        if changes:
+            channel.viz = ChannelVizModel.model_validate({**dict(channel.viz), **changes})

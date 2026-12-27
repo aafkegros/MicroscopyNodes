@@ -29,6 +29,62 @@ def test_array_settings(source):
     assert ds.holder.dataset_intermediate_bbox[2] == pytest.approx([4., 8., 12.])
 
 
+def test_independent_representations(source):
+    data = np.ones((3, 5, 5, 5), dtype="f4")
+    ds = micn.Dataset(
+        data, axes_order="czyx", channel_names=["Volume", "Both", "Surface"],
+        volume=[None, True, False], surface=[None, True, True], emission=[None, False, True],
+    )
+    attached = micn.Dataset.from_holder(ds.holder.object)
+    assert set(attached.volume.channels) == {"Volume", "Both"}
+    assert set(attached.surface.channels) == {"Both", "Surface"}
+    assert attached.volume.channels["Volume"].shader.emission
+    assert not attached.volume.channels["Both"].shader.emission
+    assert not attached.surface.channels["Both"].shader.emission
+    attached.surface.channels["Both"].shader.emission = True
+    assert ds.surface.channels["Both"].shader.emission
+    assert not ds.volume.channels["Both"].shader.emission
+
+
+def test_file_representation_defaults(source):
+    original = micn.DatasetModel.from_file(source)
+    model = micn.DatasetModel.from_file(
+        source, volume=[None], surface=[None], labelmask=[None], emission=[None],
+        colormap=[None], opacity=[None], contrast_limits=micn.PerChannel([None]),
+    )
+    assert model.channels[0].viz.model_dump_json() == original.channels[0].viz.model_dump_json()
+    ds = micn.Dataset(source, volume=False, surface=True, emission=False)
+    assert not ds.volume.exists
+    channel, = ds.surface.channels.values()
+    assert not channel.shader.emission
+
+
+def test_mixed_labelmask_array(source):
+    data = np.zeros((2, 8, 8, 8), dtype="u2")
+    data[:, 2:6, 2:6, 2:6] = 4
+    ds = micn.Dataset(
+        data, axes_order="czyx", channel_names=["Signal", "Cells"], cache_option="TEMPORARY",
+        labelmask=[None, True], volume=[True, False],
+    )
+    assert set(ds.volume.channels) == {"Signal"}
+    assert set(ds.labelmask.channels) == {"Cells"}
+
+
+def test_per_channel_defaults():
+    data = np.ones((2, 4, 4, 4))
+    model = micn.DatasetModel.from_array(
+        data, axes_order="czyx", surface=True, opacity=[0., None], emission=[False, None],
+        contrast_limits=micn.PerChannel([[(0., 0.), (.5, .2), (1., 1.)], None]),
+    )
+    first, second = (ch.viz for ch in model.channels)
+    assert first.surface and second.surface and first.volume and second.volume
+    assert first.contrast_limits[1] == (.5, .2) and first.opacity == 0 and not first.emission
+    assert second.contrast_limits is None and second.opacity is None and second.emission
+    for name in ("surface", "volume", "labelmask"):
+        with pytest.raises(ValueError, match=name):
+            micn.DatasetModel.from_array(data, axes_order="czyx", **{name: [True]})
+
+
 def test_channels(source):
     raw = micn.SourceModel.from_file(source, name="Raw")
     processed = micn.SourceModel.from_array(np.ones((4, 4, 4), dtype="f4"), name="Filtered")

@@ -17,12 +17,11 @@ def specimen() -> np.ndarray:
     return np.stack([nucleus, signal]).astype("float32")
 
 
-model = micn.DatasetModel.from_image(
-    specimen(), channel_axis=0, channel_names=["Nucleus", "Signal"],
-    scale=(0.4, 0.1, 0.1), colormap=["cyan", "magma"],
+model = micn.DatasetModel.from_array(
+    specimen(), axes_order="czyx", channel_names=["Nucleus", "Signal"],
+    pixel_size=(0.1, 0.1, 0.4), colormap=["cyan", "magma"],
+    surface=[True, None], volume=[False, None],
 )
-model.channels[0].viz.surface = True
-model.channels[0].viz.volume = False
 ds = micn.Dataset(model)
 assert ds.volume.exists and ds.surface.exists
 

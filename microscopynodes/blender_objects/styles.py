@@ -182,11 +182,20 @@ class MeshBranch(_Branch):
         with suppress(KeyError):
             strength = self.principled.inputs["Emission Strength"]
             if strength.default_value in (0., .5):
-                strength.default_value = .5 if shader.emission else 0.
+                self.emission = bool(shader.emission)
 
     def _update_palette_inputs(self):
         with suppress(KeyError):
             configure_label_colors(self._node("remap_oid"), self.color_lut.color_ramp)
+
+    @property
+    def emission(self) -> bool:
+        """Whether the Principled emission strength is positive. Setting uses 0.5 or 0."""
+        return self.principled.inputs["Emission Strength"].default_value > 0.
+
+    @emission.setter
+    def emission(self, value: bool):
+        self.principled.inputs["Emission Strength"].default_value = .5 if value else 0.
 
     @property
     def signal_attribute(self) -> bpy.types.ShaderNodeAttribute | None:
@@ -221,7 +230,7 @@ class MeshBranch(_Branch):
         if style.colormap is not None:
             self.colormap = style.colormap
         if style.emission is not None:
-            self.principled.inputs["Emission Strength"].default_value = .5 if style.emission else 0.
+            self.emission = style.emission
         if style.attribute is None:
             return
         signal = self.signal_attribute

@@ -157,6 +157,13 @@ class DatasetModel(BaseModel):
         cls, path: Path, *, resolution: Resolution | None = None,
         cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
         axes_order: str | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> DatasetModel:
         """Use the reader's metadata and the GUI's default scale unless overridden."""
         ...
@@ -167,6 +174,14 @@ class DatasetModel(BaseModel):
         unit: str | float = "µm",
         channel_names: Sequence[str] = (), source: Path | None = None,
         dataset_resolution: int = 0, internal_path: str | None = None,
+        cache_option: Cache = "IN_RAM", cache_path: Path | None = None,
+        volume: bool | Sequence[bool | None] | None = None,
+        surface: bool | Sequence[bool | None] | None = None,
+        labelmask: bool | Sequence[bool | None] | None = None,
+        emission: bool | Sequence[bool | None] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> DatasetModel:
         """Use XYZ pixel_size or a homogeneous XYZ affine, never both."""
         ...
@@ -176,9 +191,9 @@ class DatasetModel(BaseModel):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
-        colormap: Palette | Sequence[Palette] | None = None,
-        contrast_limits: Contrast | PerChannel[Contrast] | None = None,
-        opacity: float | Sequence[float] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
+        contrast_limits: Contrast | PerChannel[Contrast | None] | None = None,
+        opacity: float | Sequence[float | None] | None = None,
     ) -> DatasetModel:
         """Spatial parameters follow the array's spatial axes, skipping t and c."""
         ...
@@ -188,7 +203,7 @@ class DatasetModel(BaseModel):
         channel_axis: int | None = None, axes_order: str | None = None,
         channel_names: Sequence[str] = (), scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
-        colormap: Palette | Sequence[Palette] | None = None,
+        colormap: Palette | Sequence[Palette | None] | None = None,
         cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
     ) -> DatasetModel:
         """Configure integer label data for labelmask meshes."""
