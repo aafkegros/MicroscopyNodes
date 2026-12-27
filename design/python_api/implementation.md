@@ -2,6 +2,8 @@
 
 **Status** The seven implementation phases, [node migration](node_rewrite.md) and [RAM rewrite](ram_rewrite.md) are implemented. The [release checklist](#7-release-and-document) is separate. The [scripting guide](README.md), [runnable examples](examples/) and [reference generator](../../docs_reference.py) describe the public interface. The [stubs](stubs/microscopynodes/) check that interface during development. The extension ships inline annotations.
 
+**Planned follow-up** [Editable microscopy volume imports](import_node.md) covers the Python custom group, per-import storage and independent RAM budgets.
+
 | Lookup | Result | Owner |
 | --- | --- | --- |
 | `model.channels[i]` | A `ChannelModel` pairing a source and visualization settings | Input model |
