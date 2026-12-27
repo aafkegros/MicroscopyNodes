@@ -77,7 +77,9 @@ def test_reload_roundtrip(reload_scene, settings):
             assert node.inputs["Holder"].default_value == holder
             assert node.inputs["Source"].default_value == ("In RAM" if ram else "VDB")
             assert node.inputs["Scale Mode"].default_value == ("Multiscale" if ram else "Static Scale")
-            assert node.inputs["Scale Mode"].hide != ram
+            assert node.inputs["Scale Mode"].hide
+            assert node.resolution == ("DYNAMIC" if ram else "0")
+            assert node.cache_option == storage
             if storage == "PATH":
                 assert node.inputs["cache_dir"].default_value == scene.MiN_cache_path
             if storage == "TEMPORARY":

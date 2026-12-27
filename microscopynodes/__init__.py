@@ -34,6 +34,7 @@ from .ui.preferences import addon_preferences
 from .handle_blender_structs import dependent_props, props
 
 from . import nodes
+from .nodes.geometry.import_node import MicroscopyVolumeNode as _VolumeNode
 from . import api
 from .api import *  # Re-export the same typed API in either Blender namespace.
 
@@ -57,12 +58,13 @@ def _test_register():
 
 
 def register():
-    # print('in register')
     """Register Microscopy Nodes with Blender once per standalone Python session.
 
     Call before constructing datasets with the standalone package. Blender registers enabled
     extensions automatically.
     """
+    if not _VolumeNode.is_registered:
+        bpy.utils.register_class(_VolumeNode)
     for op in all_classes:
         try:
             # print(op)
@@ -93,6 +95,7 @@ def unregister():
     """
     from .blender_state.streams import stop_streams
     stop_streams()
+    ui.node_menus.unregister()
     for prop in ("MiN_array_options", "MiN_channelList"):
         try:
             delattr(bpy.types.Scene, prop)
@@ -106,4 +109,5 @@ def unregister():
         except Exception as e:
             # print(op, e)
             pass
-    ui.node_menus.unregister()
+    if _VolumeNode.is_registered:
+        bpy.utils.unregister_class(_VolumeNode)

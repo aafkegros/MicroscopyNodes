@@ -1,6 +1,6 @@
 """Resolve individual imports directly from the live Blender trees."""
 from collections.abc import Iterator, Mapping
-from typing import TypeAlias
+from typing import TypeAlias, TypeGuard
 
 import bpy
 from nodebpy.builder import FloatSocketGrid
@@ -8,6 +8,7 @@ from nodebpy.builder import FloatSocketGrid
 from .. import blender_objects as _objects
 from ..data_model import unique_channel_name
 from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume
+from ..nodes.geometry.import_node import ImportGroup, MicroscopyVolumeNode
 
 
 Import: TypeAlias = ImportMicroscopyVolume | ImportMicroscopyMeshes
@@ -17,9 +18,29 @@ def source_id(node):
     return node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
 
 
+def is_import_group(node) -> TypeGuard[ImportGroup]:
+    """Accept built-in geometry groups and our custom class, never arbitrary Python nodes."""
+    return isinstance(node, ImportGroup) and node.node_tree is not None
+
+
+def is_managed_import(node) -> TypeGuard[ImportGroup]:
+    """Resolve marked instances including pending imports and older name-only graphs."""
+    return is_import_group(node) and ("_MiN_source_id" in node or node.name.startswith("IMPORT_ch_id"))
+
+
+def is_stream_input(node, holder) -> TypeGuard[ImportGroup]:
+    """Accept also unmarked copies whose file and channel can be matched by the reader."""
+    if not is_import_group(node) or "Grid" not in node.outputs:
+        return False
+    if any(key not in node.inputs for key in ("Vertex Offset", "Include", "Holder", "Source", "Scale Mode")):
+        return False
+    owner = node.inputs["Holder"]
+    return not owner.is_linked and owner.default_value == holder
+
+
 def _validate_import(node, *, mesh=False):
     """Check the live interface before adopting it, including renamed groups."""
-    if not isinstance(node, bpy.types.GeometryNodeGroup) or node.node_tree is None:
+    if not is_import_group(node):
         raise TypeError(f"{node.name!r} is not a geometry group instance")
     inputs = {"Holder": "OBJECT", "Include": "BOOLEAN", "original_path": "STRING", "channel_ix": "INT"}
     if mesh:
@@ -36,6 +57,10 @@ def _validate_import(node, *, mesh=False):
 
 def _wrap_volume(node: bpy.types.Node) -> ImportMicroscopyVolume:
     _validate_import(node)
+    # Re-enabling the extension in an open file can leave Blender's inferred
+    # structure DYNAMIC until it refreshes the group interface.
+    if isinstance(node, MicroscopyVolumeNode) and node.outputs["Grid"].inferred_structure_type == "DYNAMIC":
+        node.node_tree.interface_update(bpy.context)
     # Adopt without invoking the constructor, which would add a new instance.
     wrapped = ImportMicroscopyVolume._from_node(node)
     if not isinstance(wrapped.o.grid, FloatSocketGrid):
@@ -57,8 +82,8 @@ class Sources(Mapping[str, Import]):
     def __init__(self, obj: "_objects.multichannel.MultiChannelObject"):
         self._obj = obj
 
-    def _entries(self) -> dict[str, bpy.types.GeometryNodeGroup]:
-        entries: dict[str, bpy.types.GeometryNodeGroup] = {}
+    def _entries(self) -> dict[str, ImportGroup]:
+        entries: dict[str, ImportGroup] = {}
         if self._obj.exists:
             for node in self._obj._import_nodes():
                 # Keep every instance addressable without changing Blender labels.

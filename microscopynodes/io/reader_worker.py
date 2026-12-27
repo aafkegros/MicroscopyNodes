@@ -88,6 +88,9 @@ def main():
             array = open_source_array(*source[:2], axes_order=job["axes"])
             sources[source] = array, _block_keys(*source, array, registration)
         array, key = sources[source]
+        if job.get("reload"):
+            # Explicit reloads bypass decoded blocks from previous source openings.
+            key = lambda part: (source, registration, part)
         # Retain all original axes until a backing block has been decoded.
         level = Level(job["name"], array, (1.,)*3, (0.,)*3, 0,
                       source={"channel": job["channel"]}, axes=job["axes"],

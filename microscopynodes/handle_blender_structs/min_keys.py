@@ -10,3 +10,11 @@ class min_keys(Enum):
     AXES = 1
     MULTICHANNEL = 2
     SLICECUBE = 5
+
+
+CACHE_OPTIONS = [
+    ("IN_RAM", "Cache in RAM", "Stream visible Dask blocks for volumes and surfaces without creating files", "CON_TRANSFORM_CACHE", 3),
+    ("TEMPORARY", "Cache in temporary files", "See the temporary folder in Add-on Preferences", "FILE_HIDDEN", 0),
+    ("PATH", "Cache at Path", "Choose where to store the cache files", "FILE_NEW", 1),
+    ("WITH_PROJECT", "Cache with Blender project", "Store the cache beside the saved .blend file", "FILE_NEW", 2),
+]

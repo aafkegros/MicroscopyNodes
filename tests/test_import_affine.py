@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import microscopynodes as micn
+from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
 from microscopynodes.nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, affine
 from .test_dataset_state import sources
 
@@ -149,7 +150,9 @@ def test_instance_values_survive_history_and_save(sources, tmp_path):
     bpy.ops.ed.undo_push(message="After affine edit")
 
     def current():
-        return micn.Dataset.from_holder(bpy.data.objects[name]).volume.sources
+        live = micn.Dataset.from_holder(bpy.data.objects[name]).volume.sources
+        assert isinstance(live["Copy"].node, MicroscopyVolumeNode)
+        return live
 
     assert bpy.ops.ed.undo() == {"FINISHED"}
     np.testing.assert_array_equal(current()["Copy"].affine, initial)

@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, Self
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
@@ -17,6 +17,7 @@ from nodebpy.types import (
     InputString,
 )
 
+from ....data_model import CacheOption, FilePath, Resolution
 from .. import affine
 from ._import_access import _ImportAccess
 from .packed_volume import PackedVolume
@@ -27,6 +28,40 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
     """Read a grid from VDB files or packed RAM data and apply its channel transform."""
 
     _name = "Import Microscopy Volume"
+
+    @property
+    def cache_option(self) -> CacheOption:
+        """Storage currently bound to this grid, independent of pending edits."""
+        from ....blender_state.node_updates import applied_storage
+        return applied_storage(self.node)[0]
+
+    @property
+    def cache_path(self) -> str | None:
+        """Custom cache root for PATH storage, otherwise None."""
+        from ....blender_state.node_updates import applied_storage
+        return applied_storage(self.node)[1] or None
+
+    @property
+    def resolution(self) -> Resolution:
+        """Applied zero-based level or `"dynamic"` for adaptive RAM sampling."""
+        inputs = self.node.inputs
+        if "Scale Mode" in inputs and inputs["Scale Mode"].default_value == "Multiscale":
+            return "dynamic"
+        return inputs["scale"].default_value
+
+    def update_storage(
+        self, *, cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
+        resolution: Resolution | Literal["current"] | None = "current",
+    ) -> Self:
+        """Rebind one managed import in place, keeping downstream links and calibration.
+
+        Omit a setting to keep it. For RAM, `None` and `"dynamic"` select adaptive
+        sampling. Moving a dynamic import to files uses its reference level unless
+        a specific level is supplied. PATH needs an existing cache directory.
+        """
+        from ....blender_state.node_updates import update_storage
+        update_storage(self.node, cache_option, cache_path, resolution)
+        return self
 
     def _group_name(self) -> str:
         return affine.group_name(self._name)

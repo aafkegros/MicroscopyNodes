@@ -120,6 +120,9 @@ if TYPE_CHECKING:
         volume.import_grid(source)  # type: ignore[call-overload]
         volume.import_grid("image.tif", pixel_size=2)  # type: ignore[call-overload]
         assert_type(imported, mg.ImportMicroscopyVolume)
+        cached = volume.import_grid("image.tif", cache_option="PATH", cache_path="/tmp", resolution=0)
+        assert_type(cached.cache_path, str | None)
+        assert_type(cached.update_storage(cache_option="IN_RAM", resolution=None), mg.ImportMicroscopyVolume)
         assert_type(imported.i.include, BooleanSocket)
         assert_type(output.expose_input("Include", imported.i.include), micn.ChannelInput)
         assert_type(output.inputs["Include"], micn.ChannelInput)

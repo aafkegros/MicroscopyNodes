@@ -13,9 +13,9 @@ from databpy import BlenderObject
 from databpy.addon import get_uuid
 from databpy.errors import LinkedObjectError
 
-from ..blender_state.sources import Import, Sources
+from ..blender_state.sources import Import, ImportGroup, Sources, is_managed_import
 from ..data_model import (
-    Affine, FilePath, Image, MeshShader, PixelSize, Resolution, SourceModel, VolumeShader,
+    Affine, CacheOption, FilePath, Image, MeshShader, PixelSize, Resolution, SourceModel, VolumeShader,
     default_colormap, unique_channel_name, validate_channel_name,
 )
 from ..handle_blender_structs.node_handling import (
@@ -229,9 +229,8 @@ class MultiChannelObject(MiNObject):
         """Typed imports in this tree, including pending instances and imports without outputs."""
         return Sources(self)
 
-    def _import_nodes(self) -> Iterator[bpy.types.GeometryNodeGroup]:
-        return (node for node in self.node_group.nodes
-                if "_MiN_source_id" in node or node.name.startswith("IMPORT_ch_id"))
+    def _import_nodes(self) -> Iterator[ImportGroup]:
+        return (node for node in self.node_group.nodes if is_managed_import(node))
 
     def _import_node(self, ch):
         return find_import_node(self.node_group, ch.identifier)
@@ -247,18 +246,21 @@ class MultiChannelObject(MiNObject):
     @overload
     def import_grid(
         self, source: SourceModel, *, name: str | None = None, resolution: Resolution | None = None,
+        cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     ) -> ImportMicroscopyVolume: ...
 
     @overload
     def import_grid(
         self, source: FilePath, *, channel: int = 0, name: str | None = None,
         axes_order: str | None = None, resolution: Resolution | None = None,
+        cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     ) -> ImportMicroscopyVolume: ...
 
     @overload
     def import_grid(
         self, source: Image, *, channel: int = 0, name: str | None = None,
         axes_order: str | None = None, resolution: Resolution | None = None,
+        cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
         pixel_size: PixelSize | None = None,
         affine: Affine | None = None, scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
@@ -267,6 +269,7 @@ class MultiChannelObject(MiNObject):
     def import_grid(
         self, source: SourceModel | FilePath | Image, *, channel: int | None = None,
         name: str | None = None, axes_order: str | None = None, resolution: Resolution | None = None,
+        cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
         unit: str | float | None = None,
@@ -276,6 +279,10 @@ class MultiChannelObject(MiNObject):
         In RAM, `None` and `"dynamic"` select adaptive sampling for this node. An integer
         fixes the zero-based file level, even on a dynamic dataset. File caches require
         a fixed level and use the source level when omitted.
+
+        Storage defaults to the holder's policy. Override `cache_option` for this node
+        with `"IN_RAM"`, `"TEMPORARY"`, `"WITH_PROJECT"` or `"PATH"`. Supply a directory
+        with `cache_path` for `"PATH"`. A single edit can combine these policies.
 
         Arrays have one level (0). Set their spacing in XYZ with `pixel_size` or `affine`,
         or in spatial array order with `scale` and `translate`. A configured `SourceModel`
@@ -289,7 +296,7 @@ class MultiChannelObject(MiNObject):
         index = 0 if channel is None else channel
         if isinstance(source, SourceModel):
             if calibrated or channel is not None or axes_order is not None:
-                raise TypeError("Only name and resolution can be supplied with a SourceModel")
+                raise TypeError("Only name, resolution and storage can be supplied with a SourceModel")
             if level is not None and level != source.dataset_resolution:
                 raise ValueError("Pass a file path to select a different SourceModel resolution")
             model = source
@@ -311,7 +318,7 @@ class MultiChannelObject(MiNObject):
                 affine = spatial_affine(array_axes(source, axes_order), scale, translate)
             model = SourceModel.from_array(source, channel=index, axes_order=axes_order,
                                            pixel_size=pixel_size, affine=affine, unit="µm" if unit is None else unit)
-        return session.import_grid(model, name, resolution)
+        return session.import_grid(model, name, resolution, cache_option, cache_path)
 
     @overload
     def add_channel(self, name: str, *, grid: FloatSocketGrid,

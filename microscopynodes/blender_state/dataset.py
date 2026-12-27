@@ -24,7 +24,7 @@ from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..nodes.geometry import affine, builders as geometry
 from .scene import Scene
-from .sources import Import, source_id, wrap_import
+from .sources import Import, ImportGroup, source_id, wrap_import
 
 
 class _Objects(Mapping[str, MultiChannelObject]):
@@ -255,11 +255,11 @@ class Dataset:
         """The current clipping cube, if present."""
         return self._child(min_keys.SLICECUBE)
 
-    def _imports(self) -> Iterator[bpy.types.GeometryNodeGroup]:
+    def _imports(self) -> Iterator[ImportGroup]:
         for obj in self.objects.values():
             yield from obj._import_nodes()
 
-    def _bound_imports(self, key: str) -> Iterator[bpy.types.GeometryNodeGroup]:
+    def _bound_imports(self, key: str) -> Iterator[ImportGroup]:
         return (n for n in self._imports() if source_id(n) == key and not n.get("_MiN_unloaded"))
 
     def _source_names(self) -> set[str]:
@@ -398,7 +398,7 @@ class Dataset:
         return result
 
     def _apply_batch(self, dataset_model, visualization, *, slice_cube_mode, update_data,
-                       update_settings, stream, append=False, targets=(), independent=(), converted=None):
+                       update_settings, stream, append=False, targets=(), independent=()):
         """Create or update this dataset's Blender objects and their node links.
 
         For a data update, prepare_data has already supplied file paths and
@@ -441,7 +441,10 @@ class Dataset:
             self._initialize_placement(dataset_model, update_settings)
 
         origin = -self.holder.dataset_intermediate_bbox[0]
-        self.holder.enable_packed_volume_data(stream is not None)
+        from . import streams
+        previous = streams.stream_for_holder(self.holder.object)
+        # Keep the existing packing until the new sockets have been bound.
+        self.holder.enable_packed_volume_data(stream is not None or previous is not None)
         if stream is not None:
             stream.holder = self.holder.object
             stream.dataset_origin = origin
@@ -449,22 +452,19 @@ class Dataset:
 
         if targets:
             for node, source in zip(targets, dataset_model.channels, strict=True):
-                if not geometry.bind_import(node, source, self.holder.object, origin):
+                if not geometry.bind_import(node, source, self.holder.object, origin, dataset_model):
                     raise ValueError(f"No prepared data for import {source.name!r}")
                 node["_MiN_source_id"] = source.identifier
         else:
             self._apply_recipes(dataset_model, visualization, slice_cube_mode, origin,
                                 append=append, update_settings=update_settings)
 
-        if converted:
-            for node in independent:
-                if source := converted.get(source_id(node)):
-                    geometry.bind_grid_data(node, source.products["grid"])
         if stream is not None:
             stream.attach(self)
-        elif self.holder.object.get("_MiN_stream_id") is not None:
-            from .streams import detach_stream
-            detach_stream(self.holder.object)
+        elif previous is not None:
+            # Reconcile the reader against the committed tree, including excluded inputs.
+            streams._refresh_scene(self.scene.scene)
+        else:
             self.holder.object.pop("_MiN_stream_id", None)
         # Commit only after the data update succeeds, including modal exports.
         if not append or not extending:

@@ -92,6 +92,9 @@ class ChannelStream:
         self.levels = [self.static_level if item is reference else Level.from_channel(item, reference)
                        for item in options if item.min_rescale_xyz == (1., 1., 1.)]
         self.levels.sort(key=lambda level: np.prod(level.step))
+        if channel.force_remaking_files:
+            for level in [self.static_level, *self.levels]:
+                level.source["reload"] = True
         self.view = None
         self.visible = True
         self.pending = None
@@ -292,7 +295,7 @@ class StreamingDataset:
         self._pending_imports = dict(pending_imports)
         # Preserve a scripted scale choice even when Include defers the first read.
         modes = {key: n.inputs["Scale Mode"].default_value for n, key in self._pending_imports.items()
-                 if "Scale Mode" in n.inputs}
+                 if "Scale Mode" in n.inputs and n.get("_MiN_unloaded") and n.inputs["original_path"].default_value}
         for channel in self.channels:
             if channel.channel.identifier in modes:
                 channel.mode = modes[channel.channel.identifier]
@@ -353,7 +356,10 @@ class StreamingDataset:
             bindings.setdefault(channel.binding, []).append(channel)
         deliveries = []
         for binding, siblings in bindings.items():
-            groups = self._deliveries(siblings, requests[binding])
+            if self.holder_uid is not None and binding not in requests:
+                self.repack = True
+                continue
+            groups = self._deliveries(siblings, requests.get(binding, []))
             if len(groups) < len(siblings):
                 self.repack = True
             deliveries.extend(groups)
@@ -424,8 +430,7 @@ class StreamingDataset:
         if scene is None:
             return False
         holder = next((o for o in scene.objects if o.session_uid == self.holder_uid), None)
-        if (holder is None or holder.get("_MiN_stream_id") != self.registration
-                or holder.get("_MiN_cache_option") != "IN_RAM"):
+        if holder is None or holder.get("_MiN_stream_id") != self.registration:
             return False
         self.scene, self.holder, self.window = scene, holder, bpy.context.window
         cube = Dataset._from_scene(scene, holder).slicecube

@@ -44,8 +44,25 @@ def calibrated_data(channel_data, axes_order=None, *, pixel_size=None, **overrid
     return result
 
 
-def _calibrate(levels, index, cache_option, **overrides):
+def source_choices(levels, channels):
+    """Describe reader indices without retaining arrays in a Blender node."""
+    import numpy as np
+    from ..handle_blender_structs.units import unit_label_from_value
+
+    scales = {}
+    for level in levels:
+        shape = dict(zip(level.axes_order, level.data_shape))
+        dims = " × ".join(str(shape[axis]) for axis in "xyz" if axis in shape)
+        spacing = np.linalg.norm(level.affine_matrix[:3, :3], axis=0)
+        step = " × ".join(f"{n:.4g}" for axis, n in zip("xyz", spacing) if axis in shape)
+        unit = unit_label_from_value(level.unit) or 'unit'
+        scales[str(level.dataset_resolution)] = f"{dims}  ({step} {unit})"
+    return {str(c.ix): c.source_name or c.name for c in channels}, scales
+
+
+def _calibrate(levels, channels, index, cache_option, **overrides):
     data = calibrated_data(levels[index], **overrides)
+    data._source_choices = source_choices(levels, channels)
     if cache_option == "IN_RAM":
         data._source_levels = levels
     return data
@@ -53,14 +70,14 @@ def _calibrate(levels, index, cache_option, **overrides):
 
 def select_source(options, index, ix, *, cache_option, **overrides):
     levels = tuple(option.sources[ix] for option in options)
-    return _calibrate(levels, index, cache_option, **overrides)
+    return _calibrate(levels, options[index].sources, index, cache_option, **overrides)
 
 
 def select_channel(options, index, ix, *, cache_option, **overrides):
     """Keep the original lazy levels separate from edits to the reference transform."""
     channel = options[index].channels[ix]
     levels = tuple(level.channels[ix].source for level in options)
-    data = _calibrate(levels, index, cache_option, **overrides)
+    data = _calibrate(levels, (c.source for c in options[index].channels), index, cache_option, **overrides)
     return channel.model_copy(update={"source": data})
 
 
@@ -84,7 +101,9 @@ def resolve_cache(model):
     if model.dynamic_scale and model.cache_option != "IN_RAM":
         raise ValueError("Dynamic resolution requires IN_RAM storage")
     for channel in model.channels:
-        path = channel_cache_path(model.cache_option, model.cache_path, channel.data.source)
+        option = channel.cache_option or model.cache_option
+        root = channel.cache_root if channel.cache_option else model.cache_path
+        path = channel_cache_path(option, root, channel.data.source)
         if path != channel.cache_path:
             # Prepared imports may still point at an earlier cache directory.
             channel.products = {key: ChannelImportModel() for key in channel.products}

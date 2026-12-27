@@ -1,6 +1,6 @@
 # Editable microscopy volume imports
 
-**Status** Proposed follow-up to the [Python API implementation](implementation.md), [node rewrite](node_rewrite.md) and [RAM rewrite](ram_rewrite.md). The examples below describe the target API. No runtime changes are part of this plan.
+**Status** Phases 1–3 implemented as a follow-up to the [Python API implementation](implementation.md), [node rewrite](node_rewrite.md) and [RAM rewrite](ram_rewrite.md). The GUI, Geometry Nodes Add menu and `import_grid()` now create the same custom volume node. Each node can select its own location and scale. Individual RAM budgets remain planned.
 
 ## Decision
 
@@ -12,7 +12,17 @@ An import is one node in one managed object. A volume channel and a mesh channel
 
 An isolated Blender 5.2.0 LTS probe evaluated a Python custom group, changed its geometry from an enum callback, and used different menu choices on instances sharing a tree. A fresh process restored the saved properties and links. With the class absent Blender showed an undefined node, but the simple graph still evaluated changed socket values. Registering the class restored its type. This is a useful fallback observation, not a guarantee of streaming or portability.
 
-Substituting the custom group in the mixed microscopy example preserved the volume and 1,664 mesh vertices. Include off/on produced 0 and 1,664 vertices. The typed nodebpy wrapper returned a float grid. Copying the containing tree preserved the shared implementation and independent inputs. Our import validator rejected the custom class. The probes did not test actual UI drawing, Shift-D, undo, or full microscopy file recovery. Cover these before changing the default builder.
+Substituting the custom group in the mixed microscopy example preserved the volume and 1,664 mesh vertices. Include off/on produced 0 and 1,664 vertices. The typed nodebpy wrapper returned a float grid. Copying the containing tree preserved the shared implementation and independent inputs. Our import validator rejected the custom class. Phase 1 subsequently verified the Add-menu and duplicate operators in Blender 5.2.6, affine undo/redo, and file-backed evaluation in a fresh process. Re-enabling the class can temporarily leave the grid's inferred type as `DYNAMIC`. The typed wrapper refreshes Blender's group interface in that case.
+
+## Using the current node
+
+**In RAM** — Edit the file, channel or scale, or switch the location to RAM. Blender waits 300 ms after the last edit and schedules a read using the latest settings. A new path refreshes its metadata automatically. Changes during rendering or another import wait until Blender is available.
+
+**File caches** — Change the file or URL and click the refresh icon to read its metadata. Select a channel, fixed scale and location, then use **Apply Import Settings** to allow the export.
+
+Right-click for **Reload Source** to force a new read using the selected settings, or **Restart Shared RAM Reader** to restart streaming across active datasets. Editing the node leaves its existing grid live until the replacement succeeds. The refresh icon only reads metadata. Include, Normalize, affine and shared RAM preferences remain live.
+
+A node added through the Geometry Nodes menu inside a managed object inherits the holder's storage default. For a file cache choose a fixed level and, for Path, an existing directory. Nodes in the same object can use different locations. During a modal export, click **Cancel** on the initiating node or press Esc. The prior binding stays live. Synchronous Python calls and in-process array exports cannot be interrupted this way. Shared RAM settings apply globally. Private budgets follow in phase 4.
 
 ## What the user edits
 
@@ -26,7 +36,7 @@ Substituting the custom group in the mixed microscopy example preserved the volu
 | RAM culling | Reuse the panel's view and slice-cube policy initially. Show shared settings as shared. Keep one projection calculation per scene refresh. |
 | Affine, Normalize, Include | Keep the current linkable sockets, affine controls and recipe modifier links. Preserve socket identifiers, animations and incoming links. |
 | Volume, Grid | Keep both outputs, types and downstream links. |
-| Status and actions | Show applied location, pending edits, progress or last failure. Offer Apply Import Settings, Reload Source and, for RAM, Restart RAM Reader in the node context menu. |
+| Status and actions | Show applied location, pending edits, progress or last failure. Offer Apply Import Settings for file exports, Reload Source and, for RAM, Restart Shared RAM Reader in the node context menu. |
 
 Use `draw_buttons()` for metadata and actions. Hide implementation sockets on the instance, including the VDB template, packed offsets and scale mode. Keep existing technical socket names. Expose a compact affine section using the current matrix or component representation. Test layout at normal node width. Use a popover for long paths or details if necessary.
 
@@ -39,12 +49,11 @@ Populate dynamic enums from small metadata descriptors. Keep enum strings alive 
 - Keep the physical affine on the import. For a level change preserve manual registration and physical extent using reader level transforms, including origin offsets. Do not apply level spacing twice. Replacing the source explicitly follows `update_source()` calibration rules. Reject writes to linked or animated controls that would have to change.
 - Use `SourceModel` temporarily for validation and preparation. Keep storage and budgeting out of the data model for an array. A running stream owns transient arrays, reads and delivery state. An array URI alone cannot reconstruct an anonymous array after reopening. Keep working bound data where available and ask for a replacement source if a requested read is impossible.
 
-## Proposed Python interface
+## Python interface
 
 ```python
 with ds.object("Cells") as cells:
     dna = cells.import_grid(path, channel=0, name="DNA", resolution=None, cache_option="IN_RAM")
-    em = cells.import_grid(em_path, cache_option="IN_RAM", ram_limit_mib=1024)
     membrane = cells.import_grid(path, channel=1, resolution=2,
                                  cache_option="TEMPORARY")
     cells.add_channel("Signal", grid=dna.o.grid)
@@ -56,31 +65,31 @@ cells.sources["DNA"].update_storage(cache_option="PATH", cache_path=directory,
 
 Keep `import_grid()` returning the typed `ImportMicroscopyVolume` wrapper for paths, arrays and configured sources. Retain the low-level group constructor for ordinary nodebpy graphs. Only managed imports need holder services.
 
-- Add keyword-only `cache_option`, `cache_path` and `ram_limit_mib` to the overloads. At creation omitted storage inherits the holder default. For RAM, `ram_limit_mib=None` means shared and a positive integer means independent. Avoid a second Python boolean that can disagree with the amount. Reject incompatible combinations before mutation.
+- Use keyword-only `cache_option` and `cache_path` to override the holder default. Phase 4 proposes an additional `ram_limit_mib` option where `ram_limit_mib=None` means shared and a positive integer means independent. Avoid a second Python boolean that can disagree with the amount. Reject incompatible combinations before mutation.
 - Preserve current resolution semantics. RAM defaults to Dynamic. A file cache uses the source level when omitted and rejects explicit `"dynamic"`. In the UI, changing Dynamic to file storage prompts for a fixed level before Apply. Arrays have one native level. Respect the current restrictions for a preselected `SourceModel`.
-- On the proposed `update_storage()`, omitted fields retain their current values. Distinguish omission from explicit `None` for returning to shared RAM or Dynamic. A location change drops inactive options and validates required fields. Keep `update_source()` scoped to the node and preserve its storage policy. Expose applied settings through typed properties. Python calls validate and apply synchronously, while GUI actions use the modal job path.
+- On `update_storage()`, omitted fields retain their applied values. When moving a dynamic import to disk, the current reference level becomes fixed. Pass `resolution=None` to return to Dynamic in RAM. A location change drops inactive options and validates required fields. Keep `update_source()` scoped to the node and preserve its storage policy. Expose applied settings through typed properties. Python calls validate and apply synchronously, while GUI actions use the modal job path.
 
 ## Implementation sequence
 
 ### 1. Register and recognize the custom group
 
-Build the Python node class alongside the [existing group](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py). Register before menu and file-load handlers, unregister in reverse. Keep the ordinary group builder available until validation passes. Use a shared implementation tree per existing affine variant. Copying a node must never mutate that tree or copy an active job.
+Build the Python node class alongside the [existing group](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py). Register before menu and file-load handlers, unregister in reverse. Keep built-in groups readable in existing graphs and retain the low-level nodebpy constructor. Use a shared implementation tree per existing affine variant. Copying a node must never mutate that tree or copy an active job.
 
 Centralize recognition of ordinary and custom microscopy imports in [sources.py](../../microscopynodes/blender_state/sources.py). Check the managed interface and holder association. Audit exact type, `bl_idname` and `type == "GROUP"` tests in discovery, RAM collection, updates, recipe reloads and menus. Extend type hints and preserve `_from_node()`. A user group that merely has a Grid output must not be adopted.
 
 **Exit check** Repeat the evaluation probe as a targeted test. Check typed access through `obj.sources`, `channel.import_node`, affine updates and RAM collection. Test saving, reopening, copying a tree and registering again. In the Blender UI verify menu drawing, node duplication and undo/redo.
 
-### 2. Establish node-local settings and one update path
+### 2. Establish node-local settings and one update path (implemented)
 
 Reuse [panel](../../microscopynodes/ui/panel.py) labels, metadata readers, cache resolution and source validation. Add the controls above behind the new builder. Keep the old binding live during edits. Read applied inputs for streaming until a change succeeds. Share validation and request construction between the node, [node updates](../../microscopynodes/blender_state/node_updates.py), [editing sessions](../../microscopynodes/blender_objects/editing.py) and GUI recipes.
 
-Start with explicit Apply for file, channel, fixed level and location changes. Reload forces a reread even if settings match. Restart uses the existing shared reader restart and discloses its scope. Include and Normalize keep their current immediate behavior. Affine changes replan the affected view. Queue budget changes on the main thread. Consider debounced automatic RAM level changes only after the explicit path is reliable. Never export VDBs from an RNA callback.
+Queue RAM edits on a main-thread timer. Require explicit Apply for file exports. Reload forces a reread even if settings match. Restart uses the existing shared reader restart and discloses its scope. Include and Normalize keep their current immediate behavior. Affine changes replan the affected view. Queue budget changes on the main thread. Never export VDBs from an RNA callback.
 
 **Exit check** Two nodes sharing a tree implementation can show different menus. Unapplied changes survive save/reopen without switching the active data. Invalid metadata, missing directories and cancellation preserve the old result, links and edited shaders.
 
-### 3. Prepare mixed storage without replacing unrelated imports
+### 3. Prepare mixed storage without replacing unrelated imports (implemented)
 
-[bind_pending_imports](../../microscopynodes/blender_state/import_pipeline.py) currently builds one batch from holder storage. Resolve storage per target first, then partition pending work by compatible preparation settings, including actual cache destinations. Reuse existing RAM and file jobs. Preserve input order, target associations and distinct slots across batches. Reserve slots once for the operation. Prevent file collisions across levels, channels and source revisions.
+[bind_pending_imports](../../microscopynodes/blender_state/import_pipeline.py) submits one ordered batch with per-target destinations. File exports finish before the first RAM read. Each source keeps its original slot throughout preparation. VDB names distinguish the level, channel and local single-file revision. Use **Reload Source** for in-place edits to remote or directory stores, where checking every chunk would require reading the store.
 
 Stage results before committing a multi-import edit. Validate holder, tree, node, source revision and request generation again on completion. Commit bounds, origin compensation, recipe links and holder packing once for the combined result. Drop stale results after deletion, undo or superseding edits. Clean up job-owned temporary resources on failure. Keep previously usable data until replacement is ready.
 
@@ -101,7 +110,7 @@ Extend [request collection](../../microscopynodes/blender_state/ram_requests.py)
 
 ### 5. Integrate builders, reload and saved scenes
 
-Create the custom node by default through `import_grid()`, recipes and the Geometry Nodes Add menu. For an empty import in a managed tree resolve the holder from the owning object. If ownership is ambiguous or missing, keep the node unbound and explain how to select a managed target. Do not create a dataset implicitly during drawing. The panel still chooses defaults for its recipe imports. Settings-only updates leave storage intact. Full data updates apply explicit panel changes to targeted recipe imports and preserve independent imports' own policies.
+Connect the new settings to the custom nodes already created by `import_grid()`, recipes and the Geometry Nodes Add menu. For an empty import in a managed tree resolve the holder from the owning object. If ownership is ambiguous or missing, keep the node unbound and explain how to select a managed target. Do not create a dataset implicitly during drawing. The panel still chooses defaults for its recipe imports. Settings-only updates leave storage intact. Full data updates apply explicit panel changes to targeted recipe imports and preserve independent imports' own policies.
 
 Keep existing ordinary groups readable without rewriting saved graphs. Infer their initial storage from applied Source, cache inputs and matching holder defaults. If a file policy cannot be established, retain the working cache and require an explicit choice on edit. Defer any automatic conversion. On reopen reconstruct RAM work from each bound import, retain file-backed results and report unavailable sources individually. Preserve source-specific status lines.
 

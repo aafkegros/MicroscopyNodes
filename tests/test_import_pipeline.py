@@ -9,6 +9,7 @@ import pytest
 import tifffile
 
 from microscopynodes.blender_state import Dataset, import_pipeline as pipeline, streams
+from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
 from microscopynodes.ui import ops
 from microscopynodes.ui.preferences import addon_preferences
 
@@ -52,6 +53,7 @@ def signature(dataset, model):
                     (dataset.labelmask, model.channels[1])]:
         group = obj.node_group
         node = group.nodes["IMPORT_" + ch.identifier]
+        assert isinstance(node, MicroscopyVolumeNode if "Grid" in node.outputs else bpy.types.GeometryNodeGroup)
         assert node.inputs["Holder"].default_value == holder
         assert all(getattr(item, "default_attribute_name", "") != f"[{ch.identifier}_SWITCH_]"
                    for item in group.interface.items_tree)

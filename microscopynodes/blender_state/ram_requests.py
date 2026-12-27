@@ -9,7 +9,7 @@ from ..blender_objects.channels import inclusion_control
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..io.multiscale import Frustum
 from ..nodes.geometry import affine as calibration
-from .sources import source_id
+from .sources import is_stream_input, source_id
 
 
 @dataclass(frozen=True, eq=False)
@@ -53,8 +53,7 @@ def _required_trees(holder, deps, render):
                     required.add(other)
                     pending.append(other)
     for obj, mod in trees.items():
-        if obj in required:
-            yield obj, mod
+        yield obj, mod, obj in required
 
 
 def _channel(node, sources, pending, bound):
@@ -78,21 +77,24 @@ def _channel(node, sources, pending, bound):
     return channel
 
 
-def _instances(holder, deps, render, sources, pending, incoming, bound):
+def _instances(holder, deps, render, sources, pending, incoming, bound, requests):
     seen = set()
-    for obj, mod in _required_trees(holder, deps, render):
+    for obj, mod, required in _required_trees(holder, deps, render):
         tree = mod.node_group
         evaluated = obj.evaluated_get(deps)
         current_tree = tree.evaluated_get(deps) if tree.animation_data else tree
         for node in tree.nodes:
-            if (node.bl_idname != "GeometryNodeGroup" or node in seen
-                    or any(key not in node.inputs for key in ("Vertex Offset", "Include", "Holder", "Source", "Scale Mode"))
-                    or node.inputs["Holder"].default_value != holder):
+            if node in seen or not is_stream_input(node, holder):
                 continue
             channel = _channel(node, sources, pending, bound)
             # A copy can carry the prospective ID, but only the queued instance
             # is allowed to request that binding before the import commits.
             if channel is None or (node not in pending and channel.channel.identifier in incoming):
+                continue
+            # An empty list means the import exists but is hidden or excluded.
+            # A missing binding has no RAM node left and can release its range.
+            requests.setdefault(channel.binding, [])
+            if not required:
                 continue
             current = current_tree.nodes.get(node.name, node) if current_tree != tree else node
             control = inclusion_control(evaluated.modifiers.get(mod.name, mod), current)
@@ -107,7 +109,7 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
     """Snapshot controls and transforms. Binding, budgeting and delivery happen elsewhere."""
     sources = {c.channel.identifier: c for c in channels}
     bound = {r.instance: c for c in channels for r in c.requests if r.node is not None}
-    requests: dict[int, list[GridRequest]] = {c.binding: [] for c in channels}
+    requests: dict[int, list[GridRequest]] = {}
 
     def add(channel, node, recipe, world, mode, affine):
         data = channel.channel.data
@@ -119,12 +121,13 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
             levels = channel.levels if mode == "Multiscale" else [channel.static_level]
             visible = any(view.classify(*level.bounds) >= 0 for level in levels)
         instance = node.as_pointer() if node is not None else recipe
-        requests[channel.binding].append(
+        requests.setdefault(channel.binding, []).append(
             GridRequest(node, recipe, frame, mode, affine, view, visible, instance))
 
     if holder is not None:
         incoming = set(pending.values()) | {key for key, _ in recipes}
-        for channel, node, current, world in _instances(holder, deps, render, sources, pending, incoming, bound):
+        instances = _instances(holder, deps, render, sources, pending, incoming, bound, requests)
+        for channel, node, current, world in instances:
             if node in pending:
                 # The prospective binding has not yet been written to this exact node.
                 affine = channel.channel.data.holder_affine(origin)
@@ -134,7 +137,8 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
                     affine = calibration.read(current)
                 except ValueError:
                     affine = None  # Custom links require an uncropped view within budget.
-            add(channel, node, None, world, current.inputs["Scale Mode"].default_value, affine)
+            mode = channel.mode if node in pending else current.inputs["Scale Mode"].default_value
+            add(channel, node, None, world, mode, affine)
 
     for key, recipe in recipes:
         channel = sources[key]

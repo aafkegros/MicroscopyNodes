@@ -234,6 +234,14 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     for stream in active:
         try:
             stream.prepare_view(render_graph, projection=projection)
+            if not stream.channels:
+                from ..blender_objects.holder import Holder
+
+                Holder(stream.holder).enable_packed_volume_data(False)
+                stream.holder.pop("_MiN_stream_id", None)
+                _streams.remove(stream)
+                pool.release(stream)
+                continue
             ready.append(stream)
         except Exception as error:
             _refresh_failed(stream, error)
@@ -243,7 +251,7 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     for stream in ready:
         # Registering a replacement can exchange visible sources without
         # changing the total budget. Replan whenever the live selection differs.
-        if (budget_only and stream.last_budget == budgets[stream]
+        if (budget_only and not stream.repack and stream.last_budget == budgets[stream]
                 and all(bool(c.last_view) == c.visible for c in stream.channels)):
             continue
         try:

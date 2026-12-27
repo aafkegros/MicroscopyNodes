@@ -67,7 +67,7 @@ def test_gui_reload_preserves_scripted_array(sources):
 
 
 @pytest.mark.parametrize("destination", ["PATH", "IN_RAM"])
-def test_reopen_or_export_independent_ram_file(sources, destination, tmp_path):
+def test_reload_preserves_independent_ram_file(sources, destination, tmp_path):
     ds = micn.Dataset(sources[0])
     with ds.volume("Custom") as obj:
         raw = obj.import_grid(sources[1], name="Extra")
@@ -85,12 +85,11 @@ def test_reopen_or_export_independent_ram_file(sources, destination, tmp_path):
     current = output.import_node
     assert current.path == str(sources[1]) and output.included
     np.testing.assert_array_equal(current.affine, np.diag([3., 1., 1., 1.]))
-    if destination == "IN_RAM":
-        reader = streams.stream_for_holder(ds.holder.object)
-        assert any(current.node in c.nodes and c.key for c in reader.channels)
-    else:
-        assert current.node.inputs["Source"].default_value == "VDB"
-        assert streams.stream_for_holder(ds.holder.object) is None
+    reader = streams.stream_for_holder(ds.holder.object)
+    assert current.node.inputs["Source"].default_value == "In RAM"
+    assert any(current.node in c.nodes and c.key for c in reader.channels)
+    recipe, = ds.volume.sources.values()
+    assert recipe.node.applied_location == destination
 
 
 def test_matching_scripted_inputs_share_recipe_budget(sources, monkeypatch):

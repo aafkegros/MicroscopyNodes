@@ -121,7 +121,7 @@ def refresh_imports(obj: "MultiChannelObject", model, holder, origin, *, enabled
         key = source_id(node)
         if enabled is None:
             source = sources.get(key)
-            if source is not None and geometry.bind_import(node, source, holder.object, origin):
+            if source is not None and geometry.bind_import(node, source, holder.object, origin, model):
                 continue
         elif key in enabled:
             continue
@@ -156,7 +156,7 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
         if node is None:
             continue
         unloaded = node.get("_MiN_unloaded")
-        bound = geometry.bind_import(node, ch, holder.object, origin)
+        bound = geometry.bind_import(node, ch, holder.object, origin, model)
         if bound and unloaded:
             set_included(obj, node, True)
         if update_settings or initialize or append:

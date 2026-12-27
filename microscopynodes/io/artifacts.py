@@ -5,6 +5,20 @@ import numpy as np
 from pydantic import BaseModel, Field, field_serializer
 
 
+def file_revision(source: str) -> str:
+    """Identify local single-file replacements without walking stores or opening URLs."""
+    if "://" in source:
+        return ""
+    import stat
+    try:
+        info = Path(source).stat()
+    except OSError:
+        return ""
+    if not stat.S_ISREG(info.st_mode):
+        return ""
+    return f"{info.st_dev:x}-{info.st_ino:x}-{info.st_size:x}-{info.st_mtime_ns:x}-{info.st_ctime_ns:x}"
+
+
 def _json_safe(value):
     if isinstance(value, np.ndarray):
         return value.tolist()

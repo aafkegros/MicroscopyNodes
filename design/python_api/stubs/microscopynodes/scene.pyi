@@ -125,18 +125,21 @@ class MultiChannelObject(ObjectHandle):
     @overload
     def import_grid(
         self, source: SourceModel, *, name: str | None = None, resolution: Resolution | None = None,
+        cache_option: Cache | None = None, cache_path: Path | None = None,
     ) -> ImportMicroscopyVolume: ...
 
     @overload
     def import_grid(
         self, source: Path, *, channel: int = 0, name: str | None = None,
         axes_order: str | None = None, resolution: Resolution | None = None,
+        cache_option: Cache | None = None, cache_path: Path | None = None,
     ) -> ImportMicroscopyVolume: ...
 
     @overload
     def import_grid(
         self, source: Image, *, channel: int = 0, name: str | None = None,
         axes_order: str | None = None, resolution: Resolution | None = None,
+        cache_option: Cache | None = None, cache_path: Path | None = None,
         pixel_size: PixelSize | None = None,
         affine: Affine | None = None, scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",

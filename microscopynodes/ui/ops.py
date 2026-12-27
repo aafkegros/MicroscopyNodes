@@ -80,24 +80,12 @@ def finish_gui_import(context, request, dataset, previous):
     return {'FINISHED'}
 
 
-class TifLoadOperator(bpy.types.Operator):
-    """ Load a microscopy dataset using the selected storage mode"""
-    bl_idname ="microscopynodes.load"
-    bl_label = "Load"
+class ImportOperator:
+    """Shared modal preparation, progress reporting and cancellation for import jobs."""
 
     _timer = None
     job = None
-    dataset_model: ImportBatch = None
-
-    @classmethod
-    def poll(cls, context):
-        if context.window_manager.MiN_load_running:
-            return False
-        error = channel_list_error(context)
-        if error is not None:
-            cls.poll_message_set(error)
-            return False
-        return True
+    dataset_model: ImportBatch | None = None
 
     def _remove_timer(self, context):
         if self._timer is None:
@@ -121,12 +109,6 @@ class TifLoadOperator(bpy.types.Operator):
         self._cleanup(context)
         report_load_error(self, context, error)
         return {'CANCELLED'}
-
-    def _finish(self, context):
-        request = self.job.request
-        dataset = apply_import(self.job, context=context)
-        self._cleanup(context)
-        return finish_gui_import(context, request, dataset, self.prev_active_obj)
 
     def modal(self, context, event):
         if (context.window_manager.MiN_cancel_load_requested or event.type in {'RIGHTMOUSE', 'ESC'}
@@ -157,7 +139,7 @@ class TifLoadOperator(bpy.types.Operator):
         wm = context.window_manager
         clear_progress()
         try:
-            request = gui_request(context)
+            request = self._request(context)
             if request is None:
                 return {'FINISHED'}
             self.dataset_model = request.model
@@ -177,6 +159,31 @@ class TifLoadOperator(bpy.types.Operator):
 
     def cancel(self, context):
         self._cleanup(context)
+
+
+class TifLoadOperator(ImportOperator, bpy.types.Operator):
+    """ Load a microscopy dataset using the selected storage mode"""
+    bl_idname ="microscopynodes.load"
+    bl_label = "Load"
+
+    @classmethod
+    def poll(cls, context):
+        if context.window_manager.MiN_load_running:
+            return False
+        error = channel_list_error(context)
+        if error is not None:
+            cls.poll_message_set(error)
+            return False
+        return True
+
+    def _request(self, context):
+        return gui_request(context)
+
+    def _finish(self, context):
+        request = self.job.request
+        dataset = apply_import(self.job, context=context)
+        self._cleanup(context)
+        return finish_gui_import(context, request, dataset, self.prev_active_obj)
 
 
 class TifLoadCancelOperator(bpy.types.Operator):
@@ -248,7 +255,7 @@ class ArrayOptionSelectOperator(bpy.types.Operator):
     """Select dataset resolution"""
     bl_idname = "microscopynodes.arrayselection"
     bl_label = "Load array option"
-    ix: bpy.props.IntProperty()
+    ix: bpy.props.IntProperty()  # type: ignore[valid-type]
 
     def execute(self, context):
         context.scene.MiN_selected_array_option = str(self.ix)
@@ -271,12 +278,12 @@ class SelectPathOperator(Operator):
     bl_options = {'REGISTER'}
 
     # These are magic keywords for Blender 
-    filepath: bpy.props.StringProperty(
+    filepath: bpy.props.StringProperty(  # type: ignore[valid-type]
         name="filepath",
         description="Microscopy image or BigDataViewer XML path",
         default = ""
         )
-    directory: bpy.props.StringProperty(
+    directory: bpy.props.StringProperty(  # type: ignore[valid-type]
         name="directory",
         description=".zarr path",
         default= ""

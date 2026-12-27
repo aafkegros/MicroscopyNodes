@@ -4,6 +4,7 @@ from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
 from ...data_model import SourceImport
+from .import_node import ImportGroup, MicroscopyVolumeNode
 from . import affine
 from . import ImportMicroscopyMeshes, ImportMicroscopyVolume, JoinMicroscopyGridsAndMeshes, MaskGrid, MaskMesh
 
@@ -31,15 +32,17 @@ def initialize(tree: bpy.types.GeometryNodeTree, frame: bpy.types.NodeFrame):
 
 
 def create_import(tree: bpy.types.GeometryNodeTree, frame: bpy.types.NodeFrame, *,
-                  identifier: str, name: str, mesh: bool) -> bpy.types.GeometryNodeGroup:
+                  identifier: str, name: str, mesh: bool) -> ImportGroup:
     """Create an unbound import and its affine. The caller chooses which outputs to add to the bundle."""
     origin = tree.nodes["Group Input"].location
     fixed = {"Group Input", "Group Output", "Channel Bundle", "Join", "Set Material", frame.name}
     x = origin.x + 400
     y = min([origin.y + 300] + [n.location.y for n in tree.nodes if n.name not in fixed]) - 300
-    group = ImportMicroscopyMeshes if mesh else ImportMicroscopyVolume
-    with TreeBuilder.geometry(tree, clear=False, arrange=None, split_inputs=False):
-        node = group(include=True).node
+    if mesh:
+        with TreeBuilder.geometry(tree, clear=False, arrange=None, split_inputs=False):
+            node = ImportMicroscopyMeshes(include=True).node
+    else:
+        node = tree.nodes.new(MicroscopyVolumeNode.bl_idname)
     node.name = f"IMPORT_{identifier}"
     node["_MiN_unloaded"] = True
     node["_MiN_source_id"] = identifier
@@ -51,11 +54,12 @@ def create_import(tree: bpy.types.GeometryNodeTree, frame: bpy.types.NodeFrame, 
 
 
 def _show_import_controls(node):
+    """Keep the per-instance display controls and affine panel available."""
     for socket in node.inputs:
         socket.hide = socket.name not in ("Include", "Normalized", *affine.COEFFICIENTS)
 
 
-def ensure_grid_group(node: bpy.types.GeometryNodeGroup):
+def ensure_grid_group(node: ImportGroup):
     """Reconnect pre-streaming imports by name when upgrading their group definition."""
     from nodebpy.live import GroupLinks
 
@@ -72,7 +76,7 @@ def apply_volume_metadata(node, metadata):
     node.inputs["Grid Name"].default_value = "data"
 
 
-def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Object, origin) -> bool:
+def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Object, origin, batch) -> bool:
     """Bind this instance if its product is available. Leave Include and styling to the caller."""
     grid = "Grid" in node.outputs
     artifact = source.products.get("grid" if grid else "label_mesh")
@@ -85,6 +89,8 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     affine.bind(node, group, source.data.holder_affine(origin))
     if grid:
         bind_grid_data(node, artifact)
+        if isinstance(node, MicroscopyVolumeNode):
+            node.bound(source, batch)
     else:
         _write_import_inputs(node, artifact.constructors[0])
     node.label = source.name

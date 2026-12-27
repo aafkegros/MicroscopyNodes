@@ -13,6 +13,7 @@ import microscopynodes as micn
 from microscopynodes.handle_blender_structs.node_handling import insert_slicing, remove_slicing
 from microscopynodes.nodes import SHADER_GROUPS, node_group
 from microscopynodes.nodes import geometry as mg, shader as ms
+from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
 from microscopynodes.ui import node_menus
 from microscopynodes.ui.node_menus import geometry as menus
 from .test_dataset_state import sources
@@ -66,6 +67,72 @@ def test_native_group_reuse():
         assert isinstance(projected.o.mesh, GeometrySocket)
 
 
+def test_custom_import_instances(sources):
+    ds = micn.Dataset()
+    with ds.object("Cells") as cells:
+        raw = cells.import_grid(sources[0], name="DNA")
+        signal = cells.add_channel("Signal", grid=raw.o.grid)
+    node = raw.node
+    assert isinstance(node, MicroscopyVolumeNode)
+    assert cells.sources["DNA"].node == signal.import_node.node == node
+    assert isinstance(signal.import_node.o.grid, FloatSocketGrid)
+    assert node.node_tree == mg.ImportMicroscopyVolume.create_group()
+
+    def has_volume():
+        bpy.context.view_layer.update()
+        evaluated = cells.object.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        return evaluated.evaluated_geometry().volume is not None
+
+    assert has_volume()
+    node.inputs["Include"].default_value = False
+    assert not has_volume()
+    node.inputs["Include"].default_value = True
+    assert has_volume()
+
+    copied = cells.node_tree.copy()
+    duplicate = copied.nodes[node.name]
+    assert isinstance(duplicate, MicroscopyVolumeNode)
+    assert duplicate.node_tree == node.node_tree
+    duplicate.inputs["Normalized"].default_value = False
+    assert node.inputs["Normalized"].default_value
+    bpy.data.node_groups.remove(copied)
+
+
+def test_reregister_custom_import(sources):
+    ds = micn.Dataset(sources[0], cache_option="PATH", cache_path=sources[0].parent)
+    obj = ds.volume
+    name, = obj.sources
+    original = obj.sources[name].node
+    definition = original.node_tree
+    name_in_tree = original.name
+    bpy.utils.unregister_class(MicroscopyVolumeNode)
+    bpy.utils.register_class(MicroscopyVolumeNode)
+    restored = obj.sources[name]
+    assert isinstance(restored.o.grid, FloatSocketGrid)
+    assert restored.node == obj.node_tree.nodes[name_in_tree]
+    assert restored.node.node_tree == definition
+    assert restored.o.grid.socket.is_linked
+
+
+def test_builtin_and_custom_imports_share_definition(sources):
+    ds = micn.Dataset(sources[0])
+    obj = ds.volume
+    custom, = obj.sources.values()
+    tree = obj.node_tree
+    legacy = tree.nodes.new("GeometryNodeGroup")
+    legacy.node_tree = custom.node.node_tree
+    legacy.name = "IMPORT_ch_id42"
+    legacy.label = "Saved"
+    legacy.inputs["Holder"].default_value = ds.holder.object
+    legacy.inputs["original_path"].default_value = str(sources[0])
+    assert obj.sources["Saved"].node == legacy
+    assert obj.sources["Saved"].path == str(sources[0])
+    unrelated = tree.nodes.new("GeometryNodeGroup")
+    unrelated.node_tree = bpy.data.node_groups.new("User grid", "GeometryNodeTree")
+    unrelated.node_tree.interface.new_socket(name="Grid", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    assert len(obj.sources) == 2
+
+
 def test_reuse_renamed_import(sources):
     ds = micn.Dataset(sources[0])
     source = next(iter(ds.volume.sources.values()))
@@ -107,6 +174,7 @@ def test_reject_incompatible_import(sources):
 
 
 def test_node_menu_registration():
+    assert MicroscopyVolumeNode.is_registered
     for cls in node_menus.CLASSES:
         assert cls.is_registered, cls.__name__
         assert micn.all_classes.count(cls) == 1

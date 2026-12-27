@@ -7,7 +7,7 @@ from nodebpy.builder import FloatSocketGrid
 
 from ..blender_state.sources import _wrap_volume, source_id
 from ..io.artifacts import ChannelImportModel
-from ..data_model import Resolution, SourceImport, SourceModel, unique_channel_name, validate_channel_name
+from ..data_model import CacheOption, FilePath, Resolution, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry import ImportMicroscopyVolume
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel
@@ -35,6 +35,7 @@ class _EditSession:
         self.dataset = obj.dataset
         self.obj = obj
         self.node_tree = obj.node_tree
+        self._slots: set[int] | None = None
         self._pending: dict[bpy.types.Node, SourceImport] = {}
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
@@ -63,16 +64,22 @@ class _EditSession:
 
         # A user may have deleted or copied a node within the block. Only
         # submit the actual nodes queued here, never a lookalike with its ID.
-        bind_pending_imports(self.dataset, {
-            node: self._pending[node] for node in self.obj._import_nodes() if node in self._pending
-        })
+        live = set(self.obj._import_nodes())
+        bind_pending_imports(self.dataset, {n: item for n, item in self._pending.items() if n in live})
 
-    def import_grid(self, source: SourceModel, name: str | None, resolution: Resolution | None) -> ImportMicroscopyVolume:
+    def import_grid(self, source: SourceModel, name: str | None, resolution: Resolution | None,
+                    cache_option: CacheOption | None, cache_path: FilePath | None) -> ImportMicroscopyVolume:
         from ..blender_state.import_pipeline import _reserved_slots, allocate_slot, check_units, retry_import
 
         ds = self.dataset
         holder = ds.holder.object
-        in_ram = holder["_MiN_cache_option"] == "IN_RAM"
+        from ..blender_state.node_updates import storage_settings
+
+        option = holder["_MiN_cache_option"] if cache_option is None else cache_option
+        if cache_path is None and option == "PATH":
+            cache_path = holder["_MiN_cache_path"]
+        root = storage_settings(option, cache_path)
+        in_ram = option == "IN_RAM"
         if resolution == "dynamic" and not in_ram:
             raise ValueError("Dynamic resolution requires IN_RAM storage")
         names = {n.label for n in self.obj._import_nodes() if not n.get("_MiN_unloaded")}
@@ -83,11 +90,14 @@ class _EditSession:
         # input configuration survives on the handle after the block.
         node = retry_import(self.obj, self._pending, source, name)
         if node is None:
-            slot = allocate_slot(source, _reserved_slots(ds))
+            if self._slots is None:
+                self._slots = _reserved_slots(ds)
+            slot = allocate_slot(source, self._slots)
         else:
             slot = int(source_id(node).removeprefix("ch_id"))
         check_units(ds, source)
-        local = SourceImport(data=source, name=name, slot=slot, products={"grid": ChannelImportModel()})
+        local = SourceImport(data=source, name=name, slot=slot, products={"grid": ChannelImportModel()},
+                             cache_option=option, cache_root=root)
         if node is None:
             node = self.obj._create_import(local)
             node.inputs["Holder"].default_value = holder

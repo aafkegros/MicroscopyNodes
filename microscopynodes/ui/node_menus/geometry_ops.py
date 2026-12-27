@@ -33,6 +33,28 @@ def _set_holder_input(context, holder_input):
         holder_input.default_value = context.scene.MiN_reload
 
 
+def _initialize_import(node):
+    """Reserve a pending slot only inside a managed holder's own tree."""
+    from ...blender_state.dataset import Dataset
+    from ...blender_state.import_pipeline import _reserved_slots
+    from ...nodes.geometry.builders import _show_import_controls
+
+    holder = node.inputs["Holder"].default_value
+    if holder is None:
+        return
+    dataset = Dataset.from_holder(holder)
+    if not any(obj.node_tree == node.id_data for obj in dataset.objects.values()):
+        return
+    slot = max(_reserved_slots(dataset), default=-1) + 1
+    node["_MiN_source_id"] = f"ch_id{slot}"
+    node["_MiN_unloaded"] = True
+    node.cache_option = holder["_MiN_cache_option"]
+    node.cache_path = holder["_MiN_cache_path"]
+    if node.cache_option != "IN_RAM":
+        node["resolution"] = 0
+    _show_import_controls(node)
+
+
 class MIN_OT_Add_Geometry_Node_Group(Operator):
     """Add Microscopy Nodes geometry node group."""
 
@@ -44,7 +66,8 @@ class MIN_OT_Add_Geometry_Node_Group(Operator):
 
     def execute(self, context):
         from ...nodes import GEOMETRY_GROUPS
-        from ...nodes.geometry import MaskGrid
+        from ...nodes.geometry import ImportMicroscopyVolume, MaskGrid
+        from ...nodes.geometry.import_node import MicroscopyVolumeNode
 
         group = GEOMETRY_GROUPS.get(self.node_name)
         if group is None:
@@ -52,21 +75,23 @@ class MIN_OT_Add_Geometry_Node_Group(Operator):
             return {"CANCELLED"}
 
         try:
-            node_group = group.create_group()
-            bpy.ops.node.add_node(
-                "INVOKE_DEFAULT", type="GeometryNodeGroup", use_transform=True
-            )
+            volume = group is ImportMicroscopyVolume
+            node_type = MicroscopyVolumeNode.bl_idname if volume else "GeometryNodeGroup"
+            bpy.ops.node.add_node("INVOKE_DEFAULT", type=node_type, use_transform=True)
             node = context.active_node
-            if node is None:
+            if node is None or node.bl_idname != node_type:
                 raise RuntimeError("No active node created")
-            node.node_tree = node_group
+            if not volume:
+                node.node_tree = group.create_group()
             holder_input = node.inputs.get("Holder")
             if holder_input is not None:
                 _set_holder_input(context, holder_input)
             if group is MaskGrid:
-                node.width = node_group.default_group_node_width
-            node.show_options = False
-            node.name = node_group.name
+                node.width = node.node_tree.default_group_node_width
+            node.show_options = volume
+            node.name = node.node_tree.name
+            if volume:
+                _initialize_import(node)
         except (AttributeError, RuntimeError, TypeError):
             self.report(
                 {"ERROR"},

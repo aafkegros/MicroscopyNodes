@@ -12,7 +12,7 @@ else:
 
 
 class _ImportAccess:
-    node: bpy.types.GeometryNodeGroup
+    node: bpy.types.GeometryNodeGroup | bpy.types.GeometryNodeCustomGroup
 
     @property
     def affine(self) -> np.ndarray:

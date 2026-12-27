@@ -5,7 +5,7 @@ import time
 import numpy as np
 import dask
 
-from .artifacts import ChannelImportModel
+from .artifacts import ChannelImportModel, file_revision
 from .base import DataIO
 from ..handle_blender_structs.array_handling import len_axis, to_xyz
 from ..handle_blender_structs.progress_handling import log
@@ -71,6 +71,10 @@ class VolumeIO(DataIO):
 
     def generate_file_constructors(self, ch):
         file_constructors = []
+        revision = file_revision(ch.data.source)
+        template = self.VDB_TEMPLATE
+        if revision:
+            template = template.with_name(f"{revision}_{template.name}")
         masked = str(time.time_ns()) if ch.data.mask is not None else "False"
         for t in range(ch.data.frame_start, min(ch.data.frame_end + 1, len_axis("t", ch.data.axes_order, ch.data.data.shape))):
             file_constructors.append({
@@ -79,7 +83,7 @@ class VolumeIO(DataIO):
                 "masked": masked,
                 "t": t,
                 "channel_ix": ch.data.ix,
-                "template_str": str(self.VDB_TEMPLATE),
+                "template_str": str(template),
             })
         return file_constructors
 
@@ -97,7 +101,7 @@ class VolumeIO(DataIO):
         hist_range = (-1.0, 1.0) if data_min < 0 else (0.0, 1.0)
 
         for constructor in missing:
-            vdbfname = Path(str(self.VDB_TEMPLATE).format(**constructor))
+            vdbfname = Path(constructor["template_str"].format(**constructor))
             histfname = vdbfname.with_suffix(".npz")
             vdbfname.parent.mkdir(parents=True, exist_ok=True)
 

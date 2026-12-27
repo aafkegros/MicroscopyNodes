@@ -10,6 +10,7 @@ from ..file_to_array import (
     get_array_options,
 )
 from ..ui.channel_list import set_channels
+from .min_keys import CACHE_OPTIONS
 
 
 def poll_holder(self, object):
@@ -90,12 +91,7 @@ def register_scene_props():
     )
     bpy.types.Scene.MiN_cache_option = EnumProperty(
         name = "Data storage",
-        items=[
-            ("IN_RAM", "Cache in RAM", "Stream visible Dask blocks for volumes and surfaces without creating files", "CON_TRANSFORM_CACHE", 3),
-            ("TEMPORARY", "Cache in temporary files", "See the temporary folder in Add-on Preferences", "FILE_HIDDEN", 0),
-            ("PATH", "Cache at Path", "Choose where to store the cache files", "FILE_NEW", 1),
-            ("WITH_PROJECT", "Cache with Blender project", "Store the cache beside the saved .blend file", "FILE_NEW", 2),
-        ],
+        items=CACHE_OPTIONS,
         description="Choose file storage or session-only RAM streaming",
         default='IN_RAM',
         update=change_storage,

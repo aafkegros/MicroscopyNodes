@@ -163,6 +163,8 @@ class SourceModel(BaseModel):
     source: str = Field(description="File path or URI identifying the array.")
     internal_path: str | None = Field(default=None, description="Array path inside a container such as Zarr.")
     min_rescale_xyz: Tuple[float, float, float] = Field(default=(1.0, 1.0, 1.0), description="Minimum rescaling factors in XYZ order.")
+    # Lightweight reader choices survive selection without reopening all pyramid levels.
+    _source_choices: tuple = PrivateAttr(default=())
     _source_levels: tuple = PrivateAttr(default=())
     _source_chunk_bytes: int = PrivateAttr(default=0)
     _source_array_cache: Any = PrivateAttr(default=None)
@@ -527,6 +529,9 @@ class SourceImport(BaseModel):
     # Keys describe requested products. Preparation fills the constructors and metadata.
     products: dict[Literal["grid", "label_mesh"], ChannelImportModel]
     mesh_resolution: int = 0
+    # Optional per-import override. cache_path is the resolved artifact directory.
+    cache_option: CacheOption | None = None
+    cache_root: str = ""
     cache_path: str = ""
     force_remaking_files: bool = False
 

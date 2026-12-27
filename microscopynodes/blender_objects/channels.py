@@ -11,7 +11,7 @@ from .channel_inputs import (
 from .styles import MeshBranch, VolumeBranch
 
 from .. import blender_objects as _objects
-from ..blender_state.sources import _wrap_volume, wrap_import
+from ..blender_state.sources import _wrap_volume, is_managed_import, wrap_import
 from ..nodes.shader.builders import combiner
 from ..nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 
@@ -19,9 +19,9 @@ from ..nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 def find_import_node(tree, source_id: str) -> bpy.types.Node | None:
     """Resolve managed nodes after renames, including older name-only graphs."""
     node = tree.nodes.get("IMPORT_" + source_id)
-    if node is not None and node.get("_MiN_source_id", source_id) == source_id:
+    if node is not None and is_managed_import(node) and node.get("_MiN_source_id", source_id) == source_id:
         return node
-    return next((n for n in tree.nodes if n.get("_MiN_source_id") == source_id), None)
+    return next((n for n in tree.nodes if n.get("_MiN_source_id") == source_id and is_managed_import(n)), None)
 
 
 def associated_input(bundle, node):
