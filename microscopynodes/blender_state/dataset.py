@@ -475,11 +475,8 @@ class Dataset:
 
         if stream is not None:
             stream.attach(self)
-        elif previous is not None:
-            # Reconcile the reader against the committed tree, including excluded inputs.
-            streams._refresh_scene(self.scene.scene)
         else:
-            self.holder.object.pop("_MiN_stream_id", None)
+            streams.reconcile_imports(self)
         # Commit only after the data update succeeds, including modal exports.
         if not append or not extending:
             self.holder.store_reload_settings(dataset_model)

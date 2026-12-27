@@ -24,7 +24,7 @@ from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..io import generate
 from ..io.generate import channel_cache_path, generate_local_files
 from ..io.local_file_process import LocalFileProcess
-from ..nodes.geometry.utilities._import_access import applied_settings, is_bound, reference_level, scale_mode
+from ..nodes.geometry.utilities._import_access import is_bound, scale_mode
 from .dataset import Dataset
 from .scene import set_background_color, set_render_settings
 from .sources import source_id
@@ -243,13 +243,9 @@ def node_request(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport], 
 
 def bind_pending_imports(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport]):
     """Prepare and bind explicit nodes in one data-only job, without recipes."""
-    holder = dataset.holder.object
     if not pending:
-        from .streams import stream_for_holder, _refresh_scene
-
-        # Removing an import or editing Include can change the active RAM set.
-        if stream_for_holder(holder) is not None:
-            _refresh_scene(dataset.scene.scene)
+        from .streams import reconcile_imports
+        reconcile_imports(dataset)
         return
     run_import(node_request(dataset, pending), dataset=dataset)
 
@@ -303,59 +299,32 @@ class ImportJob:
             self.reload_cache.cleanup()
 
 
-def _reopen_grids(nodes):
-    """Recover each applied RAM binding once. Unavailable inputs keep their packed view."""
-    channels = {}
-    missing = {}
-    for node in nodes:
-        key = source_id(node)
-        if key in channels or key in missing:
-            continue
-        settings = applied_settings(node)
-        path = settings.path
-        try:
-            if path.startswith("array://"):
-                raise ValueError("The original array is unavailable. Supply a replacement source.")
-            data = SourceModel.from_file(bpy.path.abspath(path), channel=settings.channel,
-                                         resolution=reference_level(node),
-                                         axes_order=node.get("_MiN_axes"))
-            channels[key] = SourceImport.plan(data, slot=int(key[5:]), name=node.label)
-        except Exception as exc:
-            missing[key] = (path, f"{node.label or node.name}: {exc}")
-    return list(channels.values()), missing
-
-
 def _prepare_ram(job, context, *, modal):
-    """Stage only RAM channels. File destinations are already resolved per artifact."""
-    from .in_memory import StreamingDataset
+    """Stage incoming RAM grids together with bindings retained by this edit."""
+    from .in_memory import StreamingDataset, recover_channels
     from .streams import stream_for_holder
 
     request, model = job.request, job.model
-    channels = [ch for ch in model.channels if ch.in_ram]
-    if not channels:
+    if not any(ch.in_ram for ch in model.channels):
         return True
-    previous = None
-    missing = {}
-    replacing = set(request.targets)
+    retained, missing = [], {}
+    origin = None
     if request.holder is not None:
-        previous = stream_for_holder(request.holder)
-        live = set(Dataset.from_holder(request.holder)._ram_imports())
-        if not request.append:
-            replacing = live.difference(request.independent)
-        retained = live - replacing
-        if not retained:
-            previous = None
-        elif previous is None:
-            reopened, missing = _reopen_grids(retained)
-            channels.extend(reopened)
-    ram = model.model_copy(update={"channels": channels, "cache_option": "IN_RAM"})
+        dataset = Dataset.from_holder(request.holder)
+        if request.append:
+            nodes = [n for n in dataset._ram_imports() if n not in request.targets]
+        else:
+            nodes = [n for n in dataset._ram_imports() if n in request.independent]
+        if nodes:
+            retained, missing = recover_channels(nodes, stream_for_holder(request.holder))
+            origin = -dataset.holder.dataset_intermediate_bbox[0]
     pending = {node: ch.identifier for node, ch in zip(request.targets, model.channels)
                if ch.in_ram}
     planned = tuple((ch.identifier, kind)
                     for ch, viz in zip(model.channels, request.visualization)
                     if ch.in_ram
                     for kind in ("volume", "surface") if getattr(viz, kind))
-    job.stream = StreamingDataset(context, ram, previous=previous, replacing=replacing)
+    job.stream = StreamingDataset(context, model, retained=retained, origin=origin)
     job.stream.unavailable.update(missing)
     # Placement and animation must span the whole edit, including the file subset.
     return job.stream.begin_load(

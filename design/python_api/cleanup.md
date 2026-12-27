@@ -27,10 +27,12 @@ Implemented. Blender owns the live bindings. Each job keeps references and snaps
 
 ## 3. RAM lifecycle and packing
 
-- Consolidate source recovery for explicit restart and retained imports. Discover bound RAM nodes from Blender, retry missing sources independently, and derive status from the current jobs and their errors.
-- Move the choice between fresh samples, retained packed samples and offline ranges into streaming code. Give the holder a small packing operation that accepts ranges and returns offsets. Keep node lookup, unavailable-source handling and socket updates outside that operation.
-- Retain one shared budget, compatible read sharing, resident-byte accounting, cancellation and stale-result rejection. Release ranges when the last binding disappears. Keep offline samples readable while other channels advance.
-- Recheck responsibility for timer registration, reader teardown, undo and scene changes. Avoid persistent Python mirrors of node configuration.
+Implemented. The holder stores the samples and the import nodes describe their ranges. A running stream owns only the work needed to deliver new views.
+
+- `recover_channels()` starts from live RAM imports for both explicit restart and retained bindings during import. It reuses active deliveries, resolves applied source settings for other bindings and reports failures independently. Restart retries unavailable sources. An ordinary edit can keep their last saved ranges.
+- `_pack_samples()` selects new arrays, unchanged ranges and offline samples. It shares compatible ranges after comparing their bytes. `Holder.pack_volume_data()` writes the flat arrays to XYZ positions and returns aligned vertex offsets. The stream publishes offsets after the write succeeds.
+- `reconcile_imports()` refreshes an active reader or compacts a suspended holder directly from its sockets. Removing the last live binding releases the reader. Any remaining offline bindings keep their saved samples until they too are removed or replaced.
+- `streams.py` manages the shared reader, timer and Blender handlers. A scene refresh rebinds after undo, releases inactive work and derives status from that scene’s active jobs. The shared budget, compatible reads, resident-byte accounting and stale-result checks still apply.
 
 **Checks** Reopen a mixed scene in a fresh process with and without the extension. Compare packed samples before restart, then exercise missing files, anonymous arrays, retry, animated Include, crop changes, shared offsets and final removal. Verify the low-level packing operation independently.
 

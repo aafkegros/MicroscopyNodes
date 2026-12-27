@@ -89,15 +89,16 @@ def start_probe(monkeypatch, tmp_path, active):
         metrics["peak"] = max(metrics["peak"], live)
         return arrays
 
-    def packing(holder, channels):
-        dense = sum(c.values.nbytes for c in channels)
+    def packing(holder, ranges):
+        dense = sum(values.nbytes for values in ranges)
         before = resident()
-        pack(holder, channels)
+        offsets = pack(holder, ranges)
         vertices = len(holder.data.vertices)
         metrics["packed"] += vertices
         # The new XYZ staging array and the resized mesh coexist during the write.
         live = max(before, resident()) + metrics["cache"] + dense + vertices * 12
         metrics["peak"] = max(metrics["peak"], live)
+        return offsets
 
     monkeypatch.setattr(reader, "_results", transfer)
     monkeypatch.setattr(Holder, "pack_volume_data", staticmethod(packing))

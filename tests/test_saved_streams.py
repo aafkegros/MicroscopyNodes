@@ -17,6 +17,71 @@ def fresh(script):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_holder_packs_aligned_ranges():
+    from microscopynodes.blender_objects.holder import Holder
+
+    holder = Holder().object
+    mesh = holder.data
+    try:
+        ranges = [np.arange(1, 5, dtype="f4"), np.arange(5, 7, dtype="f4")]
+        assert Holder.pack_volume_data(holder, ranges) == [0, 2]
+        packed = np.empty(9, dtype="f4")
+        mesh.vertices.foreach_get("co", packed)
+        np.testing.assert_array_equal(packed, [1, 2, 3, 4, 0, 0, 5, 6, 0])
+        assert Holder.pack_volume_data(holder, ranges[1:]) == [0]
+        assert len(mesh.vertices) == 1
+        np.testing.assert_array_equal(mesh.vertices[0].co, [5, 6, 0])
+    finally:
+        bpy.data.objects.remove(holder, do_unlink=True)
+        bpy.data.meshes.remove(mesh)
+
+
+def test_append_retains_offline_ranges_until_removed(sources, tmp_path):
+    ds = micn.Dataset()
+    with ds.object("Mix") as obj:
+        missing = obj.import_grid(sources[0])
+        array = obj.import_grid(np.arange(512, dtype="f4").reshape(8, 8, 8))
+    holder = ds.holder.object
+    streams.stop_streams()
+    sources[0].rename(tmp_path / "offline.tif")
+    with obj.edit():
+        live = obj.import_grid(sources[1])
+    reader = streams.stream_for_holder(holder)
+    assert len(reader.unavailable) == 2
+    vertices = (512 + 2) // 3
+    assert len(holder.data.vertices) == 3 * vertices
+    with obj.edit():
+        obj.node_tree.nodes.remove(missing.node)
+    assert len(reader.unavailable) == 1
+    assert len(holder.data.vertices) == 2 * vertices
+    with obj.edit():
+        obj.node_tree.nodes.remove(live.node)
+    assert streams.stream_for_holder(holder) is None
+    assert len(holder.data.vertices) == vertices
+    assert array.node.inputs["Vertex Offset"].default_value == 0
+    assert all(callback not in handlers for handlers, callback in streams._handlers())
+    with obj.edit():
+        obj.node_tree.nodes.remove(array.node)
+    assert not holder.get("_MiN_packed_volume_data")
+    assert len(holder.data.vertices) == 1
+
+
+def test_scene_refresh_pauses_other_reader(sources):
+    ds = micn.Dataset(sources[0])
+    holder = ds.holder.object
+    reader = streams.stream_for_holder(holder)
+    other = bpy.data.scenes.new("Other")
+    try:
+        streams._refresh_scene(other)
+        assert streams.stream_for_holder(holder) is reader
+        assert reader not in streams.pool.tickets
+        assert other.MiN_ram_status == ""
+        bpy.context.scene.frame_set(1)
+        assert reader.channels[0].key[0] == 1
+    finally:
+        bpy.data.scenes.remove(other)
+
+
 def test_packed_geometry_survives_without_reader(sources, tmp_path):
     model = micn.DatasetModel.from_file(sources[0])
     model.channels[0].viz.surface = True

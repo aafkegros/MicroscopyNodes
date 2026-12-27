@@ -3,12 +3,13 @@ from copy import copy
 import time
 
 import bpy
+import databpy as db
 import numpy as np
 from mathutils import Matrix
 
 from ..blender_objects.holder import Holder
 from ..nodes.geometry.builders import apply_volume_metadata
-from ..nodes.geometry.utilities._import_access import scale_mode
+from ..nodes.geometry.utilities._import_access import applied_settings, reference_level, scale_mode
 from ..file_to_array.options import read_source_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
@@ -145,10 +146,11 @@ class ChannelStream:
         """All split views retain this opening's reference level until replacement."""
         return id(self.static_level)
 
-    def for_replacement(self, channel):
+    def for_replacement(self):
         """Reuse packed samples by offset without modifying the running stream."""
         staged = copy(self)
-        staged.channel = channel
+        products = {"grid": self.channel.products["grid"].model_copy(deep=True)}
+        staged.channel = self.channel.model_copy(update={"products": products})
         staged.nodes = []
         staged.requests = self.requests.copy()
         staged.inputs_dirty = False
@@ -245,8 +247,111 @@ class ChannelStream:
         self.metadata_dirty = False
 
 
+def _saved_range(node):
+    size = int(np.prod([node.inputs["Size " + axis].default_value for axis in "XYZ"]))
+    return node.inputs["Vertex Offset"].default_value, size
+
+
+def compact_saved(dataset):
+    """Release unused ranges on a suspended holder without reopening any sources."""
+    holder = dataset.holder.object
+    if not holder.get(Holder.PACKED):
+        return
+    nodes = list(dataset._ram_imports())
+    if not nodes:
+        dataset.holder.enable_packed_volume_data(False)
+    else:
+        used = {_saved_range(node) for node in nodes}
+        if sum((size + 2) // 3 for _, size in used) < len(holder.data.vertices):
+            _pack_samples(holder, (), nodes)
+
+
+def _pack_samples(holder, channels, offline):
+    """Reuse unchanged samples from the mesh. Publish offsets only after the write succeeds."""
+    previous = None
+    ranges = []
+    candidates = {}
+
+    def saved(offset, size, label):
+        nonlocal previous
+        if previous is None:
+            previous = db.named_attribute(holder, "position").reshape(-1)
+        start = offset * 3
+        if start < 0 or start + size > previous.size:
+            raise ValueError(f"Invalid saved RAM range for {label!r}")
+        return previous[start:start + size]
+
+    def assign(key, values):
+        # Independent reads can have the same request key but different final bytes.
+        matches = candidates.setdefault(key, [])
+        for i in matches:
+            other = ranges[i]
+            if (values.ctypes.data == other.ctypes.data
+                    or memoryview(values).cast("B") == memoryview(other).cast("B")):
+                return i
+        matches.append(len(ranges))
+        ranges.append(values)
+        return len(ranges) - 1
+
+    live = []
+    for channel in channels:
+        data = channel.channel.data
+        source = id(channel.static_level.array) if data.is_anonymous else data.source
+        key = (source, data.ix, channel.key, channel.shape, channel.scale)
+        values = channel.values
+        if values is None:
+            values = saved(channel.vertex_offset, int(np.prod(channel.shape)), channel.channel.name)
+        live.append(assign(key, values))
+
+    frozen = []
+    for node in offline:
+        offset, size = _saved_range(node)
+        index = assign((offset, size), saved(offset, size, node.label))
+        frozen.append((node.inputs["Vertex Offset"], index))
+
+    offsets = Holder.pack_volume_data(holder, ranges)
+    for channel, index in zip(channels, live):
+        channel.vertex_offset = offsets[index]
+    for socket, index in frozen:
+        socket.default_value = offsets[index]
+
+
+def recover_channels(nodes, previous, *, retry=False):
+    """Retain live deliveries and reopen each other applied RAM binding independently."""
+    from ..data_model import SourceModel, SourceImport
+    from .sources import source_id
+
+    bindings = {source_id(node): node for node in nodes}
+    channels = []
+    missing = {}
+    if previous is not None:
+        channels = [c.for_replacement() for c in previous.channels if c.channel.identifier in bindings]
+        for channel in channels:
+            bindings.pop(channel.channel.identifier, None)
+        if not retry:
+            missing = {key: error for key, error in previous.unavailable.items() if key in bindings}
+
+    options = {}
+    for key, node in bindings.items():
+        if key in missing:
+            continue
+        path = node.label or node.name
+        try:
+            settings = applied_settings(node)
+            path = settings.path
+            if path.startswith("array://"):
+                raise ValueError("The original array is unavailable. Supply a replacement source.")
+            data = SourceModel.from_file(bpy.path.abspath(path), channel=settings.channel,
+                                         resolution=reference_level(node), axes_order=node.get("_MiN_axes"))
+            item = SourceImport.plan(data, slot=int(key[5:]), name=node.label)
+            channels.append(ChannelStream.from_source(item, settings.resolution == "dynamic", options))
+        except Exception as exc:
+            missing[key] = (path, f"{node.label or node.name}: {exc}")
+    return channels, missing
+
+
 class StreamingDataset:
-    def __init__(self, context, model, *, previous=None, replacing=()):
+    def __init__(self, context, model=None, *, retained=(), origin=None):
         self.scene, self.window = context.scene, context.window
         self.scene_uid = None
         self.holder_uid = None
@@ -254,7 +359,7 @@ class StreamingDataset:
         self._pending_imports = {}
         self._recipes = ()
         self.slice_cube = None
-        self.dataset_origin = model.dataset_origin_world
+        self.dataset_origin = model.dataset_origin_world if origin is None else origin
         self.registration = next(streams.registrations)
         self.unavailable = {}
         self.reader = streams.pool.reader
@@ -262,28 +367,17 @@ class StreamingDataset:
         self.last_budget = None
         self.resident_per_view = 0
         self.fast_until = 0.
-        self.channels = []
+        self.channels = list(retained)
         self.repack = False
-        if any("label_mesh" in ch.products for ch in model.channels):
-            raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
-        if previous is not None:
-            # Retain readers and packed offsets only for live bindings. A staged
-            # job must not edit the active stream or its metadata on cancellation.
-            from .dataset import Dataset
-            from .sources import source_id
-            live = {source_id(n) for n in Dataset.from_holder(previous.holder)._ram_imports()
-                    if n not in replacing}
-            self.dataset_origin = previous.dataset_origin
-            self.unavailable = {key: error for key, error in previous.unavailable.items() if key in live}
-            for old in previous.channels:
-                if old.channel.identifier in live:
-                    products = {"grid": old.channel.products["grid"].model_copy(deep=True)}
-                    ch = old.channel.model_copy(update={"products": products})
-                    self.channels.append(old.for_replacement(ch))
-        options_by_source: dict[tuple[str, str], list] = {}
-        for ch in model.channels:
-            if "grid" in ch.products:
-                self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source))
+        if model is not None:
+            options_by_source: dict[tuple[str, str], list] = {}
+            for ch in model.channels:
+                if not ch.in_ram:
+                    continue
+                if "label_mesh" in ch.products:
+                    raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
+                if "grid" in ch.products:
+                    self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source))
         if not self.channels:
             raise ValueError("Enable a volume or surface for In RAM")
 
@@ -405,9 +499,7 @@ class StreamingDataset:
                 else:
                     # Only the source descriptor and immutable levels are shared.
                     original = prior or siblings[0]
-                    source = original.channel
-                    products = {"grid": source.products["grid"].model_copy(deep=True)}
-                    channel = original.for_replacement(source.model_copy(update={"products": products}))
+                    channel = original.for_replacement()
                     channel.refine = None
             assert channel is not None
             if channel.scale != key[1]:
@@ -460,10 +552,7 @@ class StreamingDataset:
     def store_volume_data(self):
         if not self.repack and not any(channel.values is not None for channel in self.channels):
             return
-        if self.unavailable:
-            Holder.pack_volume_data(self.holder, self.channels, self.offline_nodes())
-        else:
-            Holder.pack_volume_data(self.holder, self.channels)
+        _pack_samples(self.holder, self.channels, self.offline_nodes() if self.unavailable else ())
         self.repack = False
         if REQUESTED_FRAME in self.holder:
             _, frame = holder_frame_socket(self.holder)
@@ -677,6 +766,12 @@ class StreamingDataset:
     def prepare_view(self, render_graph=None, *, projection=None) -> None:
         """Determine visibility before dividing RAM or choosing a resolution."""
         self.sync_imports(render_graph, projection=projection)
+        if self.unavailable and self.holder_uid is not None:
+            from .sources import source_id
+            live = {source_id(node) for node in self.offline_nodes()}
+            if live != self.unavailable.keys():
+                self.unavailable = {key: self.unavailable[key] for key in live}
+                self.repack = True
 
     def _view_context(self, deps, projection):
         """Evaluate timing and scene clip matrices once per holder."""

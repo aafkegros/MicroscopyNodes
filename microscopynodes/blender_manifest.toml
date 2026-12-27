@@ -27,7 +27,7 @@ copyright =[
 ]
 
 wheels = [
-	"./wheels/aiobotocore-3.10.0-py3-none-any.whl",
+	"./wheels/aiobotocore-3.11.0-py3-none-any.whl",
 	"./wheels/aiohappyeyeballs-2.7.1-py3-none-any.whl",
 	"./wheels/aiohttp-3.14.5-cp313-cp313-macosx_11_0_arm64.whl",
 	"./wheels/aiohttp-3.14.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
@@ -36,7 +36,7 @@ wheels = [
 	"./wheels/aiosignal-1.4.0-py3-none-any.whl",
 	"./wheels/annotated_types-0.8.0-py3-none-any.whl",
 	"./wheels/attrs-26.1.0-py3-none-any.whl",
-	"./wheels/botocore-1.43.117-py3-none-any.whl",
+	"./wheels/botocore-1.44.23-py3-none-any.whl",
 	"./wheels/clearscale-0.9.1-py3-none-any.whl",
 	"./wheels/click-8.5.1-py3-none-any.whl",
 	"./wheels/cloudpickle-3.1.3-py3-none-any.whl",
@@ -68,9 +68,9 @@ wheels = [
 	"./wheels/multidict-7.3.0-cp313-cp313-win_amd64.whl",
 	"./wheels/nd2-0.12.1-py3-none-any.whl",
 	"./wheels/nodebpy-530.0.3-py3-none-any.whl",
-	"./wheels/numcodecs-0.17.1-cp313-cp313-macosx_11_0_arm64.whl",
-	"./wheels/numcodecs-0.17.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
-	"./wheels/numcodecs-0.17.1-cp313-cp313-win_amd64.whl",
+	"./wheels/numcodecs-0.18.0-cp313-cp313-macosx_11_0_arm64.whl",
+	"./wheels/numcodecs-0.18.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+	"./wheels/numcodecs-0.18.0-cp313-cp313-win_amd64.whl",
 	"./wheels/ome_types-0.7.0-py3-none-any.whl",
 	"./wheels/partd-1.4.2-py3-none-any.whl",
 	"./wheels/propcache-0.5.4-cp313-cp313-macosx_11_0_arm64.whl",

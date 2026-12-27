@@ -24,6 +24,17 @@ def stream_for_holder(holder):
     return next((s for s in _streams if s.holder == holder), None)
 
 
+def reconcile_imports(dataset):
+    """Reconcile a committed edit without restarting a suspended reader."""
+    holder = dataset.holder.object
+    if stream_for_holder(holder) is not None:
+        _refresh_scene(dataset.scene.scene)
+    else:
+        from .in_memory import compact_saved
+        compact_saved(dataset)
+        holder.pop("_MiN_stream_id", None)
+
+
 def register(stream):
     # Rebalance with the replacement counted once. Keep the old reader alive
     # until registration succeeds so a failed refresh can resume the old view.
@@ -43,13 +54,17 @@ def register(stream):
         raise
     if previous is not None:
         pool.release(previous)
-    if _frame_changed not in bpy.app.handlers.frame_change_post:
-        bpy.app.handlers.frame_change_post.append(_frame_changed)
-    for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
-        if _history_changed not in handlers:
-            handlers.append(_history_changed)
-    if stop_streams not in bpy.app.handlers.load_pre:
-        bpy.app.handlers.load_pre.append(stop_streams)
+    for handlers, callback in _handlers():
+        if callback not in handlers:
+            handlers.append(callback)
+
+
+def _handlers():
+    handlers = bpy.app.handlers
+    return ((handlers.frame_change_post, _frame_changed),
+            (handlers.undo_post, _history_changed),
+            (handlers.redo_post, _history_changed),
+            (handlers.load_pre, stop_streams))
 
 
 def _ensure_timer():
@@ -76,15 +91,11 @@ def can_restart_reader(context):
 
 def _resume(context, dataset, previous):
     """Read applied import sockets only. Leave pending edits and the graph untouched."""
-    from ..data_model import ImportBatch
-    from .import_pipeline import _reopen_grids
-    from .in_memory import StreamingDataset
+    from .in_memory import StreamingDataset, recover_channels
     from .sources import source_id
 
-    holder = dataset.holder.object
-    opened = {c.channel.identifier for c in previous.channels} if previous else set()
-    nodes = [node for node in dataset._ram_imports() if source_id(node) not in opened]
-    channels, missing = _reopen_grids(nodes)
+    nodes = list(dataset._ram_imports())
+    channels, missing = recover_channels(nodes, previous, retry=True)
     for node in nodes:
         if hasattr(node, "import_error"):
             key = source_id(node)
@@ -93,9 +104,8 @@ def _resume(context, dataset, previous):
             elif node.import_error.startswith("Source offline · "):
                 node.import_error = ""
     if channels:
-        stream = StreamingDataset(context, ImportBatch(channels=channels), previous=previous)
-        stream.holder = holder
-        stream.dataset_origin = -dataset.holder.dataset_intermediate_bbox[0]
+        stream = StreamingDataset(context, retained=channels, origin=-dataset.holder.dataset_intermediate_bbox[0])
+        stream.holder = dataset.holder.object
         stream.unavailable = missing
         stream.attach(dataset, resume=True)
     elif previous:
@@ -261,28 +271,34 @@ def _refresh_failed(stream, error):
         channel.error = load_error_message(channel.channel.data.source, str(error) or type(error).__name__)
 
 
-def _refresh_scene(scene, *, budget_only=False, render_graph=None):
+def _active_streams(scene):
+    """Rebind after undo, release stale readers and pause work in other scenes."""
+    active = []
     for stream in list(_streams):
         try:
             if stream.needs_rebind:
                 pool.release(stream)
-                if stream.rebind():
-                    continue
-            elif (stream.scene.objects.get(stream.holder.name) == stream.holder and
-                    (not stream.window or stream.window in bpy.context.window_manager.windows[:])):
+                live = stream.rebind()
+            else:
+                live = stream.scene.objects.get(stream.holder.name) == stream.holder
+            if live and stream.scene == scene:
+                if stream.window and stream.window not in bpy.context.window_manager.windows[:]:
+                    stream.window = bpy.context.window
+                active.append(stream)
                 continue
         except (ReferenceError, AttributeError, KeyError):
-            pass
-        _streams.remove(stream)
+            live = False
+        if not live:
+            _streams.remove(stream)
         pool.release(stream)
+    return active
 
-    interactive = not bpy.app.background and render_graph is None
+
+def _refresh_scene(scene, *, budget_only=False, render_graph=None):
     from .in_memory import scene_view
+    interactive = not bpy.app.background and render_graph is None
     ready = []
-    active = [s for s in _streams if s.scene == scene]
-    for stream in _streams:
-        if stream.scene != scene:
-            pool.release(stream)
+    active = _active_streams(scene)
     if active:
         try:
             projection = scene_view(scene, bpy.context.window or active[0].window, render_graph)
@@ -294,10 +310,10 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         try:
             stream.prepare_view(render_graph, projection=projection)
             if not stream.channels:
-                from ..blender_objects.holder import Holder
+                from .dataset import Dataset
+                from .in_memory import compact_saved
 
-                if not stream.unavailable or not any(stream.offline_nodes()):
-                    Holder(stream.holder).enable_packed_volume_data(False)
+                compact_saved(Dataset._from_scene(scene, stream.holder))
                 stream.holder.pop("_MiN_stream_id", None)
                 _streams.remove(stream)
                 pool.release(stream)
@@ -329,18 +345,21 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         except Exception as error:
             _refresh_failed(stream, error)
 
-    channels = [c for s in _streams if s.scene == scene for c in s.channels]
+    _update_status(scene)
+    if not _streams:
+        stop_streams()
+
+
+def _update_status(scene):
+    """Report only current jobs and their errors, preserving unrelated operator messages."""
+    active = [s for s in _streams if s.scene == scene]
+    channels = [c for s in active for c in s.channels]
     failures = [(c.channel.data.source, c.error) for c in channels if c.error]
-    for stream in ready:
-        if stream.unavailable:
-            from .sources import source_id
-            live = {source_id(n) for n in stream.offline_nodes()}
-            stream.unavailable = {k: v for k, v in stream.unavailable.items() if k in live}
-            failures.extend(stream.unavailable.values())
+    failures.extend(error for stream in active for error in stream.unavailable.values())
     error_log = _errors_by_source(failures)
     loading = any(c.pending is not None for c in channels)
-    selected = next((s for s in _streams if s.scene == scene and s.holder == scene.MiN_reload), None)
-    if any(s.retrying_read for s in _streams if s.scene == scene):
+    selected = next((s for s in active if s.holder == scene.MiN_reload), None)
+    if any(s.retrying_read for s in active):
         message = "Reader exited · retrying…"
     elif pool.reader.stopped and channels:
         message = "Reader stopped · restart next to slice culling"
@@ -357,8 +376,6 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         log = f"RAM error: {error_log}" if error_log else ""
         if current != log:
             scene.MiN_progress_str = log
-    if not _streams:
-        stop_streams()
 
 
 def detach_stream(holder):
@@ -368,7 +385,7 @@ def detach_stream(holder):
             _streams.remove(stream)
             pool.release(stream)
     if not _streams:
-        bpy.context.scene.MiN_ram_status = ""
+        _update_status(bpy.context.scene)
         stop_streams()
     else:
         _refresh_scene(bpy.context.scene, budget_only=True)
@@ -379,9 +396,6 @@ def stop_streams(*_):
     pool.close()
     if bpy.app.timers.is_registered(_poll):
         bpy.app.timers.unregister(_poll)
-    for handlers, callback in ((bpy.app.handlers.frame_change_post, _frame_changed),
-                               (bpy.app.handlers.undo_post, _history_changed),
-                               (bpy.app.handlers.redo_post, _history_changed),
-                               (bpy.app.handlers.load_pre, stop_streams)):
+    for handlers, callback in _handlers():
         if callback in handlers:
             handlers.remove(callback)
