@@ -69,10 +69,27 @@ def test_file_mask_example(example):
     assert attached.volume.sources["Signal"].cache_option == "IN_RAM"
     assert attached.volume.sources["Mask"].cache_option == "TEMPORARY"
     inside, outside = attached.volume.channels.values()
+    assert inside.import_node is None and outside.import_node is None
     assert inside.visible and not outside.visible
     assert inside.shader.material == outside.shader.material
     assert inside.grid.socket.node == outside.grid.socket.node
     assert all(n.i.include.socket.default_value for n in attached.volume.sources.values())
+
+
+def test_edit_imports_example(example):
+    result = example("edit_imports")
+    obj = micn.Dataset.from_holder(result["holder"]).objects["Signal"]
+    signal = obj.sources["Image"]
+    assert result["current"].cache_option == "IN_RAM"
+    assert result["pending"].cache_option == "TEMPORARY"
+    assert result["cached"].cache_option == "TEMPORARY"
+    assert Path(signal.applied_settings.path) == result["replacement"]
+    assert signal.is_ram and signal.resolution == "dynamic"
+    assert signal.requested_settings == signal.applied_settings
+    dim, bright, outline = (obj.channels[name] for name in ("Dim", "Bright", "Outline"))
+    assert dim.import_node.node == bright.import_node.node == signal.node == result["raw"].node
+    assert (dim.shader.opacity, bright.shader.opacity) == pytest.approx((.2, .8))
+    assert len(obj.sources) == 2 and outline.import_node.node != signal.node
 
 
 def test_tracks_example(example):

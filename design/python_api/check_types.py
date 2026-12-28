@@ -75,6 +75,7 @@ if TYPE_CHECKING:
         volume.import_grid(model.channels[0])  # type: ignore[call-overload]
     assert_type(viz.volume_shader, micn.VolumeShader)
     assert_type(viz.mesh_shader, micn.MeshShader)
+    assert_type(micn.Dataset.from_holder(ds.holder.object), micn.Dataset)
     dna = ds.volume.channels["DNA"]
     assert isinstance(dna, micn.VolumeChannel)
     target = dna.import_node
@@ -143,6 +144,8 @@ if TYPE_CHECKING:
         assert_type(surface.add_channel("Cells", mesh=projected.o.mesh), micn.MeshChannel)
         assert_type(volume.add_channel("Outline", mesh=projected.o.mesh), micn.MeshChannel)
         volume.add_channel("Bad", mesh=projected.o.mesh, shader=micn.VolumeShader())  # type: ignore[call-overload]
+        micn.recipes.surface(volume, "signal.tif", iso_threshold="high")  # type: ignore[arg-type]
+        micn.recipes.volume(volume, "signal.tif", shader=micn.MeshShader())  # type: ignore[arg-type]
         volume.read_grid(source)  # type: ignore[arg-type]
         volume.import_grid(output)  # type: ignore[call-overload]
 

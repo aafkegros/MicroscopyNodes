@@ -17,6 +17,9 @@ from .shader import (
     MeshShader as MeshShader, MeshBranch as MeshBranch,
 )
 
+def register() -> None: ...
+def unregister() -> None: ...
+
 def add_image(
     data: Image, *, name: str | None = None,
     channel_axis: int | None = None, axes_order: str | None = None,

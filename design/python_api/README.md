@@ -198,6 +198,7 @@ ds = micn.load(model)  # Nucleus now has both volume and surface outputs.
 | [Calibration](examples/calibrated.py) | The same model expressed with native XYZ and adapter ZYX inputs |
 | [Scene and sampling](examples/scales.py) | Physical pixel size, scene units, streaming and file export |
 | [Channel recipes](examples/channel_recipes.py) | A volume, isosurface and label mask in one object |
+| [Edit imports](examples/edit_imports.py) | Reopen a holder, replace one import feeding two channels, change storage and append a surface |
 | [Named objects](examples/named_objects.py) | Two independent volumes and a mesh reading a processed grid |
 | [Independent sources](examples/multiple_sources.py) | Begin with an empty dataset and import a different source inside an edit |
 | [Masking](examples/masking.py) | Two source imports and two independently styled derived channels |

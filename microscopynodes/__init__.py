@@ -57,7 +57,7 @@ def _test_register():
         pass
 
 
-def register():
+def register() -> None:
     """Register Microscopy Nodes with Blender once per standalone Python session.
 
     Call before constructing datasets with the standalone package. Blender registers enabled
@@ -87,7 +87,7 @@ def register():
             pass
     return
 
-def unregister():
+def unregister() -> None:
     """Stop RAM streams and remove Microscopy Nodes controls, properties and handlers from Blender.
 
     Call when finished with a standalone session. Blender handles cleanup when disabling the

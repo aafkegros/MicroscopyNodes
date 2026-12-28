@@ -1,6 +1,6 @@
 """Contracts used by interactive help, editors and generated API documentation."""
 from functools import cached_property
-from inspect import isfunction, signature
+from inspect import get_annotations, isfunction, signature
 from pathlib import Path
 from typing import get_args, get_overloads, get_type_hints
 
@@ -68,7 +68,7 @@ def check_hints(func):
 
 
 def test_runtime_type_hints():
-    for name in micn.api.__all__:
+    for name in micn.__all__:
         func = getattr(micn, name)
         if isfunction(func):
             check_hints(func)
@@ -101,6 +101,7 @@ def test_runtime_type_hints():
     for prop in ("is_bound", "is_ram", "requested_settings", "applied_settings"):
         check_hints(getattr(ImportMicroscopyVolume, prop).fget)
     check_hints(ImportMicroscopyVolume.apply_settings)
+    check_hints(ImportMicroscopyVolume.update_storage)
     assert get_type_hints(micn.VolumeChannel.import_node.fget)["return"] == ImportMicroscopyVolume | None
     assert get_type_hints(micn.MeshChannel.import_node.fget)["return"] == (
         ImportMicroscopyVolume | ImportMicroscopyMeshes | None
@@ -146,6 +147,18 @@ def test_reference_exports(reference_pages):
         module = getattr(micn.nodes, kind)
         headings = re.findall(r'<h2 id="([^"]+)">', reference_pages[kind])
         assert headings == sorted(name.lower() for name in module.__all__)
+        for name in module.__all__:
+            group = getattr(module, name)
+            if not hasattr(group, "_Inputs"):
+                continue
+            section = reference_pages[kind].split(f'<h2 id="{name.lower()}">')[1].split("<h2 ")[0]
+            expected = {
+                f".{prefix}.{socket}": " | ".join(t.__name__ for t in get_args(annotation) or (annotation,))
+                for prefix, accessor in (("i", group._Inputs), ("o", group._Outputs))
+                for socket, annotation in get_annotations(accessor, eval_str=True).items()
+            }
+            rows = re.findall(r"<td><code>(\.[io]\.[^<]+)</code></td>\s*<td><code>([^<]+)</code>", section)
+            assert dict(rows) == expected, name
 
 
 def test_generated_reference(reference_pages):
@@ -170,7 +183,9 @@ def test_generated_reference(reference_pages):
     assert micn.SourceModel.model_fields["affine"].description in text
     assert "_apply_batch" not in text and "_defaults:" not in text
 
-    assert compact.count("import_node.update_source(") == 2
+    for cls in (ImportMicroscopyVolume, ImportMicroscopyMeshes):
+        section = reference_pages["geometry"].split(f'<h2 id="{cls.__name__.lower()}">')[1].split("<h2 ")[0]
+        assert section.count("import_node.update_source(") == len(get_overloads(cls.update_source)) == 3
     assert compact.count("import_node.update_affine(") == 2
     assert compact.count("import_node.update_storage(") == 1
     assert "import_node.apply_settings()" in compact

@@ -1,6 +1,6 @@
 # Complete Blender scripts
 
-Use these with the [Python API guide](python_api.md). Each block is a complete script for Blender’s Text Editor. No example directory, package installation from pip or changes to Python’s search path are needed with the development extension enabled. Run one script at a time in a fresh scene.
+Use these with the [Python API guide](python/python_api.md). Each block is a complete script for Blender’s Text Editor. No example directory, package installation from pip or changes to Python’s search path are needed with the development extension enabled. Run one script at a time in a fresh scene.
 
 The scripts assume an installation from extensions.blender.org. For a ZIP installed in the default local repository, change `blender_org` to `user_default`. See [Running Python scripts](python_running.md) for other imports, standalone registration and saving a `.blend` file.
 
@@ -10,7 +10,7 @@ These three examples need an internet connection. All three stream OME-Zarr data
 
 | Example | Script |
 | --- | --- |
-| [Open four fluorescence channels](python_api.md#try-a-multichannel-image) | [rpe1.py](examples/remote/rpe1.py){download} |
+| [Open four fluorescence channels](python/python_api.md#constructing-a-microscopy-dataset) | [rpe1.py](examples/remote/rpe1.py){download} |
 | [Light a greyscale EM volume](python_shaders.md#electron-microscopy) | [dino_em.py](examples/remote/dino_em.py){download} |
 | [Split the EM image with a nucleus mask](python_geometry.md#mask-an-em-volume) | [dino_masks.py](examples/remote/dino_masks.py){download} |
 
@@ -74,6 +74,36 @@ Place two separate volumes and an annotation mesh under one holder. Both volumes
 
 ```python
 --8<-- "design/python_api/examples/named_objects.py"
+```
+
+## Mixed channels
+
+Use one import for a volume and its isosurface.
+
+[Download mixed_channels.py](examples/mixed_channels.py){download}
+
+```python
+--8<-- "design/python_api/examples/mixed_channels.py"
+```
+
+## Channel recipes
+
+Each recipe creates an import and a channel in the same object.
+
+[Download channel_recipes.py](examples/channel_recipes.py){download}
+
+```python
+--8<-- "design/python_api/examples/channel_recipes.py"
+```
+
+## Edit imports on an existing holder
+
+Replacing the shared import changes both volume channels. The surface added afterwards has its own import.
+
+[Download edit_imports.py](examples/edit_imports.py){download}
+
+```python
+--8<-- "design/python_api/examples/edit_imports.py"
 ```
 
 ## Masking from two files

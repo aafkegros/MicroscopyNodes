@@ -56,15 +56,48 @@ def check_adapters():
         assert call.returns.id == "Dataset" and constructor.returns.id == "DatasetModel"
 
 
+def public_names(module):
+    return set(next(ast.literal_eval(stmt.value) for stmt in module.body
+                    if isinstance(stmt, ast.Assign) and stmt.targets[0].id == "__all__"))
+
+
+def check_graph_api():
+    public = parse(STUBS / "__init__.pyi")
+    exports = {item.asname for stmt in public.body if isinstance(stmt, ast.ImportFrom)
+               for item in stmt.names if item.asname}
+    exports.update(stmt.name for stmt in public.body if isinstance(stmt, ast.FunctionDef))
+    root = parse(EXT / "__init__.py")
+    names = next(stmt.value.elts for stmt in root.body if isinstance(stmt, ast.Assign)
+                 and isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id == "__all__")
+    assert ast.unparse(names[0]) == "*api.__all__"
+    expected = public_names(parse(EXT / "api/__init__.py")) | {ast.literal_eval(n) for n in names[1:]}
+    assert exports == expected, exports ^ expected
+
+    def variants(owner, name):
+        functions = [f for f in owner.body if isinstance(f, ast.FunctionDef) and f.name == name]
+        overloads = [f for f in functions if any(ast.unparse(d) == "overload" for d in f.decorator_list)]
+        assert functions, name
+        return [(signature(f), ast.unparse(f.returns)) for f in overloads or functions]
+
+    recipes = parse(EXT / "recipes.py")
+    stubs = parse(STUBS / "recipes.pyi")
+    assert public_names(recipes) == {s.name for s in stubs.body if isinstance(s, ast.FunctionDef)}
+    for name in public_names(recipes):
+        assert variants(recipes, name) == variants(stubs, name), name
+    graph = member(parse(EXT / "blender_objects/multichannel.py"), "MultiChannelObject")
+    graph_stub = member(parse(STUBS / "scene.pyi"), "MultiChannelObject")
+    for name in ("import_grid", "import_mesh", "add_channel", "replace_channel"):
+        assert variants(graph, name) == variants(graph_stub, name), name
+
+
 def check_groups(kind, required):
     """Check the public exports and the type-only views of the native accessors."""
     namespace = parse(EXT / f"nodes/{kind}/__init__.py")
     exports = {item.name: statement.module for statement in namespace.body
                if isinstance(statement, ast.ImportFrom) for item in statement.names}
-    public = next(ast.literal_eval(stmt.value) for stmt in namespace.body
-                  if isinstance(stmt, ast.Assign) and stmt.targets[0].id == "__all__")
-    assert set(public) == set(exports)
-    assert required <= set(public)
+    public = public_names(namespace)
+    assert public == set(exports)
+    assert required <= public
     for name, module in exports.items():
         path = GROUPS.joinpath(kind, *module.split(".")).with_suffix(".py")
         group = member(parse(path), name)
@@ -111,8 +144,9 @@ if __name__ == "__main__":
         for path in ROOT.glob(pattern):
             parse(path)
     check_adapters()
+    check_graph_api()
     check_groups("geometry", {
-        "MaskGrid", "ProjectGridToMesh", "ImportMicroscopyVolume",
+        "MaskGrid", "ProjectGridToMesh", "ImportMicroscopyVolume", "ImportMicroscopyMeshes",
         "ScaleGrid", "GridVerts", "ScaleBox", "Crosshatch",
     })
     check_groups("shader", {
@@ -122,4 +156,4 @@ if __name__ == "__main__":
         "VolumeShaderNodes", "MeshShaderNodes", "draw_histogram", "set_histogram",
     })
     check_nodebpy()
-    print("Syntax, adapter parity and group interfaces passed")
+    print("Syntax, adapter and graph stub parity, and group interfaces passed")

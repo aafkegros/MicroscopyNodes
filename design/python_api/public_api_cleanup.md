@@ -2,7 +2,7 @@
 
 Follow-up to the [import and RAM cleanup](cleanup.md). Blender owns objects, graph links, applied import settings, calibration, bundle entries and materials. Models describe requested work. Readers, requests and editing sessions can disappear without changing what the saved scene means.
 
-Implement and verify each pass independently. Pass 7 describes the remaining checks.
+All seven passes are implemented. The checks below cover each pass independently.
 
 ## 1. Remove redundant entry points and dead code
 
@@ -107,6 +107,10 @@ There is no general 3.x conversion on file open.
 
 ## 7. Check the scripting workflows and reference
 
-Keep examples runnable from Blender. Demonstrate creation, replacement, storage changes, pending settings, default recipe append and editing an existing holder. Show the difference between two imports, two outputs of one import and a derived output with multiple inputs. Check the generated reference against exports, annotations, stubs and node socket documentation.
+Implemented.
+
+- [Edit imports](examples/edit_imports.py) reopens a holder, replaces the input shared by two channels, compares requested and applied storage, applies a file export and returns to dynamic RAM streaming. The appended surface recipe gets its own import.
+- [Mixed channels](examples/mixed_channels.py) uses one import for a volume and its surface. [File masking](examples/file_graph.py) combines two imports. Neither derived mask output has a unique `import_node`.
+- [Contract checks](check_contract.py) compare public exports, recipes and graph overloads with the design stubs. The [reference tests](../../tests/test_public_api.py) check the rendered groups and socket types against the runtime API. Each import group documents the model, file and array forms of `update_source()` separately.
 
 **Check** targeted example scripts, runtime signatures, positive and negative type checks, and generated reference pages. Keep the handwritten Python guide separate.

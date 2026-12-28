@@ -149,17 +149,21 @@ def _node_reference(namespace, groups):
             base = next(cls for cls in access.body if isinstance(cls, ast.ClassDef) and cls.name == "_ImportAccess")
             properties = ["| Property | Type |", "| --- | --- |"]
             methods = []
+            overloaded = set()
             for method in [*base.body, *group.body]:
                 if not isinstance(method, ast.FunctionDef) or method.name.startswith("_"):
                     continue
-                if any(ast.unparse(d) == "overload" for d in method.decorator_list):
-                    continue
-                if any(ast.unparse(d) == "property" for d in method.decorator_list):
+                decorators = {ast.unparse(d) for d in method.decorator_list}
+                if "property" in decorators:
                     properties.append(f"| `.{method.name}` | `{ast.unparse(method.returns)}` |")
-                else:
+                    continue
+                if "overload" in decorators or method.name not in overloaded:
                     method.args.args.pop(0)
-                    methods.extend([_node_signature("import_node", method.name, method.args, method.returns),
-                                    ast.get_docstring(method) or ""])
+                    methods.append(_node_signature("import_node", method.name, method.args, method.returns))
+                if "overload" in decorators:
+                    overloaded.add(method.name)
+                elif description := ast.get_docstring(method):
+                    methods.append(description)
             sections.append("\n".join(properties))
             if name == "ImportMicroscopyVolume":
                 fields = next(cls for cls in access.body if isinstance(cls, ast.ClassDef) and cls.name == "ImportSettings")
