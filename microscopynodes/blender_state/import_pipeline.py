@@ -25,7 +25,7 @@ from ..io.local_file_process import LocalFileProcess
 from ..nodes.geometry.utilities._import_access import is_bound, scale_mode
 from .dataset import Dataset
 from .scene import set_background_color, set_render_settings
-from .sources import source_id
+from .sources import binding_id, graph_key
 
 if TYPE_CHECKING:
     from .in_memory import StreamingDataset
@@ -38,7 +38,7 @@ def _binding(node, source):
             "template_str", "cache_dir", "dataset_hash", "masked"}
     inputs = tuple((s.name, s.default_value, s.is_linked) for s in node.inputs
                    if s.name in keys or s.name.startswith("Affine "))
-    return (source_id(node), node.id_data.session_uid, node.as_pointer(), node.get("_MiN_unloaded"),
+    return (binding_id(node), graph_key(node), node.id_data.session_uid, node.as_pointer(), node.get("_MiN_unloaded"),
             inputs, getattr(node, "requested_settings", None), file_revision(source.data.source))
 
 
@@ -56,7 +56,7 @@ class ImportRequest:
     append: bool = False
     # Keep explicit node targets on the main thread in batch order.
     targets: tuple[bpy.types.Node, ...] = ()
-    # Replacing one use of a shared source can change its ID on commit.
+    # A delayed replacement must still target the same opening and Blender instance.
     original_bindings: tuple[tuple, ...] = ()
     # Independent inputs are owned by Blender. Hold only job-local references
     # so a modal reload can verify that the same graph is still present.
@@ -92,29 +92,17 @@ def build_request(
     recipe_slots: dict[int, set[int]] = {}
     if holder is not None:
         ds = Dataset.from_holder(holder)
-        managed = set(recipes.dataset_imports(ds))
-        preserved = []
-        for node in ds._imports():
-            index = source_id(node).removeprefix("ch_id")
-            if not index.isdigit():
-                continue
-            if node not in managed:
-                used.add(int(index))
-                if is_bound(node):
-                    preserved.append(node)
-            elif "channel_ix" in node.inputs:
-                recipe_slots.setdefault(node.inputs["channel_ix"].default_value, set()).add(int(index))
-        independent = tuple(preserved)
+        used, recipe_slots, independent = recipes.reload_layout(ds)
         if independent and update_data:
             check_units(ds, config.channels[0].source)
     imports = []
     for name, ch in zip(config.sources, config.channels):
         source = ch.source
         # Reuse the recipe's slot even if another import occupies the file index.
-        existing = recipe_slots.get(source.ix, set()) - used
+        existing = recipe_slots.get(source.ix)
         if existing:
             slot = min(existing)
-            used.add(slot)
+            existing.remove(slot)
         else:
             slot = allocate_slot(source, used)
         imports.append(SourceImport.plan(
@@ -148,7 +136,7 @@ def _request(model: ImportBatch, *, context, holder, targets=(), **options) -> I
 
 def _reserved_slots(dataset: Dataset) -> set[int]:
     """Reserve live imports, unloaded imports and orphaned affine helpers."""
-    keys = {source_id(node) for node in dataset._imports()}
+    keys = {graph_key(node) for node in dataset._imports()}
     for obj in dataset.objects.values():
         keys.update(node.name.removeprefix("channel_affine_") for node in obj.node_tree.nodes
                     if node.name.startswith("channel_affine_ch_id"))
@@ -271,9 +259,12 @@ def _prepare_ram(job, context, *, modal):
         if nodes:
             retained, missing = recover_channels(nodes, stream_for_holder(request.holder))
             origin = -dataset.holder.dataset_intermediate_bbox[0]
-    pending = {node: ch.identifier for node, ch in zip(request.targets, model.channels)
-               if ch.in_ram}
-    planned = tuple((ch.identifier, kind)
+    pending: dict[bpy.types.Node, str | None] = {
+        node: ch.binding_id for node, ch in zip(request.targets, model.channels) if ch.in_ram
+    }
+    if request.holder is not None and not request.append:
+        pending.update((node, None) for node in recipes.dataset_imports(dataset))
+    planned = tuple((ch.binding_id, kind)
                     for ch, viz in zip(model.channels, request.visualization)
                     if ch.in_ram
                     for kind in ("volume", "surface") if getattr(viz, kind))
@@ -418,7 +409,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         if len(request.targets) == 1:
             item, = request.model.channels
             holder = dataset.holder.object
-            if not any(source_id(n) != item.identifier and is_bound(n) for n in dataset._imports()):
+            if not any(binding_id(n) != item.binding_id and is_bound(n) for n in dataset._imports()):
                 holder["_MiN_source"] = item.data.source
                 node, = request.targets
                 dynamic = scale_mode(node) == "Multiscale"

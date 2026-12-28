@@ -6,6 +6,7 @@ from bpy.app.handlers import persistent
 
 from ...blender_state import node_updates, streams
 from ...blender_state.import_pipeline import apply_import
+from ...blender_state.sources import binding_id
 from ...handle_blender_structs.min_keys import CACHE_OPTIONS
 from ...nodes.geometry.import_node import MicroscopyVolumeNode
 from ...nodes.geometry.utilities._import_access import is_bound, is_ram
@@ -192,7 +193,7 @@ def draw_import(node, context, layout):
         if not stream:
             layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
         if stream:
-            if node.get("_MiN_source_id") in stream.unavailable:
+            if binding_id(node) in stream.unavailable:
                 layout.label(text="Showing saved data", icon="INFO")
                 layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
             for c in stream.channels:

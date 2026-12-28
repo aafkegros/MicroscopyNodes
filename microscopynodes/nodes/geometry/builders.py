@@ -102,6 +102,7 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
         node["_MiN_location"] = source.cache_option
         node["_MiN_cache_root"] = source.cache_root
     node["_MiN_source_id"] = source.identifier
+    node["_MiN_binding_id"] = source.binding_id
     node.label = source.name
     if not node.inputs["Holder"].is_linked:
         node.inputs["Holder"].default_value = holder

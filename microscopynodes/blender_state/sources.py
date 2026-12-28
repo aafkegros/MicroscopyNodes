@@ -14,7 +14,13 @@ from ..nodes.geometry.import_node import ImportGroup, MicroscopyVolumeNode
 Import: TypeAlias = ImportMicroscopyVolume | ImportMicroscopyMeshes
 
 
-def source_id(node):
+def binding_id(node) -> str:
+    """Applied data opening, shared by copies until one is rebound."""
+    return node.get("_MiN_binding_id") or graph_key(node)
+
+
+def graph_key(node) -> str:
+    """Local helper suffix, also used to recover older imports without a binding UUID."""
     return node.get("_MiN_source_id", node.name.removeprefix("IMPORT_"))
 
 

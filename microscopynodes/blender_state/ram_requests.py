@@ -10,7 +10,7 @@ from ..handle_blender_structs.node_handling import get_min_gn
 from ..io.multiscale import Frustum
 from ..nodes.geometry import affine as calibration
 from ..nodes.geometry.utilities._import_access import is_ram, scale_mode
-from .sources import is_stream_input, source_id
+from .sources import binding_id, is_stream_input
 
 
 @dataclass(frozen=True, eq=False)
@@ -57,17 +57,15 @@ def _required_trees(holder, deps, render):
         yield obj, mod, obj in required
 
 
-def _channel(node, sources, pending, bound):
+def _channel(node, sources, pending):
     if node in pending:
-        return sources[pending[node]]
+        # None masks an existing recipe during staging, even if a retained
+        # copy still needs that recipe's previous opening.
+        return sources.get(pending[node])
     if not is_ram(node):
         return None
-    # Use the actual instance on ordinary refreshes. Graph IDs resolve a
-    # recipe on attachment, a new duplicate, or a fresh tree after undo.
-    channel = bound.get(node.as_pointer())
-    if channel is None:
-        channel = sources.get(source_id(node))
-    if channel is None and "_MiN_source_id" not in node:
+    channel = sources.get(binding_id(node))
+    if channel is None and "_MiN_source_id" not in node and "_MiN_binding_id" not in node:
         # Only adopt manually added groups when the file and index are unambiguous.
         path, index = node.inputs.get("original_path"), node.inputs.get("channel_ix")
         if path and index:
@@ -78,7 +76,7 @@ def _channel(node, sources, pending, bound):
     return channel
 
 
-def _instances(holder, deps, render, sources, pending, incoming, bound, requests):
+def _instances(holder, deps, render, sources, pending, requests):
     seen = set()
     for obj, mod, required in _required_trees(holder, deps, render):
         tree = mod.node_group
@@ -87,10 +85,8 @@ def _instances(holder, deps, render, sources, pending, incoming, bound, requests
         for node in tree.nodes:
             if node in seen or not is_stream_input(node, holder):
                 continue
-            channel = _channel(node, sources, pending, bound)
-            # A copy can carry the prospective ID, but only the queued instance
-            # is allowed to request that binding before the import commits.
-            if channel is None or (node not in pending and channel.channel.identifier in incoming):
+            channel = _channel(node, sources, pending)
+            if channel is None:
                 continue
             # An empty list means the import exists but is hidden or excluded.
             # A missing binding has no RAM node left and can release its range.
@@ -108,9 +104,8 @@ def _instances(holder, deps, render, sources, pending, incoming, bound, requests
 
 def collect(channels, *, holder, deps, render, placement, clips, offset, origin, pending, recipes):
     """Snapshot controls and transforms. Binding, budgeting and delivery happen elsewhere."""
-    sources = {c.channel.identifier: c for c in channels}
-    bound = {r.instance: c for c in channels for r in c.requests if r.node is not None}
-    requests: dict[int, list[GridRequest]] = {}
+    sources = {c.binding: c for c in channels}
+    requests: dict[str, list[GridRequest]] = {}
 
     def add(channel, node, recipe, world, mode, affine):
         data = channel.channel.data
@@ -126,8 +121,7 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
             GridRequest(node, recipe, frame, mode, affine, view, visible, instance))
 
     if holder is not None:
-        incoming = set(pending.values()) | {key for key, _ in recipes}
-        instances = _instances(holder, deps, render, sources, pending, incoming, bound, requests)
+        instances = _instances(holder, deps, render, sources, pending, requests)
         for channel, node, current, world in instances:
             if node in pending:
                 # The prospective binding has not yet been written to this exact node.

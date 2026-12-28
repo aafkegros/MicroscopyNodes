@@ -2,7 +2,7 @@
 
 Follow-up to the [import and RAM cleanup](cleanup.md). Blender owns objects, graph links, applied import settings, calibration, bundle entries and materials. Models describe requested work. Readers, requests and editing sessions can disappear without changing what the saved scene means.
 
-Implement and verify each pass independently. The examples below for passes 5–7 describe proposed behavior.
+Implement and verify each pass independently. The examples below for passes 6–7 describe proposed behavior.
 
 ## 1. Remove redundant entry points and dead code
 
@@ -68,9 +68,16 @@ The bundle socket identifies a branch and the live material link determines its 
 
 ## 5. Separate import identity, recipe association and read sharing
 
-Trace every use of `_MiN_source_id` before changing it. File channel indices identify reader inputs. Blender nodes own individual bindings. Recipe associations identify GUI-managed paths. Bundle sockets identify outputs. Compatible requests determine read sharing. A copied node or a sibling recipe must be independently editable even if it reads the same data.
+Implemented. Blender's Duplicate operator copies custom properties, including UUIDs. Use different lookups for each operation.
 
-Move reload matching and helper lookup behind recipe code. Test how Blender preserves or duplicates identifiers on copy, undo and reopen. Keep runtime lookup local to the live tree. Do not introduce a Python registry. Preserve compatible read sharing across trees and holders under one RAM budget.
+| Operation | What identifies the target |
+| --- | --- |
+| Edit an import | The exact Blender node in its owning tree. Check that the same instance and applied settings survive a delayed job. |
+| Resolve applied data | `_MiN_binding_id` is a UUID for one prepared input. Siblings and copies can share it. A replacement gets a fresh UUID on commit. Affine edits keep it. Older scenes can use their graph key until rebound. |
+| Reload GUI channels | The [recipe code](../../microscopynodes/blender_objects/recipes.py) uses the original recipe channel, the live bundle socket and the import feeding the slicing path. `_MiN_source_id` remains the local suffix for named helpers. An unconnected duplicate inherits the properties but does not own the recipe. |
+| Read pixels | Source selection, sampling, normalization and view determine eligible sharing. A binding can split into different views and independent bindings can reuse a compatible read. |
+
+The reader groups live requests by applied UUID within a holder. There is no Python registry of node identities. Databpy resolves owning objects. Nodebpy supplies typed group wrappers and rebuild helpers. A scene reopen or undo resolves the current nodes again. [Targeted checks](../../tests/test_recipe_reload.py) use Blender's duplicate, undo, redo, save and open operations.
 
 **Check** duplicate nodes, mixed calibration, divergent crops, removal, independent replacement, partial recovery, rename, undo and reload without overwriting custom graphs.
 

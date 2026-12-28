@@ -26,7 +26,7 @@ from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, bui
 from ..nodes.shader import builders as shaders
 from .base import MiNObject
 from .channel_inputs import sort_panels
-from .channels import MeshChannel, VolumeChannel, associated_input, find_import_node
+from .channels import MeshChannel, VolumeChannel
 from .editing import _EditSession, _edit_representation
 
 
@@ -224,9 +224,6 @@ class MultiChannelObject(MiNObject):
     def _import_nodes(self) -> Iterator[ImportGroup]:
         return (node for node in self.node_group.nodes if is_managed_import(node))
 
-    def _import_node(self, ch):
-        return find_import_node(self.node_group, ch.identifier)
-
     def _material_name(self):
         owner = self.object.parent or self.object
         return f"{owner.name} {self.local_name}"
@@ -387,11 +384,6 @@ class MultiChannelObject(MiNObject):
             shader = replace(shader, colormap=default_colormap(len(names)))
         shaders.add_branch(combined, target, shader, defaults)
         return self.channels[target.name]
-
-    def _channel_bundle_input(self, ch):
-        channel_bundle = self.node_group.nodes.get("Channel Bundle")
-        node = self._import_node(ch)
-        return associated_input(channel_bundle, node) if node is not None else None
 
 
 class _Channels(Mapping[str, VolumeChannel | MeshChannel]):

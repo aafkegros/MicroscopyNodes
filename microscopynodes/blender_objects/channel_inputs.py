@@ -137,8 +137,8 @@ def _sockets(channel):
     node = channel._raw_import
     if node is None or node.get("_MiN_bundle_socket", channel._socket_id) != channel._socket_id:
         return
-    from ..blender_state.sources import source_id
-    legacy = _legacy_labels(source_id(node))
+    from ..blender_state.sources import graph_key
+    legacy = _legacy_labels(graph_key(node))
     for item in channel._representation.node_tree.interface.items_tree:
         name = legacy.get(getattr(item, "default_attribute_name", ""))
         if name and item.parent.index == -1:

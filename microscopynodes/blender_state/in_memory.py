@@ -142,9 +142,9 @@ class ChannelStream:
         return self.requests[0].demand, self.scale, tuple(self._sampling(level) for level in levels)
 
     @property
-    def binding(self) -> int:
+    def binding(self) -> str:
         """All split views retain this opening's reference level until replacement."""
-        return id(self.static_level)
+        return self.channel.binding_id
 
     def for_replacement(self):
         """Reuse packed samples by offset without modifying the running stream."""
@@ -319,15 +319,15 @@ def _pack_samples(holder, channels, offline):
 def recover_channels(nodes, previous, *, retry=False):
     """Retain live deliveries and reopen each other applied RAM binding independently."""
     from ..data_model import SourceModel, SourceImport
-    from .sources import source_id
+    from .sources import binding_id, graph_key
 
-    bindings = {source_id(node): node for node in nodes}
+    bindings = {binding_id(node): node for node in nodes}
     channels = []
     missing = {}
     if previous is not None:
-        channels = [c.for_replacement() for c in previous.channels if c.channel.identifier in bindings]
+        channels = [c.for_replacement() for c in previous.channels if c.binding in bindings]
         for channel in channels:
-            bindings.pop(channel.channel.identifier, None)
+            bindings.pop(channel.binding, None)
         if not retry:
             missing = {key: error for key, error in previous.unavailable.items() if key in bindings}
 
@@ -343,7 +343,8 @@ def recover_channels(nodes, previous, *, retry=False):
                 raise ValueError("The original array is unavailable. Supply a replacement source.")
             data = SourceModel.from_file(bpy.path.abspath(path), channel=settings.channel,
                                          resolution=reference_level(node), axes_order=node.get("_MiN_axes"))
-            item = SourceImport.plan(data, slot=int(key[5:]), name=node.label)
+            item = SourceImport.plan(data, slot=int(graph_key(node)[5:]), name=node.label)
+            item.binding_id = key
             channels.append(ChannelStream.from_source(item, settings.resolution == "dynamic", options))
         except Exception as exc:
             missing[key] = (path, f"{node.label or node.name}: {exc}")
@@ -393,8 +394,8 @@ class StreamingDataset:
         modes = {key: scale_mode(n) for n, key in self._pending_imports.items()
                  if "Scale Mode" in n.inputs and n.get("_MiN_unloaded") and n.inputs["original_path"].default_value}
         for channel in self.channels:
-            if channel.channel.identifier in modes:
-                channel.mode = modes[channel.channel.identifier]
+            if channel.binding in modes:
+                channel.mode = modes[channel.binding]
         self._recipes = recipes
         if holder is None or (append and Holder.DATASET_INPUT_SCALE not in holder):
             self.holder = None
@@ -450,7 +451,7 @@ class StreamingDataset:
     def sync_imports(self, render_graph=None, *, projection=None):
         """Discover consumers without writing to the graph or starting any reads."""
         requests = self._snapshot(render_graph, projection)
-        bindings: dict[int, list] = {}
+        bindings: dict[str, list] = {}
         for channel in self.channels:
             bindings.setdefault(channel.binding, []).append(channel)
         deliveries = []
@@ -544,9 +545,9 @@ class StreamingDataset:
 
     def offline_nodes(self):
         from .dataset import Dataset
-        from .sources import source_id
+        from .sources import binding_id
         for node in Dataset._from_scene(self.scene, self.holder)._ram_imports():
-            if source_id(node) in self.unavailable:
+            if binding_id(node) in self.unavailable:
                 yield node
 
     def store_volume_data(self):
@@ -768,8 +769,8 @@ class StreamingDataset:
         """Determine visibility before dividing RAM or choosing a resolution."""
         self.sync_imports(render_graph, projection=projection)
         if self.unavailable and self.holder_uid is not None:
-            from .sources import source_id
-            live = {source_id(node) for node in self.offline_nodes()}
+            from .sources import binding_id
+            live = {binding_id(node) for node in self.offline_nodes()}
             if live != self.unavailable.keys():
                 self.unavailable = {key: self.unavailable[key] for key in live}
                 self.repack = True

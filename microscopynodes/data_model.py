@@ -1,6 +1,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike
+from uuid import uuid4
 from dask import array as da
 from typing import Annotated, Tuple, List, Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
@@ -526,6 +527,9 @@ class SourceImport(BaseModel):
     data: SourceModel
     name: str
     slot: int = Field(ge=0)
+    # A successful bind gives its consumers the same opening. Blender copies
+    # this UUID with the sockets. Replacing one consumer creates a new opening.
+    binding_id: str = Field(default_factory=lambda: uuid4().hex, exclude=True)
     # Keys describe requested products. Preparation fills the constructors and metadata.
     products: Products
     mesh_resolution: int = 0

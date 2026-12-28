@@ -92,13 +92,13 @@ def can_restart_reader(context):
 def _resume(context, dataset, previous):
     """Read applied import sockets only. Leave pending edits and the graph untouched."""
     from .in_memory import StreamingDataset, recover_channels
-    from .sources import source_id
+    from .sources import binding_id
 
     nodes = list(dataset._ram_imports())
     channels, missing = recover_channels(nodes, previous, retry=True)
     for node in nodes:
         if hasattr(node, "import_error"):
-            key = source_id(node)
+            key = binding_id(node)
             if key in missing:
                 node.import_error = "Source offline · " + missing[key][1]
             elif node.import_error.startswith("Source offline · "):

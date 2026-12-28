@@ -11,31 +11,9 @@ from .channel_inputs import (
 from .styles import MeshBranch, VolumeBranch
 
 from .. import blender_objects as _objects
-from ..blender_state.sources import _wrap_volume, is_managed_import, wrap_import
+from ..blender_state.sources import _wrap_volume, wrap_import
 from ..nodes.shader.builders import combiner
 from ..nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
-
-
-def find_import_node(tree, source_id: str) -> bpy.types.Node | None:
-    """Resolve managed nodes after renames, including older name-only graphs."""
-    node = tree.nodes.get("IMPORT_" + source_id)
-    if node is not None and is_managed_import(node) and node.get("_MiN_source_id", source_id) == source_id:
-        return node
-    return next((n for n in tree.nodes if n.get("_MiN_source_id") == source_id and is_managed_import(n)), None)
-
-
-def associated_input(bundle, node):
-    """Resolve an explicit import-to-bundle association, including older name-based files."""
-    if bundle is None:
-        return None
-    key = node.get("_MiN_bundle_socket")
-    if key is not None:
-        return next((socket for socket in bundle.inputs if socket.identifier == key), None)
-    if node.name.startswith("IMPORT_ch_id"):
-        name = bundle.get("channel_" + node.name.removeprefix("IMPORT_"))
-        if name:
-            return bundle.inputs.get(name)
-    return None
 
 
 def inclusion_control(modifier, node):
@@ -130,6 +108,8 @@ class _Channel:
     @property
     def _raw_import(self) -> bpy.types.Node | None:
         """Managed source node, if this output has one."""
+        from .recipes import associated_input
+
         socket = self._input
         bundle = socket.node
         for node in self._owner._import_nodes():

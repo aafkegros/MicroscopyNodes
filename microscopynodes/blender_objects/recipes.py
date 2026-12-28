@@ -6,20 +6,92 @@ from typing import TYPE_CHECKING
 
 from nodebpy.builder import FloatSocketGrid
 
-from ..blender_state.sources import source_id
+from ..blender_state.sources import graph_key
 from ..handle_blender_structs.node_handling import insert_slicing, remove_slicing
 from ..nodes.geometry import builders as geometry
 from ..nodes.geometry.utilities._import_access import is_bound
 from ..nodes.shader.builders import BranchDefaults
 from ..nodes.shader.histogram import update_histogram
 from .channel_inputs import update_legacy_inputs
-from .channels import MeshChannel, VolumeChannel, associated_input, set_included
+from .channels import MeshChannel, VolumeChannel, set_included
 
 if TYPE_CHECKING:
     from .multichannel import MultiChannelObject
 
 
 DEFAULT_NAMES = ("volume", "surface", "labelmask")
+
+
+def _feeds_recipe(node, socket):
+    """Blender duplicates ID properties. Follow the live input to distinguish copies."""
+    key = graph_key(node)
+    anchor = node.id_data.nodes.get("SLICE_OUTPUT_" + key)
+    if anchor is None and "_MiN_recipe_channel" not in node:
+        return True  # Older recipes had only the bundle association.
+    target = anchor.inputs[0] if anchor is not None else socket
+    seen = set()
+    while target is not None and target.is_linked:
+        upstream = target.links[0].from_node
+        if upstream == node:
+            return True
+        if upstream in seen:
+            break
+        seen.add(upstream)
+        if upstream.type == "REROUTE":
+            target = upstream.inputs[0]
+        elif upstream.name in ("SLICE_CUBE_" + key, "GRID_TO_MESH_" + key):
+            target = upstream.inputs.get("Grid" if "Grid" in node.outputs else "Mesh")
+        else:
+            break
+    return False
+
+
+def associated_input(bundle, node):
+    """Find the recipe socket in the current tree, including older named inputs."""
+    if bundle is None:
+        return None
+    key = node.get("_MiN_bundle_socket")
+    if key is not None:
+        socket = next((s for s in bundle.inputs if s.identifier == key), None)
+    elif node.name.startswith("IMPORT_ch_id"):
+        name = bundle.get("channel_" + graph_key(node))
+        if not name:
+            return None
+        socket = bundle.inputs.get(name)
+    else:
+        return None
+    return socket if socket is not None and _feeds_recipe(node, socket) else None
+
+
+def import_node(obj, ch):
+    """Match only the live recipe in this tree, never a similarly named copy."""
+    bundle = obj.node_group.nodes.get("Channel Bundle")
+    return next((node for node in obj._import_nodes()
+                 if graph_key(node) == ch.identifier and associated_input(bundle, node) is not None), None)
+
+
+def bundle_input(obj, ch):
+    node = import_node(obj, ch)
+    return associated_input(obj.node_group.nodes.get("Channel Bundle"), node) if node else None
+
+
+def reload_layout(dataset):
+    """Resolve reusable recipe slots and independent imports from the current graphs."""
+    managed = set(dataset_imports(dataset))
+    slots: dict[int, set[int]] = {}
+    reserved: set[int] = set()
+    independent = []
+    for node in dataset._imports():
+        suffix = graph_key(node).removeprefix("ch_id")
+        if suffix.isdigit():
+            slot = int(suffix)
+            reserved.add(slot)
+            if node in managed:
+                index = node.get("_MiN_recipe_channel", node.inputs["channel_ix"].default_value)
+                slots.setdefault(index, set()).add(slot)
+        if node not in managed and is_bound(node):
+            independent.append(node)
+    return reserved, slots, tuple(independent)
 
 
 def imports(obj: "MultiChannelObject"):
@@ -52,7 +124,7 @@ def configure_material(material, kind):
 
 def build_channel(obj, node, socket, kind, name, shader, *, threshold=None, metadata=None):
     """Wire one recipe. Only the dataset loader supplies a slice anchor and prepared metadata."""
-    identifier = source_id(node)
+    identifier = graph_key(node)
     if kind == "volume":
         info = metadata or {}
         defaults = BranchDefaults(low=info.get("threshold", 0.),
@@ -81,6 +153,7 @@ def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_m
     shader = viz.volume_shader if kind == "volume" else viz.mesh_shader
     entry = build_channel(obj, node, socket, kind, viz.name, shader,
                           threshold=viz.iso_threshold, metadata=metadata)
+    node["_MiN_recipe_channel"] = ch.data.ix
     node["_MiN_bundle_socket"] = entry._input.identifier
     return node
 
@@ -156,7 +229,7 @@ def refresh_imports(obj: "MultiChannelObject", model, holder, origin, *, enabled
     """Refresh recipe bindings, including recipes moved to a renamed tree."""
     sources = {ch.identifier: ch for ch in model.channels}
     for node in imports(obj):
-        key = source_id(node)
+        key = graph_key(node)
         if enabled is None:
             source = sources.get(key)
             if source is not None and geometry.bind_import(node, source, holder.object, origin):
@@ -176,9 +249,7 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
         refresh_imports(obj, model, holder, origin, enabled={ch.identifier for ch, _ in channels})
 
     for ch, viz in channels:
-        node = obj._import_node(ch)
-        if node is not None and obj._channel_bundle_input(ch) is None:
-            continue
+        node = import_node(obj, ch)
         artifact = ch.products["label_mesh" if obj.local_name == "labelmask" else "grid"]
         if artifact.constructors and node is None:
             new_material = not obj.object.data.materials or not obj.object.data.materials[0]
@@ -215,7 +286,7 @@ def add_channels(obj: "MultiChannelObject", model, channels, slice_cube_mode, ho
 
 
 def update_settings(obj: "MultiChannelObject", channels):
-    channels = [(ch, viz) for ch, viz in channels if obj._channel_bundle_input(ch) is not None]
+    channels = [(ch, viz) for ch, viz in channels if bundle_input(obj, ch) is not None]
     if not channels:
         return
     for ch, viz in channels:
@@ -227,10 +298,10 @@ def update_settings(obj: "MultiChannelObject", channels):
 
 
 def update_channel_settings(obj: "MultiChannelObject", ch, viz):
-    socket = obj._channel_bundle_input(ch)
+    socket = bundle_input(obj, ch)
     if socket is None:
         return
-    node = obj._import_node(ch)
+    node = import_node(obj, ch)
     if not is_bound(node):
         return
     node.label = ch.name
@@ -243,6 +314,7 @@ def update_channel_settings(obj: "MultiChannelObject", ch, viz):
     item.name = name
     # Migrate legacy name-based bindings on the first successful rename.
     node["_MiN_source_id"] = ch.identifier
+    node["_MiN_recipe_channel"] = ch.data.ix
     node["_MiN_bundle_socket"] = socket.identifier
     update_legacy_inputs(obj.node_group, ch.identifier, name, surface=obj.local_name == "surface")
     update_default_channel(obj, entry, ch, viz)
@@ -255,11 +327,11 @@ def slice_cube_target(obj, ch):
     mesher = obj.node_group.nodes.get(f"GRID_TO_MESH_{ch.identifier}")
     if mesher is not None:
         return mesher.inputs.get("Grid")
-    return obj._channel_bundle_input(ch)
+    return bundle_input(obj, ch)
 
 
 def set_parent_and_slicer(obj, parent, slice_cube, ch, geometry_mode):
-    if obj._channel_bundle_input(ch) is None:
+    if bundle_input(obj, ch) is None:
         return
     obj.object.parent = parent
     obj.object.matrix_parent_inverse.identity()
@@ -275,5 +347,5 @@ def set_parent_and_slicer(obj, parent, slice_cube, ch, geometry_mode):
 
 
 def configure_geometry_slicing(obj, ch, slice_cube, enabled):
-    node = obj._import_node(ch)
+    node = import_node(obj, ch)
     geometry.configure_slicing(node, ch.identifier, slice_cube_target(obj, ch), slice_cube, enabled)

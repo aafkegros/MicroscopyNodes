@@ -184,3 +184,142 @@ def test_reload_resolves_legacy_bundle_name(sources):
     micn.Dataset.from_holder(ds.holder.object).update(model, update_data=False)
     assert node.label == model.channels[0].source.name
     assert node["_MiN_bundle_socket"] == bundle.inputs[0].identifier
+
+
+def duplicate_import(node):
+    """Use Blender's actual Duplicate operator, including copied ID properties."""
+    tree = node.id_data
+    for current in tree.nodes:
+        current.select = current == node
+    tree.nodes.active = node
+    area = next(a for a in bpy.context.screen.areas if a.type == "VIEW_3D")
+    try:
+        area.type = "NODE_EDITOR"
+        area.ui_type = "GeometryNodeTree"
+        space = area.spaces.active
+        space.pin = True
+        space.node_tree = tree
+        window = next(r for r in area.regions if r.type == "WINDOW")
+        with bpy.context.temp_override(area=area, region=window):
+            assert bpy.ops.node.duplicate() == {"FINISHED"}
+        duplicate, = (n for n in tree.nodes if n.select and n != node)
+        return duplicate
+    finally:
+        area.type = "VIEW_3D"
+
+
+@pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
+def test_duplicate_recipe_reload_and_replacement(sources, tmp_path, storage):
+    model = micn.DatasetModel.from_file(sources[0], surface=True, cache_option=storage, cache_path=tmp_path)
+    ds = micn.Dataset(model)
+    channel, = ds.volume.channels.values()
+    sibling, = ds.surface.channels.values()
+    original = channel.import_node.node
+    duplicate = duplicate_import(original)
+    initial = original["_MiN_binding_id"]
+    assert duplicate["_MiN_binding_id"] == initial == sibling.import_node.node["_MiN_binding_id"]
+    assert duplicate["_MiN_bundle_socket"] == original["_MiN_bundle_socket"]
+    # Node names are editable. Even the original name cannot grant recipe ownership.
+    original.name = "Renamed"
+    duplicate.name = "IMPORT_ch_id0"
+    duplicate.label = "Copy"
+    copied = ds.volume.sources["Copy"]
+    assert copied.node == duplicate and channel.import_node.node == original
+    copied.update_affine(np.diag([2., 1., 1., 1.]))
+    assert channel.import_node.affine[0, 0] != 2.
+    ds.update(model)
+    assert copied.node["_MiN_binding_id"] == initial and copied.affine[0, 0] == 2.
+    assert channel.import_node.node == original and original["_MiN_binding_id"] != initial
+    assert len(ds.volume.channels) == 1
+    copied.update_source(sources[1])
+    other = duplicate["_MiN_binding_id"]
+    assert other not in {initial, original["_MiN_binding_id"]}
+    assert copied.path == str(sources[1])
+    assert channel.import_node.path == sibling.import_node.path == str(sources[0])
+    if storage == "IN_RAM":
+        reader = streams.stream_for_holder(ds.holder.object)
+        assert any(c.nodes == [duplicate] and c.channel.data.source == str(sources[1]) for c in reader.channels)
+    ds.update(model, update_data=False)
+    assert duplicate["_MiN_binding_id"] == other and duplicate.label == "Copy"
+
+
+def test_binding_history_and_restart(sources, tmp_path):
+    ds = micn.Dataset(sources[0])
+    holder = ds.holder.object.name
+    original, = ds.volume.sources.values()
+    first = original.node["_MiN_binding_id"]
+    bpy.ops.ed.undo_push(message="Original binding")
+    original.update_source(sources[1])
+    second = original.node["_MiN_binding_id"]
+    assert first != second
+    bpy.ops.ed.undo_push(message="New binding")
+
+    def current():
+        restored = micn.Dataset.from_holder(bpy.data.objects[holder])
+        node, = restored.volume.sources.values()
+        return node.node["_MiN_binding_id"], node.path
+
+    assert bpy.ops.ed.undo() == {"FINISHED"}
+    assert current() == (first, str(sources[0]))
+    assert bpy.ops.ed.redo() == {"FINISHED"}
+    assert current() == (second, str(sources[1]))
+    path = str(tmp_path / "bindings.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    assert current() == (second, str(sources[1]))
+    streams.restart_reader()
+    reader = streams.stream_for_holder(bpy.data.objects[holder])
+    active, = reader.channels
+    assert active.channel.binding_id == second
+    assert active.channel.data.source == str(sources[1])
+
+
+def test_copy_recovers_independently_after_reopen(sources, tmp_path):
+    ds = micn.Dataset(sources[0])
+    holder = ds.holder.object.name
+    original, = ds.volume.sources.values()
+    duplicate = duplicate_import(original.node)
+    duplicate.label = "Offline"
+    ds.volume.sources["Offline"].update_source(sources[1])
+    assert duplicate["_MiN_source_id"] == original.node["_MiN_source_id"]
+    offline_id = duplicate["_MiN_binding_id"]
+    path = str(tmp_path / "copied.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    ds = micn.Dataset.from_holder(bpy.data.objects[holder])
+    offline = sources[1].rename(tmp_path / "offline.tif")
+    streams.restart_reader()
+    reader = streams.stream_for_holder(ds.holder.object)
+    assert set(reader.unavailable) == {offline_id}
+    bpy.context.scene.frame_set(1)
+    active, = reader.channels
+    original_output, = ds.volume.channels.values()
+    assert active.nodes == [original_output.import_node.node] and active.key[0] == 1
+    assert "offline" in ds.volume.sources["Offline"].node.import_error
+    offline.rename(sources[1])
+    streams.restart_reader()
+    reader = streams.stream_for_holder(ds.holder.object)
+    assert not reader.unavailable and len(reader.channels) == 2
+    assert {c.channel.data.source for c in reader.channels} == set(map(str, sources))
+    ds.volume.node_tree.nodes.remove(ds.volume.sources["Offline"].node)
+    reader.refresh(interactive=False)
+    assert len(reader.channels) == 1 and reader.channels[0].nodes == [original_output.import_node.node]
+
+
+def test_settings_follow_recipe_after_changing_file_channel(sources):
+    data = np.arange(2 * 4**3, dtype="float32").reshape(2, 4, 4, 4)
+    model = micn.DatasetModel.from_array(data, axes_order="czyx", channel_names=["A", "B"])
+    ds = micn.Dataset(model)
+    first, second = ds.volume.channels.values()
+    first.import_node.update_source(data, axes_order="czyx", channel=1)
+    assert first.import_node.channel_index == second.import_node.channel_index == 1
+    current = first.import_node.node["_MiN_binding_id"]
+    model.channels[0].viz.opacity = .25
+    model.channels[1].viz.opacity = .75
+    ds.update(model, update_data=False)
+    assert first.shader.opacity == pytest.approx(.25)
+    assert second.shader.opacity == pytest.approx(.75)
+    assert first.import_node.node["_MiN_binding_id"] == current
+    ds.update(model)
+    assert len(ds.volume.sources) == 2
+    assert (first.import_node.channel_index, second.import_node.channel_index) == (0, 1)

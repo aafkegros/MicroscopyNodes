@@ -4,6 +4,7 @@ import bpy
 import numpy as np
 import pytest
 
+from microscopynodes.blender_objects import recipes
 from microscopynodes.blender_state import Dataset
 from microscopynodes.blender_state.streams import _streams, stop_streams
 from microscopynodes.ui.preferences import addon_preferences
@@ -605,7 +606,7 @@ def test_gn_switches_share_reads_and_budget(reload_scene, monkeypatch):
     assert stream.last_budget == 32 << 20
 
     def switch(obj, channel, enabled):
-        obj.channels[obj._channel_bundle_input(channel.channel).name].inputs["Include"].value = enabled
+        obj.channels[recipes.bundle_input(obj, channel.channel).name].inputs["Include"].value = enabled
         obj.object.update_tag()
         _refresh_scene(scene)
 

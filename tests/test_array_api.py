@@ -230,6 +230,7 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
             holder=ds.holder.object, source="In RAM", include=True,
         ).node
         extra["_MiN_source_id"] = ds.volume.sources["A"].node["_MiN_source_id"]
+        extra["_MiN_binding_id"] = ds.volume.sources["A"].node["_MiN_binding_id"]
     assert a.nodes == [extra] and stream.last_budget == initial
     scene.frame_set(1)
     assert reads[-2:] == [(0, 1), (1, 1)]

@@ -77,6 +77,7 @@ def test_collect_is_read_only_and_delivery_adopts_copy(sources):
     copy = tree.nodes.new("GeometryNodeGroup")
     copy.node_tree = original.node_tree
     copy["_MiN_source_id"] = original["_MiN_source_id"]
+    copy["_MiN_binding_id"] = original["_MiN_binding_id"]
     for key in ("Include", "Holder", "Source"):
         copy.inputs[key].default_value = original.inputs[key].default_value
     copy.inputs["Scale Mode"].default_value = "Multiscale"

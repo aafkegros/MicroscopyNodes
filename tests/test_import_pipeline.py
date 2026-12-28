@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import tifffile
 
+from microscopynodes.blender_objects import recipes
 from microscopynodes.blender_state import Dataset, import_pipeline as pipeline, streams
 from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
 from microscopynodes.ui import ops
@@ -57,13 +58,13 @@ def signature(dataset, model):
         assert node.inputs["Holder"].default_value == holder
         assert all(getattr(item, "default_attribute_name", "") != f"[{ch.identifier}_SWITCH_]"
                    for item in group.interface.items_tree)
-        channel = obj.channels[obj._channel_bundle_input(ch).name]
+        channel = obj.channels[recipes.bundle_input(obj, ch).name]
         include = channel.inputs["Include"]
         link, = node.inputs["Include"].links
         assert link.from_node.type == "GROUP_INPUT"
         assert link.from_socket.identifier == include.identifier
         assert include.value and channel.included
-        assert obj._channel_bundle_input(ch).is_linked
+        assert recipes.bundle_input(obj, ch).is_linked
         evaluated = obj.object.evaluated_get(deps)
         mat = obj.object.data.materials[0]
         shader = mat.node_tree.nodes["Add Shaders"].inputs[channel.shader_slot]
@@ -129,7 +130,7 @@ def test_cache_hit_and_panel_changes(scene, monkeypatch):
     try:
         result = pipeline.apply_import(job)
         assert result.holder.object == request.holder
-        assert result.volume._channel_bundle_input(request.model.channels[0]).name != "Later"
+        assert recipes.bundle_input(result.volume, request.model.channels[0]).name != "Later"
         assert scene.MiN_reload is None
     finally:
         job.close()

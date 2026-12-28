@@ -25,7 +25,7 @@ from ..handle_blender_structs.node_handling import get_min_gn
 from ..nodes.geometry import affine, builders as geometry
 from ..nodes.geometry.utilities._import_access import is_bound, is_ram
 from .scene import Scene
-from .sources import ImportGroup, is_stream_input, source_id
+from .sources import ImportGroup, is_stream_input, graph_key
 
 
 class _Objects(Mapping[str, MultiChannelObject]):
@@ -269,9 +269,6 @@ class Dataset:
         holder = self.holder.object
         return (node for node in self._imports() if is_stream_input(node, holder) and is_ram(node))
 
-    def _bound_imports(self, key: str) -> Iterator[ImportGroup]:
-        return (n for n in self._imports() if source_id(n) == key and is_bound(n))
-
     def _objects_by_name(self) -> dict[str, bpy.types.Object]:
         children: dict[str, bpy.types.Object] = {}
         for child in self.holder.object.children:
@@ -406,7 +403,7 @@ class Dataset:
         elif not append:
             sources = {item.identifier: item for item in dataset_model.channels}
             for node in recipes.dataset_imports(self):
-                source = sources.get(source_id(node))
+                source = sources.get(graph_key(node))
                 if source is not None and geometry.prepared_product(node, source):
                     affine.check_writable(node)
         extending = (append or bool(independent)) and self.holder.DATASET_INPUT_SCALE in self.holder.object

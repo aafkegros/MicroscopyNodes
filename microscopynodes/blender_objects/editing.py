@@ -6,7 +6,7 @@ import bpy
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid
 
-from ..blender_state.sources import source_id
+from ..blender_state.sources import graph_key
 from ..data_model import CacheOption, FilePath, Resolution, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry.utilities._import_access import is_bound
 from ..handle_blender_structs.node_handling import get_min_gn
@@ -106,7 +106,7 @@ class _EditSession:
                 self._slots = _reserved_slots(ds)
             slot = allocate_slot(source, self._slots)
         else:
-            slot = int(source_id(node).removeprefix("ch_id"))
+            slot = int(graph_key(node).removeprefix("ch_id"))
         check_units(ds, source)
         local = SourceImport.plan(source, name=name, slot=slot, cache_option=option, cache_root=root,
                                   grid=not mesh, mesh_resolution=mesh_resolution)
