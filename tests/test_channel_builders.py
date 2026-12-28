@@ -48,12 +48,13 @@ def test_branch_build_and_bind_are_independent(sources):
     shader = shaders.volume_branch(frame, name="Test", identifier="test", slot=0, style=micn.VolumeShader(), low=.12, high=.8)
     assert isinstance(shader, ShaderSocket) and not shader.socket.is_linked
     assert shader.node.parent == frame
-    shaders.connect_branch(add, shader, preferred_slot=0)
+    assert count == 1
+    slot = shaders._available_slot(add)
+    tree.links.new(shader.socket, add.inputs[slot])
     assert add.inputs[0].links[0].from_socket == original
     assert add.inputs[1].links[0].from_socket == shader.socket
-    shaders.ensure_capacity(tree, count + 2)
     attached_add = attached.volume.material.node_tree.nodes["Add Shaders"]
-    assert len(attached_add.inputs) == len(add.inputs) == count + 2
+    assert len(attached_add.inputs) == len(add.inputs) == count + 1
     assert add.inputs[1].links[0].from_socket == shader.socket
 
 
@@ -129,3 +130,47 @@ def test_only_gui_can_add_empty_channel(sources, kind):
     assert not target.is_linked and channel.import_node is None
     assert channel.shader.frame["_MiN_bundle_socket"] == target.identifier
     assert channel.shader.slot == 0
+
+
+def test_sparse_file_channels_and_derived_outputs(sources, tmp_path):
+    import tifffile
+
+    path = tmp_path / "sparse.tif"
+    tifffile.imwrite(path, np.arange(16 * 4**3, dtype="uint16").reshape(4, 16, 4, 4),
+                     imagej=True, metadata={"axes": "ZCYX"}, photometric="minisblack")
+    raw = micn.SourceModel.from_file(path, channel=15, name="Signal")
+    ds = micn.Dataset(channels=[raw])
+    signal = ds.volume.channels["Signal"]
+    add = signal.shader.node_tree.nodes["Add Shaders"]
+    assert signal.import_node.channel_index == 15
+    assert len(add.inputs) == 1 and signal.shader_slot == 0
+    with ds.multichannel("Masked") as obj:
+        grid = obj.import_grid(path, channel=15).o.grid
+        for index in (3, 5, 9):
+            mask = obj.import_grid(path, channel=index)
+            grid = micn.nodes.geometry.MaskGrid(
+                grid=grid, with_="Grid", mask=mask.o.grid, holder=ds.holder.object,
+            ).o.inside_mask
+        result = obj.add_channel("Result", grid=grid)
+    assert len(obj.sources) == 4 and result.import_node is None
+    assert len(obj.material.node_tree.nodes["Add Shaders"].inputs) == 1
+    assert result.shader_slot == 0
+
+
+def test_manual_shader_and_missing_branch(sources):
+    ds = micn.Dataset(sources[0])
+    original, = ds.volume.channels.values()
+    tree = original.shader.node_tree
+    add = tree.nodes["Add Shaders"]
+    manual = tree.nodes.new("ShaderNodeVolumeAbsorption")
+    tree.links.new(manual.outputs[0], add.inputs[0])
+    assert original.shader_slot is None
+    with ds.volume() as obj:
+        second = obj.add_channel("Second", grid=original.grid)
+    assert second.shader_slot == 1
+    assert add.inputs[0].links[0].from_node == manual
+    tree.links.remove(add.inputs[0].links[0])
+    with ds.volume() as obj:
+        third = obj.add_channel("Third", grid=original.grid)
+    assert len(add.inputs) == 2 and third.shader_slot == 0
+    assert second.shader_slot == 1 and original.shader_slot is None

@@ -49,9 +49,14 @@ class _Branch:
     def frame(self) -> bpy.types.NodeFrame:
         return self._connection[2]
 
+    @property
+    def _identifier(self) -> str:
+        frame = self.frame
+        return frame.get("_MiN_branch_id", frame.get("_MiN_source_id", frame.name[7:-1]))
+
     def _node(self, role):
         frame = self.frame
-        key = frame.get("_MiN_source_id", frame.name[7:-1])
+        key = self._identifier
         name = f"[{key}] principled" if role == "principled" else f"[{role}_{key}]"
         node = frame.id_data.nodes.get(name)
         if node is None or node.parent != frame:

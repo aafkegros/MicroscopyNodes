@@ -18,9 +18,7 @@ from .histogram import draw_histogram
 
 @dataclass(frozen=True)
 class BranchDefaults:
-    """One-time shader inputs from the prepared data and the requested layout."""
-    identifier: str
-    slot: int
+    """One-time shader inputs from prepared data."""
     low: float = 0.
     high: float = 1.
     histogram: ArrayLike | None = None
@@ -38,28 +36,34 @@ class _MixedSurfaceShaders(AddShaders):
         return s.MixShader(mesh.o.factor, s.TransparentBSDF(), combined).o.shader
 
 
-def _resize(combined, count):
+def _available_slot(combined) -> int:
+    """Reuse a gap or extend the same node so links and animation paths stay intact."""
+    for index, socket in enumerate(combined.inputs):
+        if not socket.is_linked:
+            return index
+    index = len(combined.inputs)
     group = _MixedSurfaceShaders if combined.node_tree.name.startswith(_MixedSurfaceShaders._name) else AddShaders
-    combined.node_tree = group.create_group(count)
+    combined.node_tree = group.create_group(index + 1)
+    return index
 
 
-def _new_combiner(tree, frame, count):
+def _new_combiner(tree, frame):
     with TreeBuilder.shader(tree, clear=False, arrange=None, split_inputs=False):
-        node = AddShaders(count).props(width=100).node
+        node = AddShaders(1).props(width=100).node
         node.name = "Add Shaders"
         node.parent = frame
         expand_node_ui(node)
         return node
 
 
-def initialize(tree: bpy.types.ShaderNodeTree, frame: bpy.types.NodeFrame, *, count: int):
+def initialize(tree: bpy.types.ShaderNodeTree, frame: bpy.types.NodeFrame):
     """Leave the first combiner unassigned until a channel supplies its type."""
     with TreeBuilder.shader(tree, clear=False, arrange=None, split_inputs=False):
         output = s.MaterialOutput(is_active_output=True).node
         output.name = "Material Output"
         output.location = (2220, 500)
         output.parent = frame
-    _new_combiner(tree, frame, count).location = (1120, 0)
+    _new_combiner(tree, frame).location = (1120, 0)
 
 
 def combiner(tree, *, volume: bool):
@@ -90,7 +94,7 @@ def ensure_combiner(tree, *, volume: bool):
         raise ValueError(f"Material {target.name} already has a custom shader")
     combined = tree.nodes["Add Shaders"]
     if combined.outputs[0].is_linked or any(i.is_linked for i in combined.inputs):
-        combined = _new_combiner(tree, output.parent, len(combined.inputs))
+        combined = _new_combiner(tree, output.parent)
     # Separate columns prevent tall combiners from overlapping as inputs grow.
     combined.location = (1120, 0) if volume else (1430, 1150)
     tree.links.new(combined.outputs[0], target)
@@ -105,19 +109,12 @@ def ensure_combiner(tree, *, volume: bool):
     return combined
 
 
-def ensure_capacity(tree: bpy.types.ShaderNodeTree, count: int):
-    for volume in (True, False):
-        combined = combiner(tree, volume=volume)
-        if combined is not None and len(combined.inputs) < count:
-            _resize(combined, count)
-
-
 def branch_frame(tree: bpy.types.ShaderNodeTree, *, identifier: str, name: str,
                  bundle_socket: str) -> bpy.types.NodeFrame:
     """Bind the new branch to its bundle entry independently of material slot order."""
     frame = tree.nodes.new("NodeFrame")
     frame.name = f"[frame_{identifier}]"
-    frame["_MiN_source_id"] = identifier
+    frame["_MiN_branch_id"] = identifier
     frame["_MiN_bundle_socket"] = bundle_socket
     frame.label = name
     frame.use_custom_color = True
@@ -126,21 +123,6 @@ def branch_frame(tree: bpy.types.ShaderNodeTree, *, identifier: str, name: str,
     frame.shrink = True
     frame.parent = tree.nodes["Add Shaders"].parent
     return frame
-
-
-def _free_slot(combined, preferred: int) -> int:
-    inputs = combined.inputs
-    if 0 <= preferred < len(inputs) and not inputs[preferred].is_linked:
-        return preferred
-    return next((i for i, socket in enumerate(inputs) if not socket.is_linked), len(inputs))
-
-
-def connect_branch(combined, shader: ShaderSocket, preferred_slot: int):
-    """Use a free input on the live combiner, preserving manual slot changes."""
-    slot = _free_slot(combined, preferred_slot)
-    if slot == len(combined.inputs):
-        _resize(combined, slot + 1)
-    shader.node.id_data.links.new(shader.socket, combined.inputs[slot])
 
 
 def _place(node, frame, name, location):
@@ -211,19 +193,19 @@ def add_branch(combined: bpy.types.ShaderNodeGroup, target: bpy.types.NodeSocket
                style: VolumeShader | MeshShader, defaults: BranchDefaults | None) -> None:
     """Connect the shader for a live bundle input, retaining existing slot assignments."""
     tree = combined.id_data
-    slot = _free_slot(combined, defaults.slot if defaults else 0)
-    if defaults is None:
-        defaults = BranchDefaults("out_" + uuid4().hex[:12], slot)
-    frame = branch_frame(tree, identifier=defaults.identifier, name=target.name,
+    slot = _available_slot(combined)
+    identifier = "out_" + uuid4().hex[:12]
+    defaults = defaults or BranchDefaults()
+    frame = branch_frame(tree, identifier=identifier, name=target.name,
                          bundle_socket=target.identifier)
     if isinstance(style, VolumeShader):
         shader = volume_branch(
-            frame, name=target.name, identifier=defaults.identifier, slot=slot, style=style,
+            frame, name=target.name, identifier=identifier, slot=slot, style=style,
             low=defaults.low, high=defaults.high, histogram=defaults.histogram,
         )
     else:
         shader = mesh_branch(
-            frame, name=target.name, identifier=defaults.identifier, slot=slot, style=style,
+            frame, name=target.name, identifier=identifier, slot=slot, style=style,
             label_count=defaults.label_count,
         )
-    connect_branch(combined, shader, slot)
+    tree.links.new(shader.socket, combined.inputs[slot])

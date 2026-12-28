@@ -2,7 +2,7 @@
 
 Follow-up to the [import and RAM cleanup](cleanup.md). Blender owns objects, graph links, applied import settings, calibration, bundle entries and materials. Models describe requested work. Readers, requests and editing sessions can disappear without changing what the saved scene means.
 
-Implement and verify each pass independently. The examples below for passes 4–7 describe proposed behavior.
+Implement and verify each pass independently. The examples below for passes 5–7 describe proposed behavior.
 
 ## 1. Remove redundant entry points and dead code
 
@@ -10,7 +10,7 @@ Implemented.
 
 Use `ds.multichannel(name)` for every named graph. Keep `ds.volume()`, `ds.surface()` and `ds.labelmask()` as lazy shortcuts for the default names. Calling an existing handle edits that graph, as does `obj.edit()`. A graph may contain both meshes and volumes.
 
-Use `obj.sources[label]` or `channel.import_node` to access a typed import. Keep `update_source()` and `update_affine()` on those wrappers. Remove the package-level equivalents, the named overloads on handles, `Dataset.mesh()` and unused helpers for axes, URI joining, stream detachment and batch cache checks. Migrate call sites, stubs and reference checks in the same pass. Keep `channel.shader_slot` until pass 4 because it also handles outputs with no managed shader.
+Use `obj.sources[label]` or `channel.import_node` to access a typed import. Keep `update_source()` and `update_affine()` on those wrappers. Remove the package-level equivalents, the named overloads on handles, `Dataset.mesh()` and unused helpers for axes, URI joining, stream detachment and batch cache checks. Migrate call sites, stubs and reference checks in the same pass. Keep `channel.shader_slot` for outputs with no managed shader.
 
 **Check** that named graphs, default handles, mixed channels, label meshes, saved files and node updates work. Check public exports and both sets of type hints.
 
@@ -60,7 +60,9 @@ with ds.labelmask() as labels:
 
 ## 4. Separate shader capacity from source slots
 
-Use the bundle socket to find the branch and the live material link to find its position. Size each combiner from its connected branches. Review `_required_slots()`, `_ensure_channel_capacity()`, preferred source slots, the extra slots preference and shader participation in source slot reservation. Preserve manual connections and slot animation when growing a combiner. Decide whether nullable slot lookup belongs on the branch or channel.
+Implemented. Each volume or surface combiner starts with one input. Adding a channel uses the first unlinked input, growing that combiner by one only when full. Existing graphs keep their positions and spare inputs. The same Blender group node stays connected when its definition grows, preserving muted links, manual wiring and animation. The extra slots preference and source-based sizing are gone.
+
+The bundle socket identifies a branch and the live material link determines its position. `channel.shader_slot` returns `None` for an unmanaged or disconnected output. `channel.shader.slot` requires a connected branch. New shader frames have independent identifiers for their child nodes. A surviving shader no longer reserves a deleted import’s ID. Histogram updates follow the channel to its live branch.
 
 **Check** sparse file indices, many imports feeding one channel, one import feeding several channels, mixed shader outputs, missing branches, manual rewiring and saved scenes.
 

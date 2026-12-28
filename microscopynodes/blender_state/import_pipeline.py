@@ -147,14 +147,11 @@ def _request(model: ImportBatch, *, context, holder, targets=(), **options) -> I
 
 
 def _reserved_slots(dataset: Dataset) -> set[int]:
-    """Reserve orphaned helpers and shader branches as well as unloaded nodes."""
+    """Reserve live imports, unloaded imports and orphaned affine helpers."""
     keys = {source_id(node) for node in dataset._imports()}
     for obj in dataset.objects.values():
         keys.update(node.name.removeprefix("channel_affine_") for node in obj.node_tree.nodes
                     if node.name.startswith("channel_affine_ch_id"))
-        for mat in obj.object.data.materials:
-            if mat and mat.node_tree:
-                keys.update(node["_MiN_source_id"] for node in mat.node_tree.nodes if "_MiN_source_id" in node)
     return {int(key[5:]) for key in keys if key.startswith("ch_id") and key[5:].isdigit()}
 
 

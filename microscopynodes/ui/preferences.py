@@ -33,13 +33,6 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         default =8,
         update=set_channels
     )
-    extra_channel_slots : bpy.props.IntProperty(
-        name='Extra channel slots',
-        description='Additional channel slots to reserve beyond the current dataset channel count',
-        min=0,
-        max=20,
-        default=2,
-    )
     rescale_trigger_gib: bpy.props.FloatProperty(
         name="Automatic downsampling threshold (GiB)",
         description="Add downsampled resolution options when the dataset exceeds this size",
@@ -117,7 +110,6 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         col = layout.column(align=True)
         col.label(text="Default channel settings to set for new files.")
         col.prop(self, "n_default_channels")
-        col.prop(self, "extra_channel_slots")
         col.prop(self, "slice_cube_mode")
         col.template_list("SCENE_UL_Channels", "", self, "channels", bpy.context.scene, "MiN_ch_index", rows=6,sort_lock=True)
         col = layout.column()
@@ -144,7 +136,6 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 invert_color=False,
                 always_show_xyz_pixel_sizes=False,
                 n_default_channels=8,
-                extra_channel_slots=2,
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
                 ram_limit_mib=512, ram_view="AUTO", ram_slice_cube=False,

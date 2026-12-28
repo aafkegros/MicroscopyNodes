@@ -180,6 +180,7 @@ class _Channel:
 
     @property
     def shader_slot(self) -> int | None:
+        """Current combiner input index, or None without a managed shader link."""
         branch = self._branch
         return branch[0] if branch else None
 

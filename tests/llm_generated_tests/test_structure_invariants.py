@@ -112,8 +112,9 @@ def test_volume_load_builds_expected_geometry_and_shader_structure():
             assert slicer is not None
         else:
             assert slicer is None
-        assert shader_nodes.get(f"[frame_{key}]") is not None
-        assert shader_nodes.get(f"[microscopy_shading_{key}]") is not None
+        channel = dataset.volume.channels[ch.name]
+        assert channel.shader.frame["_MiN_bundle_socket"] == channel._input.identifier
+        assert channel.shader.microscopy_shading.parent == channel.shader.frame
 
 
 def test_surface_reload_does_not_reconnect_removed_shader_link():

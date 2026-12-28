@@ -392,7 +392,7 @@ class Dataset:
             if update_settings:
                 for obj in objects:
                     if obj.exists:
-                        recipes.update_settings(obj, dataset_model, channels)
+                        recipes.update_settings(obj, channels)
                 self._ensure_links(channels, objects, slice_cube_mode == "GEOMETRY")
                 self.holder.set_scene(self.scene.scene_model)
             return

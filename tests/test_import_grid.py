@@ -211,7 +211,10 @@ def test_published_index_sets_color_after_shader_rewire(sources):
         grid = volume.import_grid(source).o.grid
         a = volume.add_channel("A", grid=grid)
         tree = a.shader.node_tree
-        inputs = tree.nodes["Add Shaders"].inputs
+        combined = tree.nodes["Add Shaders"]
+        assert len(combined.inputs) == 1
+        combined.node_tree = micn.nodes.shader.AddShaders.create_group(2)
+        inputs = combined.inputs
         link = inputs[0].links[0]
         output = link.from_socket
         tree.links.remove(link)

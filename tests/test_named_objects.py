@@ -87,8 +87,14 @@ def test_mixed_channels(sources, tmp_path, mesh_first):
     with ds.multichannel("Cells") as same:
         same.replace_channel("Mesh", mesh=g.Cube().o.mesh)
         same.replace_channel("Grid", grid=grid.grid)
-    obj._ensure_channel_capacity(14)
-    assert len(vol.inputs) == len(surf.inputs) == 14
+    assert len(vol.inputs) == len(surf.inputs) == 1
+    with obj.edit() as same:
+        same.add_channel("Second mesh", mesh=g.Cube().o.mesh)
+        assert len(surf.inputs) == 2 and len(vol.inputs) == 1
+        same.add_channel("Second grid", grid=grid.grid)
+        same.add_channel("Third grid", grid=grid.grid)
+    assert len(vol.inputs) == 3 and len(surf.inputs) == 2
+    assert surf.node_tree.name.startswith("Add Shaders (Mixed Surface)")
     holder = ds.holder.object.name
     path = str(tmp_path / "mixed.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
@@ -98,6 +104,8 @@ def test_mixed_channels(sources, tmp_path, mesh_first):
     assert isinstance(restored.channels["Mesh"], micn.MeshChannel)
     assert not restored.channels["Grid"].visible and restored.channels["Mesh"].visible
     assert not restored.channels["Mesh"].shader.emission
+    assert restored.channels["Third grid"].shader_slot == 2
+    assert restored.channels["Second mesh"].shader_slot == 1
 
 
 def test_recipe_uses_free_shader_row(sources):

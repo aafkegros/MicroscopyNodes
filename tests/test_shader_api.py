@@ -72,6 +72,8 @@ def test_live_style_copy_and_growth(sources):
     assert b.shader.color_lut.color_ramp.elements[1].position == pytest.approx(.017)
     tree = branch.node_tree
     add = tree.nodes["Add Shaders"]
+    assert len(add.inputs) == 2
+    add.node_tree = micn.nodes.shader.AddShaders.create_group(3)
     count = len(add.inputs)
     src = add.inputs[0].links[0].from_socket
     tree.links.remove(add.inputs[0].links[0])

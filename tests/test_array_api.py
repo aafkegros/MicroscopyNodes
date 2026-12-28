@@ -134,18 +134,18 @@ def test_image_branch_settings_and_reload(sources):
                         colormap=["cyan", "magenta"], opacity=.7,
                         contrast_limits=[(.1, .7), curve])
     ds = micn.Dataset(model)
-    nodes = ds.volume.material.node_tree.nodes
+    branches = [channel.shader for channel in ds.volume.channels.values()]
 
     def stops(i):
-        ramp = nodes[f"[contrast_limits_ch_id{i}]"].color_ramp
+        ramp = branches[i].contrast.color_ramp
         return [(p.position, p.color[3]) for p in ramp.elements]
 
     np.testing.assert_allclose(stops(0), [(.1, 0), (.7, 1)])
     np.testing.assert_allclose(stops(1), curve)
-    assert nodes["[volume_alpha_ch_id0]"].inputs["Alpha Multiplier"].default_value == 7
-    assert nodes["[volume_alpha_ch_id1]"].inputs["Alpha Multiplier"].default_value == 7
-    assert len(nodes["[alpha_limits_ch_id1]"].color_ramp.elements) == 2
-    nodes["[contrast_limits_ch_id1]"].color_ramp.elements[1].position = .3
+    assert branches[0].volume_alpha.inputs["Alpha Multiplier"].default_value == 7
+    assert branches[1].volume_alpha.inputs["Alpha Multiplier"].default_value == 7
+    assert len(branches[1].alpha_ramp.color_ramp.elements) == 2
+    branches[1].contrast.color_ramp.elements[1].position = .3
     ds.update(model, update_settings=False)
     assert stops(1)[1][0] == pytest.approx(.3)
     ds.update(model, update_data=False)

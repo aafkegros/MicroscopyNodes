@@ -66,14 +66,14 @@ def signature(dataset, model):
         assert obj._channel_bundle_input(ch).is_linked
         evaluated = obj.object.evaluated_get(deps)
         mat = obj.object.data.materials[0]
-        shader = mat.node_tree.nodes["Add Shaders"].inputs[ch.data.ix]
+        shader = mat.node_tree.nodes["Add Shaders"].inputs[channel.shader_slot]
         assert shader.is_linked
         result.append((
             tuple(np.asarray(evaluated.bound_box).flat), tuple(np.asarray(evaluated.matrix_world).flat),
             tuple(item.name for item in group.nodes["Channel Bundle"].bundle_items),
             tuple(s.default_value for s in node.inputs if s.name.startswith("Affine ")),
             tuple(node.inputs[key].default_value for key in ("channel_ix", "scale", "original_path")),
-            shader.links[0].from_node.name,
+            shader.links[0].from_node.node_tree.name, channel.shader_slot,
         ))
     return result
 
@@ -197,8 +197,8 @@ def test_settings_only_offline(scene, monkeypatch):
     monkeypatch.setattr("microscopynodes.file_to_array.gui_adapter.dataset_options", unexpected)
     monkeypatch.setattr(pipeline, "generate_local_files", unexpected)
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    material = Dataset.from_holder(scene.MiN_reload).volume.object.data.materials[0]
-    assert material.node_tree.nodes["[microscopy_shading_ch_id0]"].inputs["Emission / Scattering"].default_value == 1
+    channel = next(iter(Dataset.from_holder(scene.MiN_reload).volume.channels.values()))
+    assert not channel.shader.emission
 
 
 def test_modal_worker_only_exports_missing_channels(scene, monkeypatch):

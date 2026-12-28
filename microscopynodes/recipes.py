@@ -45,7 +45,7 @@ def _recipe(obj, source, kind, name, shader, colormap, *, threshold=None, **opti
         if entry is not None and display == item.name:
             display = unique_channel_name(display, set(obj.channels) | set(obj.sources))
             item.name = node.label = display
-        entry = build_channel(obj, node, socket, kind, display, shader, slot=len(obj.channels), threshold=threshold)
+        entry = build_channel(obj, node, socket, kind, display, shader, threshold=threshold)
     session._initializers[node] = partial(initialize_channel, entry, node, kind, shader, threshold)
     return entry
 

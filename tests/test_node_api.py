@@ -275,8 +275,18 @@ def test_growing_shader_group_preserves_slots(sources):
     branch = add.inputs[slot].links[0].from_socket
     target = add.outputs[0].links[0].to_socket
     count = len(add.inputs) + 2
-    volume._ensure_channel_capacity(count)
-    volume._ensure_channel_capacity(count)
+    opacity = channel.shader.volume_alpha.inputs["Alpha Multiplier"]
+    channel.shader.opacity = .25
+    opacity.keyframe_insert("default_value", frame=1)
+    channel.shader.opacity = .75
+    opacity.keyframe_insert("default_value", frame=2)
+    with volume() as obj:
+        for i in range(2):
+            obj.add_channel(f"Copy {i}", grid=channel.grid)
+    bpy.context.scene.frame_set(1)
+    assert channel.shader.opacity == pytest.approx(.25)
+    bpy.context.scene.frame_set(2)
+    assert channel.shader.opacity == pytest.approx(.75)
     assert len(add.inputs) == count
     assert add.node_tree == ms.AddShaders.create_group(count)
     assert add.inputs[slot].links[0].from_socket == branch

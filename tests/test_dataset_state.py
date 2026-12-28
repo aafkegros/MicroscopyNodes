@@ -71,7 +71,9 @@ def test_live_views(sources, storage):
     assert ds.volume.channels["Renamed in Blender"].identifier == output_id
     assert entry.import_node.node == ds.volume.sources["DNA"].node
     shader = ds.volume.material.node_tree
-    inputs = shader.nodes["Add Shaders"].inputs
+    combined = shader.nodes["Add Shaders"]
+    combined.node_tree = min.nodes.shader.AddShaders.create_group(3)
+    inputs = combined.inputs
     branch = inputs[0].links[0].from_socket
     shader.links.remove(inputs[0].links[0])
     shader.links.new(branch, inputs[2])
@@ -120,7 +122,7 @@ def test_reload_respects_explicit_settings_flag(sources, data, settings):
     emission = branch.node.inputs["Emission / Scattering"]
     original_emission = emission.default_value
     emission.default_value = 0.37
-    ramp = shader.nodes["[color_lut_ch_id0]"].color_ramp
+    ramp = ds.volume.channels["Renamed in Blender"].shader.color_lut.color_ramp
     original_position = ramp.elements[0].position
     ramp.elements[0].position = 0.17
     # Custom connections and unregistered bundle entries belong to Blender.
@@ -240,11 +242,15 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
         assert [c.enabled for c in stream.channels] == [True, False, True, True]
     ds.volume.node_tree.nodes.remove(node)
     assert "Edited" not in live
-    # The orphaned shader frame and affine still own ch_id1.
+    # The old shader stays connected, but the removed import's ID is free.
+    original = ds.volume.channels["Signal"]
+    ramp = original.shader.color_lut
     another = min.SourceModel.from_array(np.ones((2, 4, 4, 4)), axes_order="czyx", channel=1, name="Z")
     with attached.volume() as volume:
         last = min.recipes.volume(volume, another)
-    assert last.import_node.node["_MiN_source_id"] == "ch_id4"
+    assert last.import_node.node["_MiN_source_id"] == "ch_id1"
+    assert original.shader.color_lut == ramp and last.shader.color_lut != ramp
+    assert original.shader_slot == 1 and last.shader_slot == 4
     assert ds.volume.channels["Signal"].import_node is None
     assert ds.volume.channels["Z"].import_node.node == ds.volume.sources["Z"].node
 

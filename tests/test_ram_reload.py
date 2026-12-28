@@ -125,8 +125,8 @@ def test_settings_only_keeps_data(reload_scene, monkeypatch, start):
     assert before == [tuple(n.inputs[k].default_value for k in ("Scale Mode", "Source", "scale", "cache_dir"))
                       for n in nodes]
     np.testing.assert_array_equal(positions, [v.co[:] for v in holder.data.vertices])
-    mat = Dataset.from_holder(holder).volume.object.data.materials[0]
-    shader = mat.node_tree.nodes["[microscopy_shading_ch_id0]"]
+    channel = next(iter(Dataset.from_holder(holder).volume.channels.values()))
+    shader = channel.shader.microscopy_shading
     assert shader.inputs["Emission / Scattering"].default_value == float(not ch.emission)
 
 

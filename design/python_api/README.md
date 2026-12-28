@@ -388,7 +388,7 @@ A copy reads the actual ramp stops, including manual edits. Applying a style cha
 
 **GUI reloads** use the same branch controls. Update Data leaves styling alone. Update Settings reapplies panel colors and emission, even if the panel values are unchanged. Custom links, derived branches, keyframes and controls omitted by the panel remain in place. Add Empty Channel creates a disconnected bundle entry and matching shader. Connect it in Geometry Nodes or with `replace_channel`.
 
-The [shader contract](stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Identify each managed output by representation and socket identifier. Find its frame and read its current Add Shaders slot from the links. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Grow the shader group when full, preserving links. Never reuse an occupied slot.
+The [shader contract](stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Identify each managed output by representation and socket identifier. Find its frame and read its current Add Shaders slot from the links. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Each combiner reuses its first free input and grows by one when full. `channel.shader_slot` is `None` when no managed branch is connected.
 
 ```text
 Named grid → Attribute ┬→ contrast ramp → Color LUT ──┐

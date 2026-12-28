@@ -175,13 +175,6 @@ class MultiChannelObject(MiNObject):
                 node.inputs["Holder"].hide_value = False
                 node.inputs["Holder"].hide = True
 
-    def _ensure_channel_capacity(self, count: int) -> None:
-        if not self.exists:
-            return
-        for mat in self.object.data.materials:
-            if mat and mat.use_nodes and mat.node_tree:
-                shaders.ensure_capacity(mat.node_tree, count)
-
     def _init_obj(self, *, name: str | None = None):
         if self._selector is not None:
             name = self._selector
@@ -207,7 +200,7 @@ class MultiChannelObject(MiNObject):
             obj.lock_scale[dim] = True
         return obj
 
-    def _add_material(self, *, count=10):
+    def _add_material(self):
         if len(self.object.data.materials) > 0 and self.object.data.materials[0] is not None:
             mat = self.object.data.materials[0]
         else:
@@ -217,7 +210,7 @@ class MultiChannelObject(MiNObject):
             tree = mat.node_tree
             tree.nodes.clear()
             frame = channel_frame(tree, "[Multichannel Shader Frame]", self.local_name, (0.48, 0.55, 0.56))
-            shaders.initialize(tree, frame, count=count)
+            shaders.initialize(tree, frame)
         set_material = self.node_group.nodes.get("Set Material")
         if set_material is not None and set_material.inputs.get("Material").default_value is None:
             set_material.inputs.get("Material").default_value = mat
