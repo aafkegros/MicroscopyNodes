@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 
 import microscopynodes as micn
-from microscopynodes.blender_state import streams
+from microscopynodes.streaming import handlers
 from .test_dataset_state import sources
 
 
@@ -42,11 +42,11 @@ def test_append_retains_offline_ranges_until_removed(sources, tmp_path):
         missing = obj.import_grid(sources[0])
         array = obj.import_grid(np.arange(512, dtype="f4").reshape(8, 8, 8))
     holder = ds.holder.object
-    streams.stop_streams()
+    handlers.stop_streams()
     sources[0].rename(tmp_path / "offline.tif")
     with obj.edit():
         live = obj.import_grid(sources[1])
-    reader = streams.stream_for_holder(holder)
+    reader = handlers.stream_for_holder(holder)
     assert len(reader.unavailable) == 2
     vertices = (512 + 2) // 3
     assert len(holder.data.vertices) == 3 * vertices
@@ -56,10 +56,10 @@ def test_append_retains_offline_ranges_until_removed(sources, tmp_path):
     assert len(holder.data.vertices) == 2 * vertices
     with obj.edit():
         obj.node_tree.nodes.remove(live.node)
-    assert streams.stream_for_holder(holder) is None
+    assert handlers.stream_for_holder(holder) is None
     assert len(holder.data.vertices) == vertices
     assert array.node.inputs["Vertex Offset"].default_value == 0
-    assert all(callback not in handlers for handlers, callback in streams._handlers())
+    assert all(callback not in callbacks for callbacks, callback in handlers._handlers())
     with obj.edit():
         obj.node_tree.nodes.remove(array.node)
     assert not holder.get("_MiN_packed_volume_data")
@@ -69,12 +69,12 @@ def test_append_retains_offline_ranges_until_removed(sources, tmp_path):
 def test_scene_refresh_pauses_other_reader(sources):
     ds = micn.Dataset(sources[0])
     holder = ds.holder.object
-    reader = streams.stream_for_holder(holder)
+    reader = handlers.stream_for_holder(holder)
     other = bpy.data.scenes.new("Other")
     try:
-        streams._refresh_scene(other)
-        assert streams.stream_for_holder(holder) is reader
-        assert reader not in streams.pool.tickets
+        handlers._refresh_scene(other)
+        assert handlers.stream_for_holder(holder) is reader
+        assert reader not in handlers.pool.tickets
         assert other.MiN_ram_status == ""
         bpy.context.scene.frame_set(1)
         assert reader.channels[0].key[0] == 1
@@ -95,12 +95,12 @@ def test_packed_geometry_survives_without_reader(sources, tmp_path):
     assert count > 0
     blend = str(tmp_path / "cells.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend, relative_remap=False)
-    streams.stop_streams()
+    handlers.stop_streams()
     sources[0].rename(tmp_path / "offline.tif")
     fresh(f"""
         import bpy, numpy as np
         import microscopynodes as micn
-        from microscopynodes.blender_state import streams
+        from microscopynodes.streaming import handlers
         micn._test_register()
         bpy.ops.wm.open_mainfile(filepath={blend!r})
         holder = bpy.data.objects[{holder.name!r}]
@@ -111,7 +111,7 @@ def test_packed_geometry_survives_without_reader(sources, tmp_path):
         np.testing.assert_array_equal(packed, saved)
         surface = ds.surface.object.evaluated_get(bpy.context.evaluated_depsgraph_get())
         assert len(surface.data.vertices) == {count}
-        assert streams.stream_for_holder(holder) is None and streams.pool.reader.process is None
+        assert handlers.stream_for_holder(holder) is None and handlers.pool.reader.process is None
         micn.unregister()
     """)
 
@@ -131,19 +131,19 @@ def test_restart_mixed_in_fresh_process(sources, tmp_path):
     holder = ds.holder.object.name
     blend = str(tmp_path / "mix.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend, relative_remap=False)
-    streams.stop_streams()
+    handlers.stop_streams()
     sources[0].unlink()
     fresh(f"""
         import bpy, numpy as np
         import microscopynodes as micn
-        from microscopynodes.blender_state import streams
+        from microscopynodes.streaming import handlers
         micn._test_register()
         bpy.ops.wm.open_mainfile(filepath={blend!r})
         ds = micn.Dataset.from_holder(bpy.data.objects[{holder!r}])
         obj = ds.objects["Mix"]
         live = obj.sources["Live"]
         disk = obj.sources["Disk"]
-        assert not streams._streams
+        assert not handlers._streams
         assert live.is_bound and live.is_ram
         assert live.requested_settings.cache_option == "TEMPORARY"
         assert live.applied_settings.cache_option == "IN_RAM"
@@ -151,7 +151,7 @@ def test_restart_mixed_in_fresh_process(sources, tmp_path):
         state = disk.node.inputs["dataset_hash"].default_value
         links = len(obj.node_tree.links)
         assert bpy.ops.microscopynodes.restart_reader() == {{"FINISHED"}}
-        reader = streams.stream_for_holder(ds.holder.object)
+        reader = handlers.stream_for_holder(ds.holder.object)
         assert reader, bpy.context.scene.MiN_progress_str
         bpy.context.scene.frame_set(1)
         assert reader.channels[0].key[0] == 1
@@ -161,7 +161,7 @@ def test_restart_mixed_in_fresh_process(sources, tmp_path):
         np.testing.assert_allclose(live.affine, np.diag([2., 1., 1., 1.]))
         assert len(obj.node_tree.links) == links and live.i.include.socket.is_linked
         assert obj.object.animation_data.action
-        streams.stop_streams()
+        handlers.stop_streams()
         micn.unregister()
     """)
 
@@ -190,14 +190,14 @@ def test_partial_recovery_and_retry(sources, tmp_path):
     offline = sources[0].rename(tmp_path / "offline.tif")
     assert bpy.ops.microscopynodes.restart_reader() == {"FINISHED"}
     bpy.context.scene.frame_set(1)
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     assert reader and len(reader.channels) == 1 and reader.channels[0].key[0] == 1
     assert "Missing" in bpy.context.scene.MiN_progress_str and "Array" in bpy.context.scene.MiN_progress_str
     np.testing.assert_array_equal(values("Missing"), missing)
     np.testing.assert_array_equal(values("Array"), array)
     offline.rename(sources[0])
     assert bpy.ops.microscopynodes.restart_reader() == {"FINISHED"}
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     assert len(reader.channels) == 2 and len(reader.unavailable) == 1
     assert not obj.sources["Missing"].node.import_error
     assert "offline" in obj.sources["Array"].node.import_error
@@ -284,7 +284,7 @@ def test_file_edit_does_not_resume_saved_ram(sources, tmp_path):
     count = len(ds.holder.object.data.vertices)
     ds.objects["Mix"].sources["Disk"].update_storage(cache_option="PATH", cache_path=tmp_path)
     assert len(ds.holder.object.data.vertices) == count > 1
-    assert not streams._streams and bpy.ops.microscopynodes.restart_reader.poll()
+    assert not handlers._streams and bpy.ops.microscopynodes.restart_reader.poll()
     assert bpy.ops.microscopynodes.restart_reader() == {"FINISHED"}
-    assert not streams._streams and "Live" in bpy.context.scene.MiN_progress_str
+    assert not handlers._streams and "Live" in bpy.context.scene.MiN_progress_str
     assert len(ds.holder.object.data.vertices) == count

@@ -4,7 +4,8 @@ from time import monotonic
 import bpy
 from bpy.app.handlers import persistent
 
-from ...blender_state import node_updates, streams
+from ...blender_state import node_updates
+from ...streaming import handlers
 from ...blender_state.import_pipeline import apply_import
 from ...blender_state.sources import binding_id
 from ...handle_blender_structs.min_keys import CACHE_OPTIONS
@@ -189,7 +190,7 @@ def draw_import(node, context, layout):
     if node.show_storage:
         _storage(node, context, layout)
     if is_ram(node):
-        stream = streams.stream_for_holder(node.inputs["Holder"].default_value)
+        stream = handlers.stream_for_holder(node.inputs["Holder"].default_value)
         if not stream:
             layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
         if stream:

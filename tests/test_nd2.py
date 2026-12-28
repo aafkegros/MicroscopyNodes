@@ -88,8 +88,8 @@ def test_nd2_rejects_positions_before_reading(monkeypatch):
 
 @pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
 def test_nd2_blender_import(monkeypatch, tmp_path, storage):
-    from microscopynodes.blender_state.streams import pool, stop_streams
-    from microscopynodes.io.multiscale import BlockCache
+    from microscopynodes.streaming.handlers import pool, stop_streams
+    from microscopynodes.streaming.multiscale import BlockCache
     from .utils import do_load, prep_load
 
     prep_load()

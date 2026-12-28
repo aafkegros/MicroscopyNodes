@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from dask import delayed
 
-from microscopynodes.blender_state.streams import _streams, stop_streams
-from microscopynodes.io.multiscale import BlockCache, Frustum, Level, ViewBudgetExceeded, plan_view
+from microscopynodes.streaming.handlers import _streams, stop_streams
+from microscopynodes.streaming.multiscale import BlockCache, Frustum, Level, ViewBudgetExceeded, plan_view
 from microscopynodes.ui.preferences import addon_preferences
 
 
@@ -175,7 +175,7 @@ def test_switch_grid_source(tmp_path):
 
 def test_async_reader_replaces_pending_reads(monkeypatch):
     import time
-    from microscopynodes.blender_state.in_memory import StreamingDataset
+    from microscopynodes.streaming.dataset import StreamingDataset
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
     scene = bpy.context.scene
@@ -421,7 +421,7 @@ def test_shared_reader_commits_one_complete_batch(monkeypatch):
 
 def test_stalled_cancellation_releases_buffer():
     import time
-    from microscopynodes.io.reader_process import ReaderProcess
+    from microscopynodes.streaming.reader_process import ReaderProcess
 
     reader = ReaderProcess()
     level = Level("s0", da.zeros((1, 2, 2, 2)), (1,)*3, (0,)*3, 32,
@@ -442,7 +442,7 @@ def test_stalled_cancellation_releases_buffer():
 
 
 def test_joint_reads_interleave_channels_skip_hits_and_bound_tasks(monkeypatch):
-    from microscopynodes.io import multiscale as ms
+    from microscopynodes.streaming import multiscale as ms
 
     calls = []
     actual = ms.dask.compute
@@ -479,7 +479,7 @@ def test_joint_reads_interleave_channels_skip_hits_and_bound_tasks(monkeypatch):
 
 @pytest.mark.parametrize("channels", [1, 2, 4, 8])
 def test_reader_concurrency_is_shared_across_channels(channels):
-    from microscopynodes.io.reader_worker import worker_limit
+    from microscopynodes.streaming.reader_worker import worker_limit
 
     for source, expected in (("https://example.org/a.zarr", 16), ("s3://bucket/a.zarr", 16),
                              ("/data/a.zarr", 4)):
@@ -491,7 +491,7 @@ def test_single_channel_zarr_without_channel_axis(tmp_path):
     import time
     import zarr
     from microscopynodes import SourceModel
-    from microscopynodes.io.reader_process import ReaderProcess
+    from microscopynodes.streaming.reader_process import ReaderProcess
 
     path = tmp_path / "single.zarr"
     values = np.arange(7 * 9 * 13, dtype="u2").reshape(7, 9, 13)
@@ -571,7 +571,7 @@ def test_generated_scale_worker_matches_initial_read():
     import time
     from microscopynodes.ui.file_selection import dataset_options
     from microscopynodes.io.rescaling import rescale_dataset
-    from microscopynodes.io.reader_process import ReaderProcess
+    from microscopynodes.streaming.reader_process import ReaderProcess
 
     source = dataset_options(str(Path(__file__).parent / "test_data/5D_5cube.zarr"))[0]
     data = rescale_dataset(source, (2, 4, 1), 3).channels[0].data
@@ -593,7 +593,7 @@ def test_generated_scale_worker_matches_initial_read():
 
 
 def test_dynamic_uses_finest_visible_level_that_fits():
-    from microscopynodes.io.multiscale import plan_dynamic
+    from microscopynodes.streaming.multiscale import plan_dynamic
 
     fine, coarse = [Level(str(n), da.zeros((1, n, n, 8), chunks=(1, 8, 8, 2)),
                           (128/n, 128/n, 1.), (0,)*3, 512) for n in (128, 64)]
@@ -606,7 +606,7 @@ def test_dynamic_uses_finest_visible_level_that_fits():
 
 
 def test_dynamic_budget_caps_decode_batch_and_preserves_static():
-    from microscopynodes.io.multiscale import plan_dynamic
+    from microscopynodes.streaming.multiscale import plan_dynamic
 
     level = Level("tiff", da.zeros((1, 512, 512, 32), chunks=(1, 512, 512, 1)),
                   (1,)*3, (0,)*3, 512*512*2)
@@ -628,8 +628,8 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
     import tifffile
     import zarr
     from microscopynodes import SourceModel
-    from microscopynodes.io.multiscale import plan_dynamic
-    from microscopynodes.io.reader_process import ReaderProcess
+    from microscopynodes.streaming.multiscale import plan_dynamic
+    from microscopynodes.streaming.reader_process import ReaderProcess
 
     path = tmp_path / ("image." + kind)
     raw = np.arange(11*35*49, dtype="u2").reshape(11, 35, 49)
@@ -658,7 +658,7 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
 
 
 def test_dynamic_pan_keeps_global_sample_alignment():
-    from microscopynodes.io.multiscale import plan_dynamic
+    from microscopynodes.streaming.multiscale import plan_dynamic
 
     data = np.arange(53*21*9, dtype='u2').reshape(53, 21, 9)
     level = Level("shifted", da.from_array(data[None], chunks=(1, 7, 5, 3)),
@@ -680,7 +680,7 @@ def test_dynamic_pan_keeps_global_sample_alignment():
 
 
 def test_volume_normalization_waits_for_signal_and_keeps_signed_scale():
-    from microscopynodes.io.cache.volume import normalize_volume
+    from microscopynodes.io.histogram import normalize_volume
 
     empty = np.array([0, np.inf, np.nan], dtype="f4")
     scale, metadata = normalize_volume(empty, None)
@@ -700,8 +700,8 @@ def test_volume_normalization_waits_for_signal_and_keeps_signed_scale():
 
 def test_sampled_histogram_keeps_rare_extrema_and_worker_refines():
     import time
-    from microscopynodes.io.reader_process import ReaderProcess
-    from microscopynodes.io.cache.volume import NR_HIST_BINS, normalize_volume, volume_histogram
+    from microscopynodes.streaming.reader_process import ReaderProcess
+    from microscopynodes.io.histogram import NR_HIST_BINS, normalize_volume, volume_histogram
 
     values = np.ones(3 * NR_HIST_BINS, dtype="f4")
     values[1:3] = [-10, 7]

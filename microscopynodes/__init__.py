@@ -107,7 +107,7 @@ def unregister() -> None:
     Call when finished with a standalone session. Blender handles cleanup when disabling the
     extension.
     """
-    from .blender_state.streams import stop_streams
+    from .streaming.handlers import stop_streams
     stop_streams()
     ui.node_menus.unregister()
     ui.unregister_collections()

@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline, streams
+from microscopynodes.blender_state import import_pipeline
+from microscopynodes.streaming import handlers
 from .test_dataset_state import sources
 
 
@@ -40,7 +41,7 @@ def test_mixed_recipes_one_job(sources, monkeypatch):
     assert signal.shader.opacity == pytest.approx(.42)
     assert signal.shader._node("Histogram")
     assert objects.shader._node("remap_oid").inputs["# Objects"].default_value == 2
-    assert len(streams.stream_for_holder(ds.holder.object).channels) == 2
+    assert len(handlers.stream_for_holder(ds.holder.object).channels) == 2
     objects.import_node.update_source(labels)
     assert objects.import_node.is_bound
     assert not ds.volume.exists and not ds.surface.exists and not ds.labelmask.exists

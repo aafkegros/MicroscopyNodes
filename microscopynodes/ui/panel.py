@@ -134,10 +134,10 @@ class TIFLoadPanel(bpy.types.Panel):
             action.operator("microscopynodes.load", text="Reload")
         action.enabled = wm.MiN_load_running or (scn.MiN_enable_ui and not (mixed and scn.MiN_update_data))
 
-        from ..blender_state import streams
-        can_restart = streams.can_restart_reader(context)
+        from ..streaming import handlers
+        can_restart = handlers.can_restart_reader(context)
         show_restart = storage == "IN_RAM" and can_restart
-        stopped = not wm.MiN_load_running and streams.reader_stopped()
+        stopped = not wm.MiN_load_running and handlers.reader_stopped()
         message = scn.MiN_progress_str
         experimental_error = message.endswith(EXPERIMENTAL_NOTICE)
         failed = experimental_error or message.startswith(("Load failed:", "RAM error:")) or not scn.MiN_enable_ui

@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import tifffile
 
-from microscopynodes.blender_state.in_memory import _scale_label
-from microscopynodes.blender_state.streams import (
+from microscopynodes.streaming.dataset import _scale_label
+from microscopynodes.streaming.handlers import (
     _budgets, _loaded_scale, _poll, pool, _refresh_scene, _streams, stop_streams,
 )
 from microscopynodes.ui.preferences import addon_preferences
@@ -198,7 +198,7 @@ def test_restart_stopped_reader(tmp_path):
 
 def test_worker_uses_standalone_python(monkeypatch, tmp_path):
     import sys
-    from microscopynodes.io.reader_process import ReaderProcess
+    from microscopynodes.streaming.reader_process import ReaderProcess
 
     python = tmp_path / "Scripts" / "python.exe"
     monkeypatch.setattr(sys, "executable", str(python))

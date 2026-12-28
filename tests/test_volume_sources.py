@@ -7,7 +7,7 @@ import pytest
 
 from microscopynodes.ui.file_selection import selected_dataset_model
 from microscopynodes.io.readers import get_loader, open_source_array
-from microscopynodes.io.multiscale import Level
+from microscopynodes.streaming.multiscale import Level
 
 
 def write_mrc(path, endian="<", mapping=(1, 2, 3), space_group=1):
@@ -172,8 +172,8 @@ def test_reject_unrelated_hdf5(tmp_path):
 @pytest.mark.parametrize("suffix", [".h5", ".ims"])
 def test_ram_worker_reads_hdf5_pyramid(tmp_path, suffix):
     from types import SimpleNamespace
-    from microscopynodes.io.multiscale import plan_view
-    from microscopynodes.io.reader_process import ReaderPool
+    from microscopynodes.streaming.multiscale import plan_view
+    from microscopynodes.streaming.reader_process import ReaderPool
 
     path = tmp_path / ("preview" + suffix)
     pixels = write_pyramid(path)
@@ -240,7 +240,7 @@ def test_load_error_can_be_copied_after_report():
 def test_translated_ims_fits_axes_and_slice_cube(tmp_path, storage):
     from mathutils import Vector
     from microscopynodes.blender_state import Dataset
-    from microscopynodes.blender_state.streams import stop_streams
+    from microscopynodes.streaming.handlers import stop_streams
     from microscopynodes.ui.preferences import addon_preferences
     from .utils import do_load, prep_load
 

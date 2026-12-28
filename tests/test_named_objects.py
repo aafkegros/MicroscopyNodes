@@ -4,7 +4,7 @@ import pytest
 from nodebpy import geometry as g
 
 import microscopynodes as micn
-from microscopynodes.blender_state import streams
+from microscopynodes.streaming import handlers
 from .test_dataset_state import sources
 
 
@@ -31,7 +31,7 @@ def test_named_volume_and_mesh(sources, storage):
     assert grid.node.inputs["Name"].default_value == "Signal"
     assert first.sources["DNA"].node == a.node and second.sources["DNA"].node == b.node
     if storage == "IN_RAM":
-        stream = streams.stream_for_holder(ds.holder.object)
+        stream = handlers.stream_for_holder(ds.holder.object)
         stream.sync_imports()
         assert {node for channel in stream.channels for node in channel.nodes} == {a.node, b.node}
     with ds.multichannel("Fluorescence") as same:
@@ -264,7 +264,7 @@ def test_named_object_example(example):
     assert objects["Annotations"].channels["Nucleus"].inputs["Threshold"].value == pytest.approx(.45)
     membrane = objects["Membrane"].channels["Signal"].import_node
     assert membrane.node == result["raw"].node
-    reader = streams.stream_for_holder(result["ds"].holder.object)
+    reader = handlers.stream_for_holder(result["ds"].holder.object)
     data = next(c.channel.data for c in reader.channels if membrane.node in c.nodes)
     assert data.source == membrane.path
     assert data.data.compute() == pytest.approx(result["membrane"] ** 2)

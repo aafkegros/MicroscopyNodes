@@ -27,7 +27,7 @@ from .scene import set_background_color, set_render_settings
 from .sources import binding_id, graph_key
 
 if TYPE_CHECKING:
-    from .in_memory import StreamingDataset
+    from ..streaming.dataset import StreamingDataset
 
 
 def _binding(node, source):
@@ -180,7 +180,7 @@ def node_request(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport], 
 def bind_pending_imports(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport]):
     """Prepare and bind explicit nodes in one data-only job, without recipes."""
     if not pending:
-        from .streams import reconcile_imports
+        from ..streaming.handlers import reconcile_imports
         reconcile_imports(dataset)
         return
     run_import(node_request(dataset, pending), dataset=dataset)
@@ -237,8 +237,8 @@ class ImportJob:
 
 def _prepare_ram(job, context, *, modal):
     """Stage incoming RAM grids together with bindings retained by this edit."""
-    from .in_memory import StreamingDataset, recover_channels
-    from .streams import stream_for_holder
+    from ..streaming.dataset import StreamingDataset, recover_channels
+    from ..streaming.handlers import stream_for_holder
 
     request, model = job.request, job.model
     if not any(ch.in_ram for ch in model.channels):
@@ -391,8 +391,8 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         raise ValueError("Missing data for the target import node")
     if job.stream is not None:
         # Fail before touching applied settings, binding IDs or packed samples.
-        from . import streams
-        streams._ensure_timer()
+        from ..streaming import handlers
+        handlers._ensure_timer()
     if request.update_settings:
         if request.overwrite_background_color:
             set_background_color(request.visualization)

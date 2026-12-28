@@ -9,8 +9,8 @@ import pytest
 import zarr
 
 import microscopynodes as micn
-from microscopynodes.blender_state import streams
-from microscopynodes.io.multiscale import BlockCache, Level, plan_view, read_plans
+from microscopynodes.streaming import handlers
+from microscopynodes.streaming.multiscale import BlockCache, Level, plan_view, read_plans
 from .test_ram_baseline import crop, image, start_probe, verify
 
 
@@ -19,14 +19,14 @@ def load_one(path, channel=0):
     model.channels = [model.channels[channel]]
     model.channels[0].viz.volume = True
     model.channels[0].viz.surface = model.channels[0].viz.labelmask = False
-    return streams.stream_for_holder(micn.Dataset(model).holder.object)
+    return handlers.stream_for_holder(micn.Dataset(model).holder.object)
 
 
 def request(stream, x):
     channel, = stream.channels
     channel.plan(crop(x), 0, stream.last_budget)
     channel.ready_at = 0
-    streams.pool.queue(stream, *stream._batch())
+    handlers.pool.queue(stream, *stream._batch())
     return channel
 
 
@@ -52,13 +52,13 @@ def test_cross_holder_one_transfer(image, channel, offset, tmp_path, monkeypatch
     reference = zarr.open_group(image, mode="r")
     for reader in (first, second):
         verify(reader, requested, reference)
-    assert not streams.pool.tickets
+    assert not handlers.pool.tickets
 
 
 @pytest.mark.parametrize("cancel", [True, False])
 def test_late_waiter_survives_owner_release(image, tmp_path, monkeypatch, cancel):
     first, second = load_one(image), load_one(image)
-    pool = streams.pool
+    pool = handlers.pool
     metrics, requested = start_probe(monkeypatch, tmp_path, [first, second])
     original = request(first, 0)
     requested[original] = (0, 0, 0)
@@ -85,7 +85,7 @@ def test_late_waiter_survives_owner_release(image, tmp_path, monkeypatch, cancel
 
 def test_failed_read_isolated_to_its_holder(image):
     first, second = load_one(image), load_one(image)
-    pool = streams.pool
+    pool = handlers.pool
     request(first, 0)
     channel = request(second, 8)
     # Simulate one stale source path in an otherwise valid worker transfer.
@@ -107,7 +107,7 @@ def test_reload_rechecks_chunk_revision(image):
     model = micn.DatasetModel.from_file(image, resolution=0)
     model.channels = model.channels[:1]
     ds.update(model)
-    updated = streams.stream_for_holder(reader.holder)
+    updated = handlers.stream_for_holder(reader.holder)
     assert updated.registration != reader.registration
     assert len(reader.holder.data.vertices) == before
     packed = np.empty(3 * before, dtype="f4")
@@ -159,6 +159,6 @@ def test_local_reads_share_only_same_backing_array(image):
     bpy.context.scene.frame_set(1)
     assert sorted(calls) == ["other", "shared"]
     for ds in datasets:
-        channel, = streams.stream_for_holder(ds.holder.object).channels
+        channel, = handlers.stream_for_holder(ds.holder.object).channels
         assert channel.key[0] == 1
         assert ds.holder.object.data.vertices[0].co.x == pytest.approx(64 / 63)

@@ -11,7 +11,8 @@ from cmap import Colormap
 from nodebpy import geometry as g
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline, streams
+from microscopynodes.blender_state import import_pipeline
+from microscopynodes.streaming import handlers
 from microscopynodes.ui.preferences import addon_preferences
 from .test_dataset_state import sources
 
@@ -180,7 +181,7 @@ def test_label_export_and_ram_rejection(sources):
     assert ds.holder.object["_MiN_cache_option"] == "TEMPORARY"
     assert ds.labelmask.exists and not ds.volume.exists and not ds.surface.exists
     assert ds.labelmask.sources["Objects"].node == ds.labelmask.channels["Objects"].import_node.node
-    assert streams.stream_for_holder(ds.holder.object) is None
+    assert handlers.stream_for_holder(ds.holder.object) is None
 
 
 def test_empty_label_frame_is_cached(sources, tmp_path):
@@ -204,7 +205,7 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     scene = bpy.context.scene
     scene.frame_set(0)
     reads = []
-    from microscopynodes.io import multiscale
+    from microscopynodes.streaming import multiscale
     read = multiscale.read_plans
 
     def track(batch):
@@ -216,7 +217,7 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     model = micn.DatasetModel.from_image(data, axes_order="tczyx", channel_names=["A", "B"])
     model.channels[0].viz.surface = True
     ds = micn.Dataset(model)
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     a, b = stream.channels
     assert len(a.nodes) == 2 and len(b.nodes) == 1
     assert reads == [(0, 0), (1, 0)]
@@ -237,7 +238,7 @@ def test_array_stream_uses_live_instances(sources, monkeypatch):
     with ds.volume() as volume:
         volume.node_tree.nodes.remove(extra)
     assert not a.key and b.key and stream.last_budget == 2 * initial
-    assert set(streams.pool.limits[stream.registration]) == {1}
+    assert set(handlers.pool.limits[stream.registration]) == {1}
     include.keyframe_insert(frame=1)
     include.value = True
     include.keyframe_insert(frame=0)
@@ -258,11 +259,11 @@ def test_array_lifetime_and_cross_object_reads(sources):
     ds.volume.object.hide_set(True)
     del ds, data, surface
     gc.collect()
-    streams._refresh_scene(bpy.context.scene)
+    handlers._refresh_scene(bpy.context.scene)
     assert ref() is not None
-    assert streams.stream_for_holder(holder).channels[0].visible
+    assert handlers.stream_for_holder(holder).channels[0].visible
     bpy.data.objects.remove(holder, do_unlink=True)
-    streams._refresh_scene(bpy.context.scene)
+    handlers._refresh_scene(bpy.context.scene)
     gc.collect()
     assert ref() is None
 
@@ -271,14 +272,14 @@ def test_array_cache_switch_and_cancellation(sources, tmp_path):
     model = micn.DatasetModel.from_image(np.ones((5, 6, 7), dtype="f4"))
     ds = micn.Dataset(model)
     holder = ds.holder.object
-    previous = streams.stream_for_holder(holder)
+    previous = handlers.stream_for_holder(holder)
     request = import_pipeline.build_request(model, holder=holder)
     job = import_pipeline.prepare_data(request, modal=True)
     job.close()
-    assert streams.stream_for_holder(holder) is previous
+    assert handlers.stream_for_holder(holder) is previous
     model = model.model_copy(update={"cache_option": "PATH", "cache_path": str(tmp_path)})
     ds.update(model, update_settings=False)
-    assert streams.stream_for_holder(holder) is None
+    assert handlers.stream_for_holder(holder) is None
     ch = next(iter(ds.volume.sources.values()))
     assert Path(ch.node.inputs["cache_dir"].default_value) == tmp_path
     assert ch.node.inputs["Source"].default_value == "VDB"
@@ -291,7 +292,7 @@ def test_array_examples(script, example):
 
 def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
     from mathutils import Matrix
-    from microscopynodes.blender_state import in_memory
+    from microscopynodes.streaming import viewport
 
     scene = bpy.context.scene
     scene.frame_set(0)
@@ -299,13 +300,13 @@ def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
     monkeypatch.setattr(prefs, "ram_view", "AUTO")
     monkeypatch.setattr(prefs, "ram_limit_mib", 1)
     projection = None
-    monkeypatch.setattr(in_memory, "_viewport_projection", lambda window: projection)
+    monkeypatch.setattr(viewport, "_viewport_projection", lambda window: projection)
     model = micn.DatasetModel.from_image(
         da.ones((2, 48, 48, 48), chunks=(1, 8, 8, 8), dtype="f4"), axes_order="tzyx",
     )
     model.dynamic_scale = True
     ds = micn.Dataset(model)
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     assert channel.view is None and channel.key
     assert channel.step == (2, 2, 2) and stream.last_budget == 1 << 20
@@ -313,21 +314,21 @@ def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
     # A viewport looking away culls the source and frees its allocation.
     away = Matrix.Translation((1e6, 0, 0))
     projection = away
-    streams._refresh_scene(scene)
+    handlers._refresh_scene(scene)
     assert channel.view is not None and channel.key == () and stream.last_budget == 0
 
     projection = None
-    streams._refresh_scene(scene)
+    handlers._refresh_scene(scene)
     assert channel.view is None and channel.key[0] == 0
     scene.frame_set(1)
     assert channel.key[0] == 1 and channel.step == (2, 2, 2)
 
     # Fixed resolution must still respect the same limit.
     next(iter(ds.volume.sources.values())).node.inputs["Scale Mode"].default_value = "Static Scale"
-    streams._refresh_scene(scene)
+    handlers._refresh_scene(scene)
     assert channel.key == () and "RAM Limit" in channel.error
     projection = away
-    streams._refresh_scene(scene)
+    handlers._refresh_scene(scene)
     assert channel.view is not None and channel.error is None and stream.last_budget == 0
     assert prefs.ram_view == "AUTO"
 
@@ -338,17 +339,17 @@ def test_dynamic_array_budget_and_undo_rebind(sources, monkeypatch):
     model = micn.DatasetModel.from_image(da.ones((48, 48, 48), chunks=8, dtype="f4"))
     model.dynamic_scale = True
     ds = micn.Dataset(model)
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     assert channel.key and channel.step == (2, 2, 2)
     node = next(iter(ds.volume.sources.values())).node
     node.inputs["Scale Mode"].default_value = "Static Scale"
-    streams._refresh_scene(scene)
+    handlers._refresh_scene(scene)
     assert not channel.key and "RAM Limit" in channel.error
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 8)
-    streams._history_changed()
-    streams._refresh_scene(scene)
-    assert streams.stream_for_holder(ds.holder.object) is stream
+    handlers._history_changed()
+    handlers._refresh_scene(scene)
+    assert handlers.stream_for_holder(ds.holder.object) is stream
     assert channel.key and channel.step == (1, 1, 1)
 
 
@@ -390,7 +391,7 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
     np.testing.assert_allclose(first_voxel(), original, atol=1e-5)
     np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[0], [-1.5, -2.5, -4.5])
     np.testing.assert_allclose(ds.holder.dataset_intermediate_bbox[1], [5.5, 9, 10.5])
-    stream = streams.stream_for_holder(holder)
+    stream = handlers.stream_for_holder(holder)
     assert stream.frame_end == 2
     scene.frame_set(2)
     assert [ch.key[0] for ch in stream.channels] == [0, 2]
@@ -438,7 +439,7 @@ def test_excluded_inline_array_defers_first_read(sources):
     with ds.volume() as volume:
         raw = volume.import_grid(data)
         raw.node.inputs["Include"].default_value = False
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     assert not reads and stream.last_budget == 0
     with ds.volume():
         raw.node.inputs["Include"].default_value = True
@@ -457,5 +458,5 @@ def test_interrupted_custom_edit_releases_array(sources):
     gc.collect()
     assert ref() is None
     assert micn.Dataset.from_holder(ds.holder.object).volume.sources["Unfinished"].node.get("_MiN_unloaded")
-    assert streams.stream_for_holder(ds.holder.object) is None
+    assert handlers.stream_for_holder(ds.holder.object) is None
     assert "_MiN_dataset_intermediate_bbox" not in ds.holder.object

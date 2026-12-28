@@ -8,7 +8,8 @@ import pytest
 import tifffile
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline, node_updates, streams
+from microscopynodes.blender_state import import_pipeline, node_updates
+from microscopynodes.streaming import handlers
 from microscopynodes.nodes.geometry.import_node import _channels, _scales
 from .test_dataset_state import sources
 from .test_file_api import source
@@ -32,7 +33,7 @@ def test_scale_and_location(source, tmp_path):
     entry.shader.opacity = .37
     include = n.inputs["Include"].links[0].from_socket
     n.resolution = "1"
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     stream.prepare_view()
     assert stream.channels[0].mode == "Multiscale"
     assert n.inputs["scale"].default_value == 0
@@ -45,7 +46,7 @@ def test_scale_and_location(source, tmp_path):
     apply(n)
     assert n.applied_settings == n.requested_settings
     assert n.inputs["Source"].default_value == "VDB"
-    assert streams.stream_for_holder(ds.holder.object) is None
+    assert handlers.stream_for_holder(ds.holder.object) is None
     original = n.inputs["dataset_hash"].default_value
     apply(n, reload=True)
     assert n.inputs["dataset_hash"].default_value != original
@@ -97,7 +98,7 @@ def test_cancel_and_invalid_edits(sources, tmp_path, monkeypatch):
     entry, = ds.volume.channels.values()
     n = entry.import_node.node
     original = n.applied_settings
-    previous = streams.stream_for_holder(ds.holder.object)
+    previous = handlers.stream_for_holder(ds.holder.object)
     n.cache_option = "PATH"
     with pytest.raises(ValueError, match="fixed level"):
         node_updates.settings_request(n)
@@ -120,7 +121,7 @@ def test_cancel_and_invalid_edits(sources, tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         node_updates.refresh_choices(n)
     assert n.applied_settings == original and entry.import_node.node == n
-    assert streams.stream_for_holder(ds.holder.object) is previous
+    assert handlers.stream_for_holder(ds.holder.object) is previous
 
 
 def test_storage_change_preserves_sibling(sources, tmp_path):
@@ -130,16 +131,16 @@ def test_storage_change_preserves_sibling(sources, tmp_path):
         b = obj.import_grid(sources[1], name="B").node
     a.cache_option = "TEMPORARY"
     a.resolution = "0"
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     apply(a)
     assert a.applied_settings.cache_option == "TEMPORARY"
-    assert streams.stream_for_holder(ds.holder.object) is stream
+    assert handlers.stream_for_holder(ds.holder.object) is stream
     assert {node for c in stream.channels for node in c.nodes} == {b}
     bpy.context.scene.frame_set(1)
     assert stream.channels[0].key[0] == 1
     a.cache_option = "IN_RAM"
     apply(a)
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     assert {node for c in stream.channels for node in c.nodes} == {a, b}
 
 

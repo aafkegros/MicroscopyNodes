@@ -7,7 +7,8 @@ import pytest
 import tifffile
 
 import microscopynodes as min
-from microscopynodes.blender_state import Dataset, streams
+from microscopynodes.blender_state import Dataset
+from microscopynodes.streaming import handlers
 from microscopynodes.ui.preferences import addon_preferences
 
 
@@ -24,7 +25,7 @@ def sources(tmp_path):
     try:
         yield paths
     finally:
-        streams.stop_streams()
+        handlers.stop_streams()
         prefs.ram_view = old
 
 
@@ -170,11 +171,11 @@ def test_ram_progress_and_errors_per_source(sources, monkeypatch):
     ds = mixed(sources, "IN_RAM")
     scene = bpy.context.scene
     scene.MiN_reload = ds.holder.object
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     monkeypatch.setattr(stream, "refresh", lambda **kwargs: None)
     for channel, path in zip(stream.channels, sources):
         channel.error = "Missing sample"
-    streams._refresh_scene(scene)
+    handlers._refresh_scene(scene)
     assert scene.MiN_progress_str.splitlines() == [
         "RAM error: DNA.tif · Missing sample", "Signal.tif · Missing sample"]
     assert len(scene.MiN_ram_status.splitlines()) == 2
@@ -238,7 +239,7 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
     assert set(ds.volume.sources) == {"DNA", "Edited", "X", "Y"}
     assert not attached.volume.channels["Signal"].included
     if storage == "IN_RAM":
-        stream, = streams._streams
+        stream, = handlers._streams
         assert [c.enabled for c in stream.channels] == [True, False, True, True]
     ds.volume.node_tree.nodes.remove(node)
     assert "Edited" not in live
@@ -284,21 +285,21 @@ def test_live_sources_include_pending_imports(sources, monkeypatch):
         unused = volume.import_grid(sources[1], name="Unused")
         volume.node_tree.nodes.remove(unused.node)
     assert list(ds.volume.sources) == ["DNA"]
-    assert len(streams.stream_for_holder(ds.holder.object).channels) == 1
-    monkeypatch.setattr(streams, "stream_for_holder", lambda *_: pytest.fail("Reading stream registry"))
+    assert len(handlers.stream_for_holder(ds.holder.object).channels) == 1
+    monkeypatch.setattr(handlers, "stream_for_holder", lambda *_: pytest.fail("Reading stream registry"))
     assert attached.volume.sources["DNA"].path == str(sources[0])
     assert live["DNA"].channel_index == 0
 
 
 def test_append_recovers_stopped_ram_reader(sources):
     ds = min.Dataset(sources[0])
-    streams.stop_streams()
+    handlers.stop_streams()
     attached = min.Dataset.from_holder(ds.holder.object)
     before = list(attached.volume.sources)
     with attached.volume() as volume:
         min.recipes.volume(volume, sources[1], name="Extra")
     assert list(ds.volume.sources) == before + ["Extra"]
-    assert len(streams.stream_for_holder(ds.holder.object).channels) == 2
+    assert len(handlers.stream_for_holder(ds.holder.object).channels) == 2
 
 
 def test_duplicate_sources_and_custom_outputs(sources):

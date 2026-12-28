@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import microscopynodes as micn
-from microscopynodes.blender_state import streams
+from microscopynodes.streaming import handlers
 from microscopynodes.nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume
 from .test_dataset_state import sources
 
@@ -56,7 +56,7 @@ def test_independent_replacement(sources, storage):
     assert not target.inputs["Normalized"].default_value
     np.testing.assert_allclose(matrix(sibling.import_node.node), before)
     if storage == "IN_RAM":
-        stream = streams.stream_for_holder(holder)
+        stream = handlers.stream_for_holder(holder)
         assert len(stream.channels) == 2
         assert target.inputs["Vertex Offset"].default_value != sibling.import_node.node.inputs["Vertex Offset"].default_value
     imported.update_affine(np.diag([2., 2., 2., 1.]))
@@ -81,7 +81,7 @@ def test_scripted_node(sources):
     assert not a.included
     assert updated is imported and updated.node == old.node and len(vol.sources) == 1
     assert a.import_node.node == b.import_node.node == updated.node
-    assert len(streams.stream_for_holder(ds.holder.object).channels) == 1
+    assert len(handlers.stream_for_holder(ds.holder.object).channels) == 1
     imported.update_affine(np.diag([3., 1., 1., 1.]))
     assert matrix(imported.node)[0, 0] == 3
     assert list(vol.channels) == ["A", "B"]
@@ -89,12 +89,12 @@ def test_scripted_node(sources):
 
 def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     from mathutils import Matrix
-    from microscopynodes.blender_state import in_memory
+    from microscopynodes.streaming import viewport
     from microscopynodes.ui.preferences import addon_preferences
 
     ds = shared(sources, "IN_RAM")
     holder = ds.holder.object
-    stream = streams.stream_for_holder(holder)
+    stream = handlers.stream_for_holder(holder)
     imported = ds.surface.channels["DNA"].import_node
     target = imported.node
     original = matrix(target)
@@ -102,13 +102,13 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     moved = original.copy()
     moved[0, 3] += 1000
     with monkeypatch.context() as patch:
-        patch.setattr(streams.pool, "read_sync", lambda *_: pytest.fail("Unexpected data read"))
+        patch.setattr(handlers.pool, "read_sync", lambda *_: pytest.fail("Unexpected data read"))
         imported.update_affine(moved)
-    assert streams.stream_for_holder(holder) is stream
+    assert handlers.stream_for_holder(holder) is stream
     projection = Matrix.Scale(.1, 4) @ holder.matrix_world.inverted()
     monkeypatch.setattr(addon_preferences(), "ram_view", "AUTO")
-    monkeypatch.setattr(in_memory, "_viewport_projection", lambda *_: projection)
-    streams._refresh_scene(bpy.context.scene)
+    monkeypatch.setattr(viewport, "_viewport_projection", lambda *_: projection)
+    handlers._refresh_scene(bpy.context.scene)
     assert any(c.visible for c in stream.channels)
     assert not next(c for c in stream.channels if target in c.nodes).visible
     imported.update_affine(original)
@@ -117,10 +117,10 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     # A new staging stream must respect calibration edited on retained sources.
     imported.update_affine(moved)
     with monkeypatch.context() as patch:
-        patch.setattr(streams.pool, "read_sync", lambda *_: pytest.fail("Reread a culled file"))
+        patch.setattr(handlers.pool, "read_sync", lambda *_: pytest.fail("Reread a culled file"))
         with ds.volume() as volume:
             micn.recipes.volume(volume, np.ones((4, 4, 4)), name="Second")
-    retained = next(c for c in streams.stream_for_holder(holder).channels if target in c.nodes)
+    retained = next(c for c in handlers.stream_for_holder(holder).channels if target in c.nodes)
     assert not retained.visible and not retained.key
 
 
@@ -128,7 +128,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
     from microscopynodes.blender_state import import_pipeline
 
     ds = shared(sources, "IN_RAM")
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     imported = ds.volume.channels["DNA"].import_node
     target = imported.node
     before = matrix(target)
@@ -144,7 +144,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
     with pytest.raises(RuntimeError, match="Read failed"):
         imported.update_source(micn.SourceModel.from_file(sources[1]))
     assert ds.volume.channels["DNA"].import_node.path == ds.surface.channels["DNA"].import_node.path
-    assert streams.stream_for_holder(ds.holder.object) is stream
+    assert handlers.stream_for_holder(ds.holder.object) is stream
     target.inputs["Affine XX"].keyframe_insert("default_value", frame=1)
     with pytest.raises(ValueError, match="animated"):
         imported.update_affine(np.diag([2, 1, 1, 1]))
@@ -209,7 +209,7 @@ def test_same_file_independent_calibration(sources):
     bpy.context.view_layer.update()
     np.testing.assert_allclose(np.asarray(holder.matrix_world) @ matrix(sibling), before, atol=1e-6)
     assert len(ds.volume.sources) == len(ds.surface.sources) == 1
-    assert len(streams.stream_for_holder(ds.holder.object).channels) == 2
+    assert len(handlers.stream_for_holder(ds.holder.object).channels) == 2
     other = micn.Dataset()
     with other.volume() as volume:
         volume.import_grid(sources[0], name="Other")

@@ -7,7 +7,7 @@ import pytest
 import tifffile
 
 import microscopynodes as micn
-from microscopynodes.blender_state import streams
+from microscopynodes.streaming import handlers
 from .test_dataset_state import sources
 
 
@@ -144,7 +144,7 @@ def test_inline_sources(sources, storage):
     assert ds.volume.sources["Filtered"].channel_index == 0
     assert ds.volume.sources["Raw"].path == str(sources[0])
     if storage == "IN_RAM":
-        stream = streams.stream_for_holder(ds.holder.object)
+        stream = handlers.stream_for_holder(ds.holder.object)
         assert len(stream.channels) == 2
         packed = db.named_attribute(ds.holder.object, "position").ravel()
         np.testing.assert_allclose(packed[:image.size], image.ravel() / image.max())
@@ -192,7 +192,7 @@ def test_separate_source_and_channel_names_and_palette(sources):
     assert added.node == ds.volume.sources["Raw"].node
     assert ds.surface.channels["DNA"].import_node.path == ds.volume.channels["DNA"].import_node.path == added.path
     assert not ds.volume.channels["DNA"].shader.emission
-    reader, other = streams.stream_for_holder(ds.holder.object).channels
+    reader, other = handlers.stream_for_holder(ds.holder.object).channels
     assert reader is not other
     assert not hasattr(reader.channel, "viz")
     assert set(reader.channel.products) == {"grid"}
@@ -245,7 +245,7 @@ def test_mixed_import_resolutions(sources, dynamic_scale):
             volume.add_channel(node.node.label, grid=node.o.grid)
 
     def verify():
-        reader = streams.stream_for_holder(ds.holder.object)
+        reader = handlers.stream_for_holder(ds.holder.object)
         for node, mode, level in [(fixed, "Static Scale", 1), (adaptive, "Multiscale", 0),
                                   (auto, "Multiscale", 1)]:
             channel, = [c for c in reader.channels if node.node in c.nodes]

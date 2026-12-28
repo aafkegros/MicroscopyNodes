@@ -3,7 +3,6 @@ from copy import copy
 import time
 
 import bpy
-import databpy as db
 import numpy as np
 from mathutils import Matrix
 
@@ -16,51 +15,23 @@ from ..handle_blender_structs.keyframe_handling import (
 )
 from ..handle_blender_structs.node_handling import get_min_gn
 from ..handle_blender_structs.units import unit_label_from_value
-from ..io.multiscale import (
+from .multiscale import (
     Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
-from ..io.cache.volume import NR_HIST_BINS, HISTOGRAM_SAMPLE_SIZE, normalize_volume, ram_import, volume_metadata
+from ..io.cache.artifacts import ChannelImportModel
+from ..io.histogram import HISTOGRAM_SAMPLE_SIZE, NR_HIST_BINS, normalize_volume, volume_metadata
 from ..ui.preferences import addon_preferences
-from . import streams
-from .ram_requests import GridRequest, collect
+from . import handlers
+from .packing import pack_samples
+from .grid_requests import GridRequest, collect
+from .viewport import scene_view
 
 
-def _camera_projection(scene, depsgraph):
-    """Map world coordinates to the evaluated camera clip space."""
-    if scene.camera is None:
-        raise ValueError("Camera culling needs an active scene camera")
-    cam = scene.camera.evaluated_get(depsgraph)
-    if cam.data.type not in {"PERSP", "ORTHO"}:
-        raise ValueError("Use a perspective or orthographic camera for culling")
-    render = scene.render
-    projection = cam.calc_matrix_camera(
-        depsgraph, x=render.resolution_x, y=render.resolution_y,
-        scale_x=render.pixel_aspect_x, scale_y=render.pixel_aspect_y,
-    )
-    return projection @ cam.matrix_world.normalized().inverted()
-
-
-def _viewport_projection(window):
-    """Use the largest 3D View in this window, even when called from a Text Editor."""
-    if bpy.app.background or window is None or window.screen is None:
-        return None
-    areas = [a for a in window.screen.areas if a.type == "VIEW_3D"]
-    if not areas:
-        return None
-    area = max(areas, key=lambda a: a.width * a.height)
-    space = area.spaces.active
-    views = space.region_quadviews or [space.region_3d]
-    view = views[-1]  # The navigable perspective pane in quad view.
-    return view.perspective_matrix if view else None
-
-
-def scene_view(scene, window, render_graph=None):
-    """Evaluate one world projection for the scene. None means full viewport extent."""
-    deps = render_graph if render_graph is not None else bpy.context.evaluated_depsgraph_get()
-    culling = addon_preferences().ram_view
-    if culling == "CAMERA" or (culling == "AUTO" and render_graph is not None):
-        return deps, _camera_projection(scene, deps)
-    return deps, _viewport_projection(window) if culling == "AUTO" else None
+def ram_import(data, mode, metadata):
+    return ChannelImportModel(constructors=[{
+        "Source": "In RAM", "Scale Mode": mode, "scale": data.dataset_resolution,
+        "channel_ix": data.ix, "original_path": data.source,
+    }], metadata=metadata)
 
 
 def _scale_label(data, level):
@@ -247,80 +218,11 @@ class ChannelStream:
         self.metadata_dirty = False
 
 
-def _saved_range(node):
-    size = int(np.prod([node.inputs["Size " + axis].default_value for axis in "XYZ"]))
-    return node.inputs["Vertex Offset"].default_value, size
-
-
-def compact_saved(dataset):
-    """Release unused ranges on a suspended holder without reopening any sources."""
-    holder = dataset.holder.object
-    if not holder.get(Holder.PACKED):
-        return
-    nodes = list(dataset._ram_imports())
-    if not nodes:
-        dataset.holder.enable_packed_volume_data(False)
-    else:
-        used = {_saved_range(node) for node in nodes}
-        if sum((size + 2) // 3 for _, size in used) < len(holder.data.vertices):
-            _pack_samples(holder, (), nodes)
-
-
-def _pack_samples(holder, channels, offline):
-    """Reuse unchanged samples from the mesh. Publish offsets only after the write succeeds."""
-    previous = None
-    ranges = []
-    candidates = {}
-
-    def saved(offset, size, label):
-        nonlocal previous
-        if previous is None:
-            previous = db.named_attribute(holder, "position").reshape(-1)
-        start = offset * 3
-        if start < 0 or start + size > previous.size:
-            raise ValueError(f"Invalid saved RAM range for {label!r}")
-        return previous[start:start + size]
-
-    def assign(key, values):
-        # Independent reads can have the same request key but different final bytes.
-        matches = candidates.setdefault(key, [])
-        for i in matches:
-            other = ranges[i]
-            if (values.ctypes.data == other.ctypes.data
-                    or memoryview(values).cast("B") == memoryview(other).cast("B")):
-                return i
-        matches.append(len(ranges))
-        ranges.append(values)
-        return len(ranges) - 1
-
-    live = []
-    for channel in channels:
-        data = channel.channel.data
-        source = id(channel.static_level.array) if data.is_anonymous else data.source
-        key = (source, data.ix, channel.key, channel.shape, channel.scale)
-        values = channel.values
-        if values is None:
-            values = saved(channel.vertex_offset, int(np.prod(channel.shape)), channel.channel.name)
-        live.append(assign(key, values))
-
-    frozen = []
-    for node in offline:
-        offset, size = _saved_range(node)
-        index = assign((offset, size), saved(offset, size, node.label))
-        frozen.append((node.inputs["Vertex Offset"], index))
-
-    offsets = Holder.pack_volume_data(holder, ranges)
-    for channel, index in zip(channels, live):
-        channel.vertex_offset = offsets[index]
-    for socket, index in frozen:
-        socket.default_value = offsets[index]
-
-
 def recover_channels(nodes, previous, *, retry=False):
     """Retain live deliveries and reopen each other applied RAM binding independently."""
     from ..importing.preparation import SourceImport
     from ..models import SourceModel
-    from .sources import binding_id, graph_key
+    from ..blender_state.sources import binding_id, graph_key
 
     bindings = {binding_id(node): node for node in nodes}
     channels = []
@@ -362,9 +264,9 @@ class StreamingDataset:
         self._recipes = ()
         self.slice_cube = None
         self.dataset_origin = model.dataset_origin_world if origin is None else origin
-        self.registration = next(streams.registrations)
+        self.registration = next(handlers.registrations)
         self.unavailable = {}
-        self.reader = streams.pool.reader
+        self.reader = handlers.pool.reader
         self.retrying_read = False
         self.last_budget = None
         self.resident_per_view = 0
@@ -400,7 +302,7 @@ class StreamingDataset:
         self._recipes = recipes
         if holder is None or (append and Holder.DATASET_INPUT_SCALE not in holder):
             self.holder = None
-            from .scene import Scene
+            from ..blender_state.scene import Scene
             scene = Scene(self.scene)
             scene._resolve_auto_import_scale(model)
             scale, offset = scene.scene_model.import_placement(
@@ -410,12 +312,12 @@ class StreamingDataset:
         return self.refresh(interactive=interactive)
 
     def cancel_load(self):
-        streams.pool.release(self)
-        if streams.pool.limits:
+        handlers.pool.release(self)
+        if handlers.pool.limits:
             # Drop any partial cache for this unregistered stream.
-            self.reader.configure(streams.pool.limits)
+            self.reader.configure(handlers.pool.limits)
         else:
-            streams.pool.close()
+            handlers.pool.close()
 
     def attach(self, dataset, *, resume=False):
         self._staging_holder = None
@@ -430,7 +332,7 @@ class StreamingDataset:
         if not resume:
             for channel in self.channels:
                 channel.apply_inputs()
-        streams.register(self)
+        handlers.register(self)
         self.holder["_MiN_stream_id"] = self.registration
 
     def _bind_nodes(self, dataset):
@@ -515,7 +417,7 @@ class StreamingDataset:
         """Reject a late result if Blender changed since these requests were planned."""
         if self.scene_uid is None:
             return True
-        if self.needs_rebind or streams.stream_for_holder(self.holder) is not self:
+        if self.needs_rebind or handlers.stream_for_holder(self.holder) is not self:
             return False
         current = self._snapshot(render_graph, projection)
         expected = {(c.binding, r.instance, r.demand) for c in self.channels for r in c.requests}
@@ -523,7 +425,7 @@ class StreamingDataset:
 
     def rebind(self):
         """Undo can replace every RNA reference, including the import nodes."""
-        from .dataset import Dataset
+        from ..blender_state.dataset import Dataset
 
         scene = next((s for s in bpy.data.scenes if s.session_uid == self.scene_uid), None)
         if scene is None:
@@ -545,8 +447,8 @@ class StreamingDataset:
         return True
 
     def offline_nodes(self):
-        from .dataset import Dataset
-        from .sources import binding_id
+        from ..blender_state.dataset import Dataset
+        from ..blender_state.sources import binding_id
         for node in Dataset._from_scene(self.scene, self.holder)._ram_imports():
             if binding_id(node) in self.unavailable:
                 yield node
@@ -554,7 +456,7 @@ class StreamingDataset:
     def store_volume_data(self):
         if not self.repack and not any(channel.values is not None for channel in self.channels):
             return
-        _pack_samples(self.holder, self.channels, self.offline_nodes() if self.unavailable else ())
+        pack_samples(self.holder, self.channels, self.offline_nodes() if self.unavailable else ())
         self.repack = False
         if REQUESTED_FRAME in self.holder:
             _, frame = holder_frame_socket(self.holder)
@@ -571,7 +473,7 @@ class StreamingDataset:
 
     def refine_histogram(self):
         # Run at lower priority than visible reads. No network access or ramp edits.
-        pool = streams.pool
+        pool = handlers.pool
         channel = next((c for c in self.channels if c.refine is not None), None)
         if pool.owner is self and self.reader.active is not channel:
             pool.release(self)  # The consumer of a running histogram disappeared.
@@ -596,7 +498,7 @@ class StreamingDataset:
         ch = channel.channel
         ch.products["grid"].metadata = meta
         from ..blender_objects import recipes
-        from .dataset import Dataset
+        from ..blender_state.dataset import Dataset
         for obj in Dataset._from_scene(self.scene, self.holder).objects.values():
             recipes.refresh_histogram(obj, ch, channel.nodes)
 
@@ -630,7 +532,7 @@ class StreamingDataset:
             if plan is None:
                 values = None
             elif stream.channel.data.is_anonymous:
-                values = streams.pool.local_result(self, stream, plan)
+                values = handlers.pool.local_result(self, stream, plan)
             else:
                 values = next(volumes)
             staged.append((group, key, plan, values))
@@ -650,7 +552,7 @@ class StreamingDataset:
         return True
 
     def loading_status(self):
-        scale = streams._loaded_scale(self.channels)
+        scale = handlers._loaded_scale(self.channels)
         for channel in self.channels:
             if channel.pending and channel.pending[0] and "t" in channel.channel.data.axes_order:
                 requested = channel.pending[0][0]
@@ -659,7 +561,7 @@ class StreamingDataset:
 
     def _read_now(self, render_graph, projection):
         """Renders and background imports must finish before Blender continues."""
-        pool = streams.pool
+        pool = handlers.pool
         batch, reads = self._batch()
         pool.queue(self, batch, reads)
         try:
@@ -673,7 +575,7 @@ class StreamingDataset:
         packed = len(self.holder.data.vertices) * 12 if self.holder is not None else 0
         # A deferred histogram can retain the same array as a staged result.
         arrays: dict[int, int] = {}
-        ticket = streams.pool.tickets.get(self)
+        ticket = handlers.pool.tickets.get(self)
         if ticket:
             arrays.update((id(a), a.nbytes) for a in ticket.local.values())
             if isinstance(ticket.result, list):
@@ -691,7 +593,7 @@ class StreamingDataset:
         if budget is None:
             projection = scene_view(self.scene, self.window, render_graph)
             self.prepare_view(render_graph, projection=projection)
-            budget = streams.budget_for(self)
+            budget = handlers.budget_for(self)
         self.last_budget = budget
         for channel in self.channels:
             previous_view = channel.last_view
@@ -720,7 +622,7 @@ class StreamingDataset:
         return True
 
     def _poll_reads(self, render_graph, projection):
-        pool = streams.pool
+        pool = handlers.pool
         pool.tick()
         batch, reads = self._batch()
         pool.queue(self, batch, reads)
@@ -770,7 +672,7 @@ class StreamingDataset:
         """Determine visibility before dividing RAM or choosing a resolution."""
         self.sync_imports(render_graph, projection=projection)
         if self.unavailable and self.holder_uid is not None:
-            from .sources import binding_id
+            from ..blender_state.sources import binding_id
             live = {binding_id(node) for node in self.offline_nodes()}
             if live != self.unavailable.keys():
                 self.unavailable = {key: self.unavailable[key] for key in live}

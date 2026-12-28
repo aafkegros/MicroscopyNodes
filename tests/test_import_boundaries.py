@@ -58,8 +58,8 @@ def test_configuration_models_are_independent_of_preparation():
 
 def test_data_modules_do_not_import_blender_or_the_gui():
     modules = {
-        "io.arrays", "io.metadata", "io.rescaling", "io.readers",
-        "io.cache.artifacts", "io.multiscale", "io.reader_worker", "io.reader_process",
+        "io.arrays", "io.histogram", "io.metadata", "io.rescaling", "io.readers",
+        "io.cache.artifacts", "streaming.multiscale", "streaming.reader_worker", "streaming.reader_process",
     }
     forbidden = {"bpy", "bmesh", "nodebpy", "databpy", ".ui", ".nodes", ".blender_state", ".blender_objects"}
     edges = list(imports())

@@ -8,8 +8,8 @@ import zarr
 
 from microscopynodes.io.readers import get_loader
 from microscopynodes.io.readers.chunks import MAX_BLOCK_BYTES, TARGET_BLOCKS, read_chunks
-from microscopynodes.io.multiscale import Frustum, Level, plan_view
-from microscopynodes.io.reader_process import ReaderPool
+from microscopynodes.streaming.multiscale import Frustum, Level, plan_view
+from microscopynodes.streaming.reader_process import ReaderPool
 
 
 def test_read_limits():

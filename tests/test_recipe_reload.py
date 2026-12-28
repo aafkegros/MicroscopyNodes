@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import microscopynodes as micn
-from microscopynodes.blender_state import streams
+from microscopynodes.streaming import handlers
 from .test_dataset_state import sources
 
 
@@ -39,7 +39,7 @@ def test_script_before_and_after_recipe(sources, storage):
     np.testing.assert_array_equal(first.affine, np.diag([2., 1., 1., 1.]))
     if storage == "IN_RAM":
         bpy.context.scene.frame_set(1)
-        reader = streams.stream_for_holder(ds.holder.object)
+        reader = handlers.stream_for_holder(ds.holder.object)
         assert len(reader.channels) == 3
         assert {n for c in reader.channels for n in c.nodes} == {recipe.node, first.node}
         assert all(c.key[0] == 1 for c in reader.channels if c.enabled)
@@ -79,13 +79,13 @@ def test_reload_preserves_independent_ram_file(sources, destination, tmp_path):
         bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
         bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
         ds = micn.Dataset.from_holder(bpy.data.objects[holder])
-        assert streams.stream_for_holder(ds.holder.object) is None
+        assert handlers.stream_for_holder(ds.holder.object) is None
     ds.update(micn.DatasetModel.from_file(sources[0], cache_option=destination, cache_path=tmp_path))
     output = ds.objects["Custom"].channels["Output"]
     current = output.import_node
     assert current.path == str(sources[1]) and output.included
     np.testing.assert_array_equal(current.affine, np.diag([3., 1., 1., 1.]))
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     assert current.node.inputs["Source"].default_value == "In RAM"
     assert any(current.node in c.nodes and c.key for c in reader.channels)
     recipe, = ds.volume.sources.values()
@@ -102,13 +102,13 @@ def test_matching_scripted_inputs_share_recipe_budget(sources, monkeypatch):
         a = first.import_grid(source, resolution=0)
     with ds.multichannel("B") as second:
         b = second.import_grid(sources[0], resolution=0)
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     assert a.node != b.node
     assert reader.last_budget == 8 << 20
-    assert sum(streams.pool.limits[reader.registration].values()) == 2 << 20
+    assert sum(handlers.pool.limits[reader.registration].values()) == 2 << 20
     assert a.node.inputs["Vertex Offset"].default_value == b.node.inputs["Vertex Offset"].default_value
     b.node.inputs["Scale Mode"].default_value = "Multiscale"
-    streams._refresh_scene(bpy.context.scene)
+    handlers._refresh_scene(bpy.context.scene)
     assert reader.last_budget == 4 << 20
     assert a.node.inputs["Scale Mode"].default_value == "Static Scale"
 
@@ -124,10 +124,10 @@ def test_reload_cannot_overwrite_a_new_binding(sources):
     job = import_pipeline.prepare_data(import_pipeline.build_request(model, holder=holder))
     try:
         extra.update_source(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Changed"))
-        live = streams.stream_for_holder(holder)
+        live = handlers.stream_for_holder(holder)
         with pytest.raises(ValueError, match="changed during preparation"):
             import_pipeline.apply_import(job)
-        assert streams.stream_for_holder(holder) is live
+        assert handlers.stream_for_holder(holder) is live
         assert extra.path.startswith("array://")
     finally:
         job.close()
@@ -155,7 +155,7 @@ def test_reload_requires_live_bundle_association(sources, monkeypatch):
     ds = micn.Dataset(model)
     node = next(iter(ds.volume.sources.values())).node
     bundle = ds.volume.node_tree.nodes["Channel Bundle"]
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     stream = next(c for c in reader.channels if node in c.nodes)
     updates = []
     monkeypatch.setattr(recipes, "update_histogram", lambda *args: updates.append(args))
@@ -237,7 +237,7 @@ def test_duplicate_recipe_reload_and_replacement(sources, tmp_path, storage):
     assert copied.path == str(sources[1])
     assert channel.import_node.path == sibling.import_node.path == str(sources[0])
     if storage == "IN_RAM":
-        reader = streams.stream_for_holder(ds.holder.object)
+        reader = handlers.stream_for_holder(ds.holder.object)
         assert any(c.nodes == [duplicate] and c.channel.data.source == str(sources[1]) for c in reader.channels)
     ds.update(model, update_data=False)
     assert duplicate["_MiN_binding_id"] == other and duplicate.label == "Copy"
@@ -267,8 +267,8 @@ def test_binding_history_and_restart(sources, tmp_path):
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     assert current() == (second, str(sources[1]))
-    streams.restart_reader()
-    reader = streams.stream_for_holder(bpy.data.objects[holder])
+    handlers.restart_reader()
+    reader = handlers.stream_for_holder(bpy.data.objects[holder])
     active, = reader.channels
     assert active.channel.binding_id == second
     assert active.channel.data.source == str(sources[1])
@@ -288,8 +288,8 @@ def test_copy_recovers_independently_after_reopen(sources, tmp_path):
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     ds = micn.Dataset.from_holder(bpy.data.objects[holder])
     offline = sources[1].rename(tmp_path / "offline.tif")
-    streams.restart_reader()
-    reader = streams.stream_for_holder(ds.holder.object)
+    handlers.restart_reader()
+    reader = handlers.stream_for_holder(ds.holder.object)
     assert set(reader.unavailable) == {offline_id}
     bpy.context.scene.frame_set(1)
     active, = reader.channels
@@ -297,8 +297,8 @@ def test_copy_recovers_independently_after_reopen(sources, tmp_path):
     assert active.nodes == [original_output.import_node.node] and active.key[0] == 1
     assert "offline" in ds.volume.sources["Offline"].node.import_error
     offline.rename(sources[1])
-    streams.restart_reader()
-    reader = streams.stream_for_holder(ds.holder.object)
+    handlers.restart_reader()
+    reader = handlers.stream_for_holder(ds.holder.object)
     assert not reader.unavailable and len(reader.channels) == 2
     assert {c.channel.data.source for c in reader.channels} == set(map(str, sources))
     ds.volume.node_tree.nodes.remove(ds.volume.sources["Offline"].node)

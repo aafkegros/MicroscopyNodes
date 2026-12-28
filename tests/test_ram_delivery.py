@@ -10,7 +10,7 @@ import pytest
 import zarr
 
 import microscopynodes as micn
-from microscopynodes.blender_state import streams, in_memory
+from microscopynodes.streaming import handlers, viewport
 from microscopynodes.nodes.geometry import affine
 from microscopynodes.ui.preferences import addon_preferences
 from .test_ram_baseline import image, crop, verify
@@ -23,12 +23,12 @@ def paired_view(image, monkeypatch):
     ds = micn.Dataset(model)
     volume = next(iter(ds.volume.sources.values()))
     surface = next(iter(ds.surface.sources.values()))
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     bpy.context.view_layer.update()
     world = ds.volume.object.matrix_world @ Matrix(affine.read(volume.node))
     projection = Matrix(crop(0).clip) @ world.inverted()
     monkeypatch.setattr(addon_preferences(), "ram_view", "AUTO")
-    monkeypatch.setattr(in_memory, "_viewport_projection", lambda _: projection)
+    monkeypatch.setattr(viewport, "_viewport_projection", lambda _: projection)
     return ds, reader, volume, surface
 
 
@@ -41,13 +41,13 @@ def test_move_one_instance_and_rejoin(image, monkeypatch):
     shifted = original.copy()
     shifted[:3, 3] -= shifted[:3, 0] * 8
     reads = []
-    read = streams.pool.read_sync
+    read = handlers.pool.read_sync
 
     def track(client, jobs):
         reads.extend(jobs)
         return read(client, jobs)
 
-    monkeypatch.setattr(streams.pool, "read_sync", track)
+    monkeypatch.setattr(handlers.pool, "read_sync", track)
     surface.update_affine(shifted)
     assert len(reads) == 1 and reads[0][0].lo == (8, 0, 0)
     assert initial.nodes == [volume.node]
@@ -68,19 +68,19 @@ def test_obsolete_transfer_cannot_commit(image, monkeypatch, change):
     ds, reader, volume, surface = paired_view(image, monkeypatch)
     before = db.named_attribute(reader.holder, "position").copy()
     assert not reader.refresh(interactive=True)
-    assert reader in streams.pool.inflight
+    assert reader in handlers.pool.inflight
     if change == "delete":
         ds.surface.node_tree.nodes.remove(surface.node)
     elif change == "replace":
         surface.update_source(micn.SourceModel.from_file(image, channel=1))
-        assert streams.stream_for_holder(reader.holder) is not reader
-        assert reader not in streams.pool.tickets
+        assert handlers.stream_for_holder(reader.holder) is not reader
+        assert reader not in handlers.pool.tickets
         assert surface.node.inputs["channel_ix"].default_value == 1
         return
     else:
         surface.node.inputs["Affine XT"].default_value -= 8
     deadline = time.monotonic() + 30
-    while reader in streams.pool.tickets:
+    while reader in handlers.pool.tickets:
         assert time.monotonic() < deadline
         assert not reader.pump()
         time.sleep(.005)
@@ -101,12 +101,12 @@ def test_mixed_append_failure_preserves_live_samples(image, monkeypatch):
     def fail(*args):
         raise RuntimeError("local read failed")
 
-    monkeypatch.setattr(streams.pool, "local_result", fail)
+    monkeypatch.setattr(handlers.pool, "local_result", fail)
     with pytest.raises(RuntimeError, match="local read failed"):
         with ds.volume() as obj:
             micn.recipes.volume(obj, np.ones((3, 4, 24)), name="Broken")
-    assert streams.stream_for_holder(reader.holder) is reader
-    assert not streams.pool.tickets
+    assert handlers.stream_for_holder(reader.holder) is reader
+    assert not handlers.pool.tickets
     np.testing.assert_array_equal(db.named_attribute(reader.holder, "position"), before)
     assert volume.node.inputs["Size X"].default_value == surface.node.inputs["Size X"].default_value == 24
 
@@ -121,14 +121,14 @@ def test_first_signal_normalization_survives_view_changes(image, monkeypatch):
                                          axes_order="tzyx", channel_names=["DNA"])
     model.channels[0].viz.surface = True
     ds = micn.Dataset(model)
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     volume = ds.volume.sources["DNA"]
     surface = ds.surface.sources["DNA"]
     bpy.context.view_layer.update()
     world = ds.volume.object.matrix_world @ Matrix(affine.read(volume.node))
     projection = Matrix(crop(0).clip) @ world.inverted()
     monkeypatch.setattr(addon_preferences(), "ram_view", "AUTO")
-    monkeypatch.setattr(in_memory, "_viewport_projection", lambda _: projection)
+    monkeypatch.setattr(viewport, "_viewport_projection", lambda _: projection)
     shifted = surface.affine
     shifted[0, 3] -= 8
     surface.update_affine(shifted)

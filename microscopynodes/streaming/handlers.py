@@ -8,12 +8,12 @@ import bpy
 
 from ..ui.file_selection import load_error_message
 from ..handle_blender_structs.progress_handling import source_lines
-from ..io.reader_process import ReaderPool
+from .reader_process import ReaderPool
 from ..ui.preferences import addon_preferences
 
 
 if TYPE_CHECKING:
-    from .in_memory import StreamingDataset
+    from .dataset import StreamingDataset
 
 _streams: list["StreamingDataset"] = []
 registrations = count(1)
@@ -30,7 +30,7 @@ def reconcile_imports(dataset):
     if stream_for_holder(holder) is not None:
         _refresh_scene(dataset.scene.scene)
     else:
-        from .in_memory import compact_saved
+        from .packing import compact_saved
         compact_saved(dataset)
         holder.pop("_MiN_stream_id", None)
 
@@ -90,8 +90,8 @@ def can_restart_reader(context):
 
 def _resume(context, dataset, previous):
     """Read applied import sockets only. Leave pending edits and the graph untouched."""
-    from .in_memory import StreamingDataset, recover_channels
-    from .sources import binding_id
+    from .dataset import StreamingDataset, recover_channels
+    from ..blender_state.sources import binding_id
 
     nodes = list(dataset._ram_imports())
     channels, missing = recover_channels(nodes, previous, retry=True)
@@ -129,7 +129,7 @@ def restart_reader(context=None):
         for channel in stream.channels:
             channel.last_view = channel.error = None
     failures = []
-    from .dataset import Dataset
+    from ..blender_state.dataset import Dataset
     for holder, previous in list(_saved_holders(context.scene)):
         try:
             dataset = Dataset._from_scene(context.scene, holder)
@@ -294,7 +294,7 @@ def _active_streams(scene):
 
 
 def _refresh_scene(scene, *, budget_only=False, render_graph=None):
-    from .in_memory import scene_view
+    from .viewport import scene_view
     interactive = not bpy.app.background and render_graph is None
     ready = []
     active = _active_streams(scene)
@@ -309,8 +309,8 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         try:
             stream.prepare_view(render_graph, projection=projection)
             if not stream.channels:
-                from .dataset import Dataset
-                from .in_memory import compact_saved
+                from ..blender_state.dataset import Dataset
+                from .packing import compact_saved
 
                 compact_saved(Dataset._from_scene(scene, stream.holder))
                 stream.holder.pop("_MiN_stream_id", None)

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import microscopynodes as min
-from microscopynodes.blender_state import streams
+from microscopynodes.streaming import handlers
 from microscopynodes.handle_blender_structs.units import import_scale_for_extent
 from microscopynodes.io.cache.generate import hash_path
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
@@ -28,7 +28,7 @@ def source(tmp_path):
             level("1", (4, 4, 4), [4.0, .246913578, .246913578], [1., 2., 3.]),
         ])
     finally:
-        streams.stop_streams()
+        handlers.stop_streams()
         prefs.ram_view = old
 
 
@@ -38,16 +38,16 @@ def test_open_ram(source, resolution, monkeypatch):
     assert not scene.scene.MiN_input_file
     if resolution is not None:
         scene.import_scale = "MICROMETER_SCALE"
-    monkeypatch.setattr("microscopynodes.blender_state.in_memory.read_source_options",
+    monkeypatch.setattr("microscopynodes.streaming.dataset.read_source_options",
                         lambda *args, **kw: pytest.fail("Rediscovered file levels"))
     ds = min.Dataset(source, resolution=resolution)
     assert isinstance(ds, min.Dataset)
     assert ds.scene.scene == scene.scene
     assert ds.axes.object and ds.slicecube.object
     assert next(iter(ds.volume.sources.values())).resolution == ("dynamic" if resolution is None else resolution)
-    data = streams.stream_for_holder(ds.holder.object).channels[0].channel.data
+    data = handlers.stream_for_holder(ds.holder.object).channels[0].channel.data
     assert data.dataset_resolution == (resolution or 0)
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     assert stream.channels[0].mode == ("Multiscale" if resolution is None else "Static Scale")
     assert len(stream.channels[0].levels) == 2
     assert ds.volume.exists and not ds.surface.exists and not ds.surface.channels
@@ -123,7 +123,7 @@ def test_script_edits_are_validated_on_load(source):
     channel.viz.surface = True
     channel.data.affine[0][3] = 15.0
     ds = min.Dataset(model)
-    prepared = streams.stream_for_holder(ds.holder.object).channels[0].channel
+    prepared = handlers.stream_for_holder(ds.holder.object).channels[0].channel
     assert prepared.data.affine[0][3] == 15.0
     assert not hasattr(prepared, "viz")
     from cmap import Colormap

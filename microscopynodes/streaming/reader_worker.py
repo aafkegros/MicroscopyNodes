@@ -59,7 +59,8 @@ def _block_keys(source, path, axes, array, registration):
 
 def main():
     # Use Blender's bundled interpreter and installed wheels without importing bpy.
-    sys.path.extend([*sys.argv[1:], str(Path(__file__).resolve().parent)])
+    here = Path(__file__).resolve().parent
+    sys.path.extend([*sys.argv[1:], str(here), str(here.parent / "io")])
     output = sys.stdout.buffer
     sys.stdout = sys.stderr
     import numpy as np

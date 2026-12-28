@@ -324,7 +324,7 @@ class Dataset:
         self._expand_bounds(model, bounds, shift)
         self.holder.set_data(model, bounds=bounds)
         if any(shift):
-            from .streams import stream_for_holder
+            from ..streaming.handlers import stream_for_holder
             stream = stream_for_holder(self.holder.object)
             if stream:
                 stream.dataset_origin = -bounds[0]
@@ -410,8 +410,8 @@ class Dataset:
             self._initialize_placement(dataset_model, update_settings)
 
         origin = -self.holder.dataset_intermediate_bbox[0]
-        from . import streams
-        previous = streams.stream_for_holder(self.holder.object)
+        from ..streaming import handlers
+        previous = handlers.stream_for_holder(self.holder.object)
         # Keep the existing packing until the new sockets have been bound.
         saved_ram = stream is None and previous is None and any(
             n not in targets and (append or n in independent) for n in self._ram_imports()
@@ -432,7 +432,7 @@ class Dataset:
         if stream is not None:
             stream.attach(self)
         else:
-            streams.reconcile_imports(self)
+            handlers.reconcile_imports(self)
         # Commit only after the data update succeeds, including modal exports.
         if not targets:
             self.holder.set_storage_defaults(dataset_model.cache_option, dataset_model.cache_path)

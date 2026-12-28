@@ -7,10 +7,10 @@ from mathutils import Matrix
 
 from ..blender_objects.channels import inclusion_control
 from ..handle_blender_structs.node_handling import get_min_gn
-from ..io.multiscale import Frustum
+from .multiscale import Frustum
 from ..nodes.geometry import affine as calibration
 from ..nodes.geometry.utilities._import_access import is_ram, scale_mode
-from .sources import binding_id, is_stream_input
+from ..blender_state.sources import binding_id, is_stream_input
 
 
 @dataclass(frozen=True, eq=False)

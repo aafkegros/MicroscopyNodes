@@ -222,7 +222,7 @@ def test_zarr_each_level_keeps_its_own_translation(tmp_path, version):
 
 @pytest.mark.parametrize("shift", [0.0, 0.25])
 def test_dynamic_origin_uses_pixel_centers(tmp_path, shift):
-    from microscopynodes.blender_state.in_memory import ChannelStream
+    from microscopynodes.streaming.dataset import ChannelStream
     from microscopynodes.ui.file_selection import dataset_options
 
     levels = [

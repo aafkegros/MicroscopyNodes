@@ -12,7 +12,7 @@ from ..models.types import Affine
 from ..nodes.geometry.import_node import MicroscopyVolumeNode
 from ..nodes.geometry.utilities._import_access import ImportSettings, applied_settings, is_bound, reference_level
 from ..nodes.geometry import affine as calibration
-from . import streams
+from ..streaming import handlers
 from .dataset import Dataset
 from .import_pipeline import check_units, node_request, run_import
 from .sources import graph_key, is_managed_import
@@ -40,8 +40,8 @@ def update_affine(node: bpy.types.Node, affine: Affine) -> None:
     holder = ds.holder
     values = calibration.translated(SourceModel._validate_affine(affine), -holder.dataset_intermediate_bbox[0])
     calibration.write_all([(node, values)])
-    if streams.stream_for_holder(holder.object) is not None:
-        streams._refresh_scene(ds.scene.scene)
+    if handlers.stream_for_holder(holder.object) is not None:
+        handlers._refresh_scene(ds.scene.scene)
 
 
 def update_source(node: bpy.types.Node, source, *, name, resolution, **options) -> None:
@@ -135,7 +135,7 @@ def _selected_source(node, ds, settings: ImportSettings, options):
     if path.startswith("array://"):
         if selected != 0:
             raise ValueError("An array has only resolution 0")
-        stream = streams.stream_for_holder(ds.holder.object)
+        stream = handlers.stream_for_holder(ds.holder.object)
         if stream and same_file:
             for channel in stream.channels:
                 data = channel.channel.data

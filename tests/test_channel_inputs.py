@@ -4,7 +4,7 @@ import pytest
 from nodebpy import geometry as g
 
 import microscopynodes as micn
-from microscopynodes.blender_state import streams
+from microscopynodes.streaming import handlers
 from .test_dataset_state import sources
 
 
@@ -57,7 +57,7 @@ def test_include_drives_ram_and_survives_reload(sources):
     include.keyframe_insert(frame=1)
     with pytest.raises(ValueError, match="animated"):
         channel.remove_input("Include")
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     bpy.context.scene.frame_set(0)
     ds.update(model, update_data=False)
     stream.sync_imports()

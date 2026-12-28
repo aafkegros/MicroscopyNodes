@@ -237,13 +237,13 @@ class RestartReaderOperator(Operator):
 
     @classmethod
     def poll(cls, context):
-        from ..blender_state import streams
-        return streams.can_restart_reader(context)
+        from ..streaming import handlers
+        return handlers.can_restart_reader(context)
 
     def execute(self, context):
-        from ..blender_state import streams
+        from ..streaming import handlers
         try:
-            errors = streams.restart_reader(context)
+            errors = handlers.restart_reader(context)
             if errors:
                 context.scene.MiN_progress_str = f"RAM error: {errors}"
                 self.report({"WARNING"}, errors)

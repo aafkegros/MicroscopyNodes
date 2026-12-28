@@ -119,8 +119,8 @@ def test_class_layout_example(example, tmp_path):
 def test_processed_overlay(example):
     result = example("processed")
     ds = result["ds"]
-    from microscopynodes.blender_state import streams
-    raw, smooth = [c.channel for c in streams.stream_for_holder(ds.holder.object).channels]
+    from microscopynodes.streaming import handlers
+    raw, smooth = [c.channel for c in handlers.stream_for_holder(ds.holder.object).channels]
     assert raw.data.affine == smooth.data.affine
     np.testing.assert_array_equal(raw.data.data.compute(), result["raw"])
     assert smooth.data.data.compute().var() < result["raw"].var()

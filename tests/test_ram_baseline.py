@@ -13,10 +13,10 @@ import zarr
 
 import microscopynodes as micn
 from microscopynodes.blender_objects.holder import Holder
-from microscopynodes.blender_state import streams
-from microscopynodes.blender_state.in_memory import ChannelStream
-from microscopynodes.io import reader_process
-from microscopynodes.io.multiscale import Frustum
+from microscopynodes.streaming import handlers
+from microscopynodes.streaming.dataset import ChannelStream
+from microscopynodes.streaming import reader_process
+from microscopynodes.streaming.multiscale import Frustum
 from microscopynodes.ui.preferences import addon_preferences
 
 
@@ -41,12 +41,12 @@ def image(tmp_path, monkeypatch):
     try:
         yield path
     finally:
-        streams.stop_streams()
+        handlers.stop_streams()
 
 
 def start_probe(monkeypatch, tmp_path, active):
     """Start with empty worker caches while keeping Blender's current packed view."""
-    reader = streams.pool.reader
+    reader = handlers.pool.reader
     reader.close()
     report = tmp_path / "batch.json"
     probe = Path(__file__).with_name("ram_reader_probe.py")
@@ -156,7 +156,7 @@ def test_ram_baseline(image, case, fetches, dense_count, monkeypatch, tmp_path):
         second.source = first.source.model_copy(update={"name": "Copy"})
     model.channels = [first] if case in {"shared", "holders"} else [first, second]
     datasets = [micn.Dataset(model) for _ in range(2 if case == "holders" else 1)]
-    active = [streams.stream_for_holder(ds.holder.object) for ds in datasets]
+    active = [handlers.stream_for_holder(ds.holder.object) for ds in datasets]
     # Check the measured consumers against the actual Blender instances.
     for ds, stream in zip(datasets, active, strict=True):
         nodes = {src.node for obj in ds.objects.values() for src in obj.sources.values()}
@@ -195,7 +195,7 @@ def test_ram_baseline(image, case, fetches, dense_count, monkeypatch, tmp_path):
 
 def test_budget_selects_native_level(image):
     ds = micn.Dataset(image, resolution="dynamic")
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     reference = zarr.open_group(image, mode="r")
     requested = {ch: (0, 0, 0) for ch in stream.channels}
     # The full 24 × 4 × 3 fine view exceeds 4096 bytes. The native coarse view fits.
@@ -207,7 +207,7 @@ def test_budget_selects_native_level(image):
 
 def test_completed_view_superseded_before_commit(image, tmp_path, monkeypatch):
     ds = micn.Dataset(image, resolution=0)
-    stream = streams.stream_for_holder(ds.holder.object)
+    stream = handlers.stream_for_holder(ds.holder.object)
     metrics, requested = start_probe(monkeypatch, tmp_path, [stream])
     for channel in stream.channels:
         channel.view = crop(0)

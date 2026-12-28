@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline, node_updates, streams
+from microscopynodes.blender_state import import_pipeline, node_updates
+from microscopynodes.streaming import handlers
 from microscopynodes.ui.node_menus.volume import MIN_OT_Apply_Import, draw_import
 from .test_dataset_state import sources
 from .test_file_api import source
@@ -31,17 +32,17 @@ def test_one_edit_combines_locations_and_levels(source, tmp_path):
     assert len(list(tmp_path.rglob("*.vdb"))) == 2
     holder = ds.holder.object
     assert holder["_MiN_cache_option"] == "PATH"
-    reader = streams.stream_for_holder(holder)
+    reader = handlers.stream_for_holder(holder)
     assert [ch.nodes for ch in reader.channels] == [[b.node]]
     assert b.update_storage(cache_option="PATH", cache_path=tmp_path) is b
-    assert streams.stream_for_holder(holder) is None
+    assert handlers.stream_for_holder(holder) is None
     assert not holder.get("_MiN_packed_volume_data") and len(holder.data.vertices) == 1
     assert b.resolution == 0 and b.cache_option == "PATH"
     assert first.import_node.node == second.import_node.node == b.node
     restored = micn.Dataset.from_holder(holder).objects["Mix"].sources["A"]
     restored.update_storage(cache_option="IN_RAM", resolution=None)
     assert restored.resolution == "dynamic" and b.cache_option == "PATH"
-    assert streams.stream_for_holder(holder).channels[0].nodes == [a.node]
+    assert handlers.stream_for_holder(holder).channels[0].nodes == [a.node]
 
 
 def test_hidden_import_keeps_stream_until_deletion(sources):
@@ -50,9 +51,9 @@ def test_hidden_import_keeps_stream_until_deletion(sources):
         a = obj.import_grid(sources[0], name="A")
         b = obj.import_grid(sources[1], name="B")
         b.i.include.socket.default_value = False
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     a.update_storage(cache_option="TEMPORARY")
-    assert streams.stream_for_holder(ds.holder.object) is reader
+    assert handlers.stream_for_holder(ds.holder.object) is reader
     assert len(reader.channels) == 1 and not reader.channels[0].enabled
     assert len(ds.holder.object.data.vertices) == 1
     b.i.include.socket.default_value = True
@@ -60,7 +61,7 @@ def test_hidden_import_keeps_stream_until_deletion(sources):
     assert reader.channels[0].nodes == [b.node] and reader.channels[0].key[0] == 1
     with obj.edit():
         obj.node_tree.nodes.remove(b.node)
-    assert streams.stream_for_holder(ds.holder.object) is None
+    assert handlers.stream_for_holder(ds.holder.object) is None
     assert not ds.holder.object.get("_MiN_packed_volume_data")
 
 
@@ -87,16 +88,16 @@ def test_failed_mixed_stage_keeps_existing_grid(sources, tmp_path, monkeypatch):
     ds = micn.Dataset(sources[0])
     holder = ds.holder.object
     before = ds.holder.dataset_intermediate_bbox.copy()
-    reader = streams.stream_for_holder(holder)
+    reader = handlers.stream_for_holder(holder)
     def fail(*args):
         raise RuntimeError("local read failed")
-    monkeypatch.setattr(streams.pool, "local_result", fail)
+    monkeypatch.setattr(handlers.pool, "local_result", fail)
     with pytest.raises(RuntimeError, match="local read failed"):
         with ds.multichannel("Mix") as obj:
             disk = obj.import_grid(sources[1], cache_option="PATH", cache_path=tmp_path)
             ram = obj.import_grid(np.ones((4, 4, 4)), cache_option="IN_RAM")
     assert disk.node.get("_MiN_unloaded") and ram.node.get("_MiN_unloaded")
-    assert streams.stream_for_holder(holder) is reader
+    assert handlers.stream_for_holder(holder) is reader
     np.testing.assert_array_equal(ds.holder.dataset_intermediate_bbox, before)
 
 
@@ -173,12 +174,12 @@ def test_recipe_sibling_keeps_shared_ram_grid(sources):
     ds = shared(sources, "IN_RAM")
     raw = ds.volume.channels["DNA"].import_node
     sibling = ds.surface.channels["DNA"].import_node
-    reader = streams.stream_for_holder(ds.holder.object)
+    reader = handlers.stream_for_holder(ds.holder.object)
     raw.update_storage(cache_option="TEMPORARY")
     assert raw.cache_option == "TEMPORARY" and sibling.cache_option == "IN_RAM"
     assert raw.node["_MiN_binding_id"] != sibling.node["_MiN_binding_id"]
     assert raw.i.include.socket.is_linked and sibling.i.include.socket.is_linked
-    assert streams.stream_for_holder(ds.holder.object) is reader
+    assert handlers.stream_for_holder(ds.holder.object) is reader
     assert reader.channels[0].nodes == [sibling.node]
 
 
@@ -252,9 +253,9 @@ def test_open_and_inspect_without_reader_io(sources, tmp_path, monkeypatch):
 
     monkeypatch.setattr("microscopynodes.ui.file_selection.get_loader", unexpected)
     monkeypatch.setattr("microscopynodes.io.readers.open_source_array", unexpected)
-    monkeypatch.setattr("microscopynodes.blender_state.in_memory.read_source_options", unexpected)
+    monkeypatch.setattr("microscopynodes.streaming.dataset.read_source_options", unexpected)
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     restored = micn.Dataset.from_holder(bpy.data.objects[holder])
-    assert streams.stream_for_holder(restored.holder.object) is None
+    assert handlers.stream_for_holder(restored.holder.object) is None
     assert reload_selection(restored.holder.object) == (str(sources[0]), ("IN_RAM", None, "dynamic"))
     assert not calls

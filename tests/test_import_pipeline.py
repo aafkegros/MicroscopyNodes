@@ -9,7 +9,8 @@ import pytest
 import tifffile
 
 from microscopynodes.blender_objects import recipes
-from microscopynodes.blender_state import Dataset, import_pipeline as pipeline, streams
+from microscopynodes.blender_state import Dataset, import_pipeline as pipeline
+from microscopynodes.streaming import handlers
 from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
 from microscopynodes.nodes.geometry.utilities._import_access import applied_settings
 from microscopynodes.ui import ops
@@ -40,7 +41,7 @@ def scene(tmp_path):
     try:
         yield scene
     finally:
-        streams.stop_streams()
+        handlers.stop_streams()
         scene.MiN_reload = None
         scene.MiN_update_data = scene.MiN_update_settings = True
         scene.MiN_cache_option, scene.MiN_cache_path, prefs.ram_view = old
@@ -162,7 +163,7 @@ def test_modal_worker_cleanup_preserves_ram_holder(scene, monkeypatch, cancel):
     scene.MiN_channelList[1].labelmask = False
     scene.MiN_cache_option = "IN_RAM"
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    previous, = streams._streams
+    previous, = handlers._streams
     holder = scene.MiN_reload
     scene.MiN_cache_option = "PATH"
     closed = []
@@ -185,7 +186,7 @@ def test_modal_worker_cleanup_preserves_ram_holder(scene, monkeypatch, cancel):
     assert closed == [True]
     assert errors == ([] if cancel else ["export failed"])
     assert scene.MiN_reload == holder and holder["_MiN_cache_option"] == "IN_RAM"
-    assert streams._streams == [previous]
+    assert handlers._streams == [previous]
 
 
 def test_settings_only_offline(scene, monkeypatch):
@@ -273,7 +274,7 @@ def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypat
     scene.MiN_channelList[1].labelmask = False
     scene.MiN_cache_option = "IN_RAM"
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    previous, = streams._streams
+    previous, = handlers._streams
     holder = scene.MiN_reload
     volume = next(iter(Dataset.from_holder(holder).volume.sources.values()))
     applied = volume.applied_settings
@@ -284,13 +285,13 @@ def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypat
     def fail():
         raise RuntimeError("timer unavailable")
 
-    monkeypatch.setattr(streams, "_ensure_timer", fail)
+    monkeypatch.setattr(handlers, "_ensure_timer", fail)
     try:
         with pytest.raises(RuntimeError, match="timer unavailable"):
             pipeline.apply_import(job)
     finally:
         job.close()
-    assert streams._streams == [previous]
+    assert handlers._streams == [previous]
     assert holder["_MiN_stream_id"] == previous.registration
     assert volume.applied_settings == applied
     assert volume.node["_MiN_binding_id"] == binding
@@ -329,7 +330,7 @@ def test_recipe_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
     old_location = holder.location.x
     old_translation = tree.nodes["IMPORT_ch_id0"].inputs["Affine XT"].default_value
     reads = []
-    read = streams.pool.read_sync
+    read = handlers.pool.read_sync
     prepare = generate.prepare_channel_files
 
     def track_read(client, batch):
@@ -340,7 +341,7 @@ def test_recipe_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
         reads.append(channel.data.source)
         return prepare(channel, **kwargs)
 
-    monkeypatch.setattr(streams.pool, "read_sync", track_read)
+    monkeypatch.setattr(handlers.pool, "read_sync", track_read)
     monkeypatch.setattr(generate, "prepare_channel_files", track_files)
     with min.Dataset.from_holder(holder).volume() as volume:
         added = min.recipes.volume(volume, source.source, shader=source.viz.volume_shader).import_node
@@ -358,10 +359,10 @@ def test_recipe_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
     assert original.inputs["Emission / Scattering"].default_value == pytest.approx(0.37)
     assert shader.inputs[1].is_linked
     if storage == "IN_RAM":
-        stream, = streams._streams
+        stream, = handlers._streams
         assert len(stream.channels) == 2
         assert stream.channels[1].vertex_offset > 0
-        assert set(streams.pool.limits[stream.registration]) == {0, 1}
+        assert set(handlers.pool.limits[stream.registration]) == {0, 1}
         scene.frame_set(0)
         scene.frame_set(1)
         assert all(ch.key[0] == 1 for ch in stream.channels)
