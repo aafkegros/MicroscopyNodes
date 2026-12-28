@@ -17,9 +17,9 @@ from typing import Literal, overload
 
 from cmap import Colormap
 
-from .blender_objects.channels import MeshChannel, VolumeChannel
-from .blender_objects.multichannel import MultiChannelObject
-from .blender_objects.recipes import build_channel, initialize_channel
+from .objects.channels import MeshChannel, VolumeChannel
+from .objects.multichannel import MultiChannelObject
+from .importing.recipes import build_channel, initialize_channel
 from .models import MeshShader, SourceModel, VolumeShader
 from .models.names import unique_channel_name
 from .models.types import (

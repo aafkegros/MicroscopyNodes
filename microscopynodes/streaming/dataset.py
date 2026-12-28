@@ -6,15 +6,15 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from ..blender_objects.holder import Holder
+from ..objects.holder import Holder
 from ..nodes.geometry.builders import apply_volume_metadata
 from ..nodes.geometry.utilities._import_access import applied_settings, reference_level, scale_mode
 from ..io.metadata import read_source_options
-from ..handle_blender_structs.keyframe_handling import (
+from ..blender.keyframes import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
 )
-from ..handle_blender_structs.node_handling import get_min_gn
-from ..handle_blender_structs.units import unit_label_from_value
+from ..blender.modifiers import get_min_gn
+from ..models.units import unit_label_from_value
 from .multiscale import (
     Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
@@ -222,7 +222,7 @@ def recover_channels(nodes, previous, *, retry=False):
     """Retain live deliveries and reopen each other applied RAM binding independently."""
     from ..importing.preparation import SourceImport
     from ..models import SourceModel
-    from ..blender_state.sources import binding_id, graph_key
+    from ..objects.sources import binding_id, graph_key
 
     bindings = {binding_id(node): node for node in nodes}
     channels = []
@@ -448,7 +448,7 @@ class StreamingDataset:
 
     def offline_nodes(self):
         from ..blender_state.dataset import Dataset
-        from ..blender_state.sources import binding_id
+        from ..objects.sources import binding_id
         for node in Dataset._from_scene(self.scene, self.holder)._ram_imports():
             if binding_id(node) in self.unavailable:
                 yield node
@@ -497,7 +497,7 @@ class StreamingDataset:
         meta = volume_metadata(hist, lower, 1., channel.scale)
         ch = channel.channel
         ch.products["grid"].metadata = meta
-        from ..blender_objects import recipes
+        from ..importing import recipes
         from ..blender_state.dataset import Dataset
         for obj in Dataset._from_scene(self.scene, self.holder).objects.values():
             recipes.refresh_histogram(obj, ch, channel.nodes)
@@ -672,7 +672,7 @@ class StreamingDataset:
         """Determine visibility before dividing RAM or choosing a resolution."""
         self.sync_imports(render_graph, projection=projection)
         if self.unavailable and self.holder_uid is not None:
-            from ..blender_state.sources import binding_id
+            from ..objects.sources import binding_id
             live = {binding_id(node) for node in self.offline_nodes()}
             if live != self.unavailable.keys():
                 self.unavailable = {key: self.unavailable[key] for key in live}

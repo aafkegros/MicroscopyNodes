@@ -149,7 +149,7 @@ def test_retry_leaves_disabled_recipe_alone(sources):
 
 
 def test_reload_requires_live_bundle_association(sources, monkeypatch):
-    from microscopynodes.blender_objects import recipes
+    from microscopynodes.importing import recipes
 
     model = micn.DatasetModel.from_file(sources[0], cache_option="IN_RAM")
     ds = micn.Dataset(model)

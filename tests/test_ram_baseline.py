@@ -12,7 +12,7 @@ import pytest
 import zarr
 
 import microscopynodes as micn
-from microscopynodes.blender_objects.holder import Holder
+from microscopynodes.objects.holder import Holder
 from microscopynodes.streaming import handlers
 from microscopynodes.streaming.dataset import ChannelStream
 from microscopynodes.streaming import reader_process

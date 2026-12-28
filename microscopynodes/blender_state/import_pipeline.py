@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ..blender_objects import recipes
+from ..importing import recipes
 from ..importing.preparation import ImportBatch, SourceImport
 from ..models import ChannelVizModel, DatasetModel, SourceModel
 from ..io.cache.artifacts import file_revision
@@ -24,7 +24,7 @@ from ..io.cache.process import LocalFileProcess
 from ..nodes.geometry.utilities._import_access import is_bound
 from .dataset import Dataset
 from .scene import set_background_color, set_render_settings
-from .sources import binding_id, graph_key
+from ..objects.sources import binding_id, graph_key
 
 if TYPE_CHECKING:
     from ..streaming.dataset import StreamingDataset

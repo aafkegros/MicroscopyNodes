@@ -84,7 +84,7 @@ def check_graph_api():
     assert public_names(recipes) == {s.name for s in stubs.body if isinstance(s, ast.FunctionDef)}
     for name in public_names(recipes):
         assert variants(recipes, name) == variants(stubs, name), name
-    graph = member(parse(EXT / "blender_objects/multichannel.py"), "MultiChannelObject")
+    graph = member(parse(EXT / "objects/multichannel.py"), "MultiChannelObject")
     graph_stub = member(parse(STUBS / "scene.pyi"), "MultiChannelObject")
     for name in ("import_grid", "import_mesh", "add_channel", "replace_channel"):
         assert variants(graph, name) == variants(graph_stub, name), name

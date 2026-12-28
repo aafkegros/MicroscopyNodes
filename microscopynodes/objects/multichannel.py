@@ -12,20 +12,18 @@ from databpy import BlenderObject
 from databpy.addon import get_uuid
 from databpy.errors import LinkedObjectError
 
-from ..blender_state.sources import Import, ImportGroup, Sources, _wrap_volume, is_managed_import
+from .sources import Import, ImportGroup, Sources, _wrap_volume, is_managed_import
 from ..models import MeshShader, SourceModel, VolumeShader
 from ..models.names import unique_channel_name, validate_channel_name
 from ..models.shader import default_colormap
 from ..models.types import Affine, CacheOption, FileCacheOption, FilePath, Image, PixelSize, Resolution
-from ..handle_blender_structs.node_handling import (
-    channel_frame,
-    get_min_gn,
-)
-from ..handle_blender_structs.min_keys import min_keys
+from ..blender.layout import channel_frame
+from ..blender.modifiers import get_min_gn
+from ..blender.constants import min_keys
 from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, builders as geometry
 from ..nodes.shader import builders as shaders
 from .base import MiNObject
-from .channel_inputs import sort_panels
+from .inputs import sort_panels
 from .channels import MeshChannel, VolumeChannel
 from .editing import _EditSession, _edit_representation
 

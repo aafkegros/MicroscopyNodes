@@ -48,7 +48,7 @@ def calibrated_data(channel_data, axes_order=None, *, pixel_size=None, **overrid
 def source_choices(levels, channels):
     """Describe reader indices without retaining arrays in a Blender node."""
     import numpy as np
-    from ..handle_blender_structs.units import unit_label_from_value
+    from ..models.units import unit_label_from_value
 
     scales = {}
     for level in levels:

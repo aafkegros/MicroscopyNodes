@@ -140,7 +140,7 @@ def test_switch_grid_source(tmp_path):
     grid.copyFromArray(np.ones((3, 3, 3), dtype="f4"))
     vdb.write(str(path), grids=[grid])
 
-    from microscopynodes.blender_objects.holder import Holder
+    from microscopynodes.objects.holder import Holder
     holder = Holder()
     holder.enable_packed_volume_data()
     samples = holder.object
@@ -187,7 +187,7 @@ def test_async_reader_replaces_pending_reads(monkeypatch):
     from microscopynodes.blender_state.import_pipeline import build_request
     stream = StreamingDataset(bpy.context, build_request(model).model)
     channel, = stream.channels
-    from microscopynodes.blender_objects.holder import Holder
+    from microscopynodes.objects.holder import Holder
     holder = Holder()
     holder.enable_packed_volume_data()
     stream.holder = holder.object
@@ -279,7 +279,7 @@ def packed_values(holder, channel):
 
 def test_holder_keeps_other_channels_and_transform_on_resize():
     import databpy as db
-    from microscopynodes.blender_objects.holder import Holder
+    from microscopynodes.objects.holder import Holder
 
     scene = bpy.context.scene
     prefs = addon_preferences()

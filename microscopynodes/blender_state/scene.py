@@ -40,7 +40,7 @@ class Scene:
         )
 
     def _resolve_auto_import_scale(self, dataset_model):
-        from ..handle_blender_structs.units import AUTO_IMPORT_SCALE, import_scale_for_extent
+        from ..models.units import AUTO_IMPORT_SCALE, import_scale_for_extent
 
         if self.scene.MiN_import_scale != AUTO_IMPORT_SCALE:
             return

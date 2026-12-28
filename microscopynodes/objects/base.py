@@ -1,8 +1,8 @@
 import bpy
 from databpy import BlenderObject
 
-from ..handle_blender_structs.min_keys import min_keys
-from ..handle_blender_structs.node_handling import get_min_gn
+from ..blender.constants import min_keys
+from ..blender.modifiers import get_min_gn
 
 
 class MiNObject(BlenderObject):

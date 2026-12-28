@@ -7,7 +7,7 @@ import pytest
 
 import microscopynodes as min
 from microscopynodes.streaming import handlers
-from microscopynodes.handle_blender_structs.units import import_scale_for_extent
+from microscopynodes.models.units import import_scale_for_extent
 from microscopynodes.io.cache.generate import hash_path
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 from microscopynodes.ui.preferences import addon_preferences

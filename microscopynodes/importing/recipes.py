@@ -6,17 +6,17 @@ from typing import TYPE_CHECKING
 
 from nodebpy.builder import FloatSocketGrid
 
-from ..blender_state.sources import graph_key, is_managed_import
-from ..handle_blender_structs.node_handling import insert_slicing, remove_slicing
+from ..objects.sources import graph_key, is_managed_import
+from ..materials.slicing import insert_slicing, remove_slicing
 from ..nodes.geometry import builders as geometry
 from ..nodes.geometry.utilities._import_access import is_bound
 from ..nodes.shader.builders import BranchDefaults
 from ..nodes.shader.histogram import update_histogram
-from .channel_inputs import update_legacy_inputs
-from .channels import MeshChannel, VolumeChannel, set_included
+from ..objects.inputs import update_legacy_inputs
+from ..objects.channels import MeshChannel, VolumeChannel, set_included
 
 if TYPE_CHECKING:
-    from .multichannel import MultiChannelObject
+    from ..objects.multichannel import MultiChannelObject
 
 
 DEFAULT_NAMES = ("volume", "surface", "labelmask")

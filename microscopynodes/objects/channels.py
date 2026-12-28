@@ -4,14 +4,14 @@ from collections.abc import Mapping
 import bpy
 from nodebpy.builder import FloatSocketGrid, GeometrySocket, Socket
 
-from ..handle_blender_structs.node_handling import get_min_gn, modifier_input
-from .channel_inputs import (
+from ..blender.modifiers import get_min_gn, modifier_input
+from .inputs import (
     ChannelInput, ChannelInputs, expose_input, input_panel, is_animated, managed_input, remove_input,
 )
-from .styles import MeshBranch, VolumeBranch
+from ..materials.branches import MeshBranch, VolumeBranch
 
-from .. import blender_objects as _objects
-from ..blender_state.sources import _wrap_volume, wrap_import
+from .. import objects as _objects
+from .sources import _wrap_volume, wrap_import
 from ..nodes.shader.builders import combiner
 from ..nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 
@@ -110,7 +110,7 @@ class _Channel:
     @property
     def _raw_import(self) -> bpy.types.Node | None:
         """Managed source node, if this output has one."""
-        from .recipes import associated_input
+        from ..importing.recipes import associated_input
 
         socket = self._input
         bundle = socket.node

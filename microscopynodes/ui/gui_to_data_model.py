@@ -19,9 +19,9 @@ MIXED_SETTINGS = "Imports use different scales or storage. Turn off Update Data 
 
 def reload_selection(holder):
     """Read the panel's common file and applied data settings without opening any source."""
-    from ..blender_objects.multichannel import local_name
-    from ..blender_objects.recipes import tree_imports
-    from ..handle_blender_structs.node_handling import get_min_gn
+    from ..objects.multichannel import local_name
+    from ..importing.recipes import tree_imports
+    from ..blender.modifiers import get_min_gn
 
     # Panel drawing must not instantiate wrappers that may assign object UUIDs.
     paths = set()

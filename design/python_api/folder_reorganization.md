@@ -38,9 +38,9 @@ microscopynodes/
     __init__.py          public exports and Blender registration
     recipes.py           public recipe entry points
     api/                 dataset, scene, convenience
-    models/              source, channel, dataset, scene, shader, names, types
+    models/              source, channel, dataset, scene, shader, names, types, units
     objects/             holder, multichannel, channels, inputs, sources, editing, axes, slice_cube
-    materials/           branches, editing, colormap
+    materials/           branches, editing, colormap, slicing
     importing/           pipeline, preparation, node_updates, recipes, reload
     io/                  arrays, metadata, rescaling, histogram
         readers/         format loaders and chunk helpers
@@ -49,7 +49,7 @@ microscopynodes/
     nodes/
         geometry/
         shader/
-    blender/             collections, keyframes, modifiers, shared constants and scene scale
+    blender/             collections, keyframes, modifiers, layout, constants, scene_scale
     ui/                  panel, properties, preferences, operators, channels, file selection, node menus
 ```
 
@@ -94,12 +94,19 @@ The isolated worker imports `multiscale` and `readers` without executing the ext
 
 Checked request visibility, shared projection and budgets, cross-holder reads, delivery, packing, offline reopen, explicit restart, GUI import parity and public signatures.
 
+## 5. Objects and materials
+
+Implemented. [Objects](../../microscopynodes/objects/) owns live wrappers and source lookup. [Materials](../../microscopynodes/materials/) owns shader branches, editing, colormaps and slice shader links. [Blender helpers](../../microscopynodes/blender/) cover collection access, keyframes, modifiers, node layout, constants and scene scale updates. Numeric conversions and scale choices live in `models/units.py`.
+
+Moved the internal recipe module intact to `importing/recipes.py`. Pass 6 still separates reload associations from recipe construction. Public `microscopynodes.recipes` and the root wrapper exports keep their existing paths.
+
+Checked live mappings, stale references, modifier animation, mixed channels, shader edits, reloads, GUI parity, runtime annotations and the Blender extension prefix. Generated reference assertions passed using a temporary non-strict build. A missing `python_geometry.md` link in the handwritten guide blocks strict builds.
+
 ## Remaining passes
 
 | Pass | Scope | Targeted verification |
 | --- | --- | --- |
-| 5. Objects and materials | Move live wrappers and source lookup to `objects/`, shader branches and edits to `materials/`, and shared Blender operations to `blender/`. | Live mappings, replaced channels, modifier animation, mixed geometry and branch edits |
-| 6. Importing and GUI | Move job execution, node updates, recipe construction and reload associations to `importing/`. Finish distributing scene properties, callbacks, progress and operators. Retire the old helper directory when empty. | GUI and Python parity, settings-only reload, cancellation, independent graphs and registration |
+| 6. Importing and GUI | Move job execution and node updates to `importing/`. Separate reload associations from recipe construction there. Finish distributing scene properties, callbacks, progress and operators. Retire the old helper directory when empty. | GUI and Python parity, settings-only reload, cancellation, independent graphs and registration |
 | 7. Public entry points | Move `Dataset`, `Scene` and convenience functions into `api/`. Keep root exports and explicit recipe imports. Check for remaining reverse imports and stale paths. | Runtime help, namespace completion, type inference, both import prefixes and generated reference pages |
 | 8. Repository assets | Move executable examples to `examples/` and reusable typing checks and stubs to `tests/typing/`. Update paths in tests and build tooling. Leave historical design documents disposable. | Run a representative example, type checks and example downloads from a tree without `design/` |
 | 9. Verify the layout | Remove unused internal forwarding modules, verify packaging and reconcile generated references. Keep a short lasting contributor overview with the code. | Import inventory, extension registration, saved-scene smoke check and reference build without `design/` |

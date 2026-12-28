@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Tuple
 import numpy as np
 from pydantic import BaseModel, Field, field_validator
 
-from ..handle_blender_structs.units import output_scale_for_import_scale
+from .units import output_scale_for_import_scale
 from .types import ImportLocation
 
 

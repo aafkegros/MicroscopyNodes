@@ -8,9 +8,9 @@ from nodebpy.types import InputFloat, InputGeometry, InputInteger, InputVector
 
 from .base import MiNObject
 from ..nodes.geometry.utilities.holder_bundle_inputs import HOLDER_BUNDLE_ITEMS
-from ..handle_blender_structs.keyframe_handling import REQUESTED_FRAME, ensure_dataset_frame_animation
-from ..handle_blender_structs.node_handling import set_modifier_input
-from ..handle_blender_structs.min_keys import min_keys
+from ..blender.keyframes import REQUESTED_FRAME, ensure_dataset_frame_animation
+from ..blender.modifiers import set_modifier_input
+from ..blender.constants import min_keys
 
 HOLDER_NODE_GROUP_NAME = "Microscopy Nodes Holder"
 HOLDER_INTERNAL_NODE_GROUP_NAME = "Microscopy Nodes Holder Internal"

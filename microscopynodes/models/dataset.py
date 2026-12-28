@@ -7,7 +7,7 @@ from dask import array as da
 import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from ..handle_blender_structs.units import unit_label_from_value
+from .units import unit_label_from_value
 from .channel import ChannelModel, ChannelVizModel
 from .names import unique_channel_name
 from .source import SourceModel

@@ -3,7 +3,7 @@ from nodebpy import TreeBuilder, shader as s
 import numpy as np
 
 from .base import MiNObject
-from ..handle_blender_structs.min_keys import min_keys
+from ..blender.constants import min_keys
 
 
 class SliceCubeObject(MiNObject):

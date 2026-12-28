@@ -7,8 +7,8 @@ from bpy.props import (StringProperty, FloatProperty,
 import platform
 import tempfile
 
-from .min_keys import min_keys
-from .units import register_import_scale_property, update_import_scale
+from ..blender.constants import min_keys
+from ..blender.scene_scale import register_import_scale_property, update_import_scale
 
 
 def update_load_with_mask(scene, context):

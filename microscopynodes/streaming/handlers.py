@@ -73,7 +73,7 @@ def _ensure_timer():
 
 def _saved_holders(scene):
     """Discover suspended holders without opening any source or changing Blender."""
-    from ..blender_objects.holder import Holder
+    from ..objects.holder import Holder
     from ..handle_blender_structs.dependent_props import valid_reload_object
 
     for holder in scene.objects:
@@ -91,7 +91,7 @@ def can_restart_reader(context):
 def _resume(context, dataset, previous):
     """Read applied import sockets only. Leave pending edits and the graph untouched."""
     from .dataset import StreamingDataset, recover_channels
-    from ..blender_state.sources import binding_id
+    from ..objects.sources import binding_id
 
     nodes = list(dataset._ram_imports())
     channels, missing = recover_channels(nodes, previous, retry=True)

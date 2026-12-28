@@ -10,7 +10,7 @@ from nodebpy import TreeBuilder, shader as s
 from ..models import MeshShader, VolumeShader
 from ..models.shader import contrast_stops
 from ..models.types import AlphaMode, ColormapLike, Contrast
-from .shader_edit import ShaderEdit, VolumeShaderEdit, edit_shader
+from .editing import ShaderEdit, VolumeShaderEdit, edit_shader
 from .colormap import _RampColormap, _set_stops, apply_colormap, configure_label_colors
 
 

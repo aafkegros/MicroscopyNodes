@@ -103,7 +103,7 @@ def test_unlisted_imports_remain_accessible():
 
 
 def test_public_help():
-    from microscopynodes.blender_objects.shader_edit import ShaderEdit, VolumeShaderEdit
+    from microscopynodes.materials.editing import ShaderEdit, VolumeShaderEdit
 
     classes = {ShaderEdit, VolumeShaderEdit}
     for namespace in (micn, micn.api, micn.recipes, micn.nodes, micn.nodes.geometry, micn.nodes.shader):
@@ -184,7 +184,7 @@ def test_storage_and_placement_choices():
 
 
 def test_scene_scale_matches_blender_choices():
-    from microscopynodes.handle_blender_structs.units import import_scale_items
+    from microscopynodes.models.units import import_scale_items
 
     scale = micn.Scene.import_scale
     annotation = get_type_hints(scale.fget)["return"]

@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 import pytest
 
-from microscopynodes.blender_objects import recipes
+from microscopynodes.importing import recipes
 from microscopynodes.blender_state import Dataset
 from microscopynodes.streaming.handlers import _streams, stop_streams
 from microscopynodes.ui.preferences import addon_preferences
@@ -436,7 +436,7 @@ def test_automatic_culling_still_and_animation(reload_scene, tmp_path, monkeypat
         # Camera points away at frame 2, including the still with no frame change.
         assert rendered == [(2, (), None), (1, 1, None),
                             (2, (), None), (3, 3, None)]
-        from microscopynodes.handle_blender_structs.keyframe_handling import REQUESTED_PATH
+        from microscopynodes.blender.keyframes import REQUESTED_PATH
         curve = stream.holder.animation_data.action.fcurve_ensure_for_datablock(
             stream.holder, data_path=REQUESTED_PATH)
         curve.keyframe_points.insert(3, 1)
@@ -515,7 +515,7 @@ def test_ram_slice_cube_tracks_dataset_and_reload(reload_scene, monkeypatch):
 
 def test_retimed_holder_roundtrip(reload_scene):
     from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
-    from microscopynodes.handle_blender_structs.keyframe_handling import (
+    from microscopynodes.blender.keyframes import (
         REQUESTED_FRAME, holder_frame_socket,
     )
 
@@ -548,9 +548,9 @@ def test_retimed_holder_roundtrip(reload_scene):
 def test_cached_frame_reversal(reload_scene, monkeypatch):
     import time
     import databpy as db
-    from microscopynodes.blender_objects.holder import Holder
+    from microscopynodes.objects.holder import Holder
     from microscopynodes.streaming.handlers import _frame_changed
-    from microscopynodes.handle_blender_structs.keyframe_handling import holder_frame_socket
+    from microscopynodes.blender.keyframes import holder_frame_socket
 
     scene, _ = reload_scene
     scene.frame_set(0)
@@ -684,7 +684,7 @@ def test_camera_projection_shared_across_channels(reload_scene, monkeypatch):
 
 def test_legacy_holder_reload_preserves_timing_and_links(reload_scene, legacy_input):
     from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
-    from microscopynodes.handle_blender_structs.keyframe_handling import (
+    from microscopynodes.blender.keyframes import (
         REQUESTED_FRAME, REQUESTED_PATH, holder_frame_socket,
     )
 

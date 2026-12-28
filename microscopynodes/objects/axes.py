@@ -2,8 +2,8 @@ import bpy
 from nodebpy import TreeBuilder, geometry as g, shader as s
 import numpy as np
 
-from ..handle_blender_structs.min_keys import min_keys
-from ..handle_blender_structs.node_handling import set_modifier_input
+from ..blender.constants import min_keys
+from ..blender.modifiers import set_modifier_input
 from ..nodes.geometry import Crosshatch, ScaleGrid
 from ..nodes.geometry.annotation.scale_box import AXIS_ITEM_NAMES
 from .base import MiNObject
@@ -50,7 +50,7 @@ class Axes(MiNObject):
         scale_node.inputs["Holder"].default_value = holder
         self.object.data.update()
         return
-        
+
     def set_settings(self, dataset_model):
         initialize = self.object.parent is None
         tick_step_input_name = self._tick_step_input_name(dataset_model)
@@ -60,7 +60,7 @@ class Axes(MiNObject):
                     item.name = tick_step_input_name
                     break
         _, _, dataset_extents = dataset_model.intermediate_bbox
-        
+
         tick_step = self._nice_tick_step(dataset_extents)
         line_thickness = 0.25
 

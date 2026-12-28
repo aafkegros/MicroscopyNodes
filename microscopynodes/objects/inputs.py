@@ -5,9 +5,9 @@ from typing import Any
 import bpy
 from nodebpy.builder import Socket
 
-from ..handle_blender_structs.node_handling import modifier_input
+from ..blender.modifiers import modifier_input
 
-from .. import blender_objects as _objects
+from .. import objects as _objects
 
 
 def is_animated(owner, prop):
@@ -140,7 +140,7 @@ def _sockets(channel):
     node = channel._raw_import
     if node is None or node.get("_MiN_bundle_socket", channel._socket_id) != channel._socket_id:
         return
-    from ..blender_state.sources import graph_key
+    from .sources import graph_key
     legacy = _legacy_labels(graph_key(node))
     for item in channel._representation.node_tree.interface.items_tree:
         name = legacy.get(getattr(item, "default_attribute_name", ""))

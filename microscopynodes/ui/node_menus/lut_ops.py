@@ -1,6 +1,6 @@
 import bpy
 from bpy.types import Context, Operator
-from ...blender_objects.colormap import colormap_to_lut, get_colormap, set_color_ramp
+from ...materials.colormap import colormap_to_lut, get_colormap, set_color_ramp
 from bpy.props import (StringProperty, FloatProperty,
                         PointerProperty, IntProperty,
                         BoolProperty, EnumProperty

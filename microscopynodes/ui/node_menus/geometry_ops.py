@@ -39,9 +39,9 @@ def _initialize_import(node):
     from ...blender_state.import_pipeline import _reserved_slots
     from ...nodes.geometry.builders import _show_import_controls
 
-    from ...blender_objects.multichannel import local_name
+    from ...objects.multichannel import local_name
     from ...handle_blender_structs.dependent_props import poll_holder
-    from ...handle_blender_structs.node_handling import get_min_gn
+    from ...blender.modifiers import get_min_gn
 
     scene = bpy.context.scene
     owners = [obj for obj in scene.objects if local_name(obj) is not None

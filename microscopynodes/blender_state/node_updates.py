@@ -4,7 +4,7 @@ from os import PathLike
 
 import bpy
 
-from ..blender_objects.channel_inputs import is_animated
+from ..objects.inputs import is_animated
 from ..importing.preparation import SourceImport
 from ..models import SourceModel
 from ..models.names import unique_channel_name, validate_channel_name
@@ -15,7 +15,7 @@ from ..nodes.geometry import affine as calibration
 from ..streaming import handlers
 from .dataset import Dataset
 from .import_pipeline import check_units, node_request, run_import
-from .sources import graph_key, is_managed_import
+from ..objects.sources import graph_key, is_managed_import
 
 
 def _dataset_for(node: bpy.types.Node, *, allow_empty=False) -> Dataset:
@@ -161,7 +161,7 @@ def _selected_source(node, ds, settings: ImportSettings, options):
 def validate_storage(location, path):
     """Validate a node's cache policy before adding or replacing an import."""
     from pathlib import Path
-    from ..handle_blender_structs.min_keys import CACHE_OPTIONS
+    from ..blender.constants import CACHE_OPTIONS
 
     if location not in {item[0] for item in CACHE_OPTIONS}:
         raise ValueError(f"Unknown storage location: {location}")

@@ -4,7 +4,7 @@ from typing import TypeAlias
 
 import bpy
 
-from ...handle_blender_structs.min_keys import CACHE_OPTIONS
+from ...blender.constants import CACHE_OPTIONS
 from . import ImportMicroscopyVolume
 from .utilities._import_access import ImportSettings, applied_settings
 

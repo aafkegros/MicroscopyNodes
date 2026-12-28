@@ -70,7 +70,7 @@ def read(node) -> np.ndarray:
 
 def absolute(node) -> np.ndarray:
     """Undo the physical offset applied before storing single-precision coefficients."""
-    from ...blender_objects.holder import Holder
+    from ...objects.holder import Holder
     from .utilities._import_access import is_bound
 
     holder = node.inputs["Holder"]
@@ -91,7 +91,7 @@ def translated(matrix, offset) -> np.ndarray:
 
 def check_writable(node):
     """Reject custom or animated transforms before changing any related Blender data."""
-    from ...blender_objects.channel_inputs import is_animated
+    from ...objects.inputs import is_animated
 
     helper = _legacy(node)
     sockets = _sockets(node)

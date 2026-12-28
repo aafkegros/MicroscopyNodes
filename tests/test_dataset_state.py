@@ -258,7 +258,7 @@ def test_batch_from_empty_and_attached_handles(sources, storage):
 
 def test_append_preserves_edited_timing(sources):
     from bpy_extras.anim_utils import animdata_get_channelbag_for_assigned_slot
-    from microscopynodes.handle_blender_structs.keyframe_handling import REQUESTED_PATH
+    from microscopynodes.blender.keyframes import REQUESTED_PATH
 
     ds = min.Dataset(sources[0])
     holder = ds.holder.object

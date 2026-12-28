@@ -6,7 +6,7 @@ from nodebpy.builder import (
 )
 from nodebpy.types import InputBoolean, InputBundle
 
-from ....handle_blender_structs.min_keys import MESH_ATTRIBUTE
+from ....blender.constants import MESH_ATTRIBUTE
 from .iterate_over_grids import IterateOverGrids
 from .iterate_over_meshes import IterateOverMeshes
 

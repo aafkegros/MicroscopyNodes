@@ -10,11 +10,11 @@ from ..ui.file_selection import (
     change_path,
 )
 from ..ui.channel_list import set_channels
-from .min_keys import CACHE_OPTIONS
+from ..blender.constants import CACHE_OPTIONS
 
 
 def poll_holder(self, object):
-    from .node_handling import get_min_gn
+    from ..blender.modifiers import get_min_gn
 
     try:
         if object is None:

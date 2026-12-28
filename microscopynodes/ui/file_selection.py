@@ -5,7 +5,7 @@ from ..io.metadata import calibrated_data, read_options
 from ..io.readers.zarr import OmeZarrLoadError
 from ..io.readers import Hdf5Loader, MrcLoader, Nd2Loader, get_loader
 from ..handle_blender_structs.progress_handling import log
-from ..handle_blender_structs.units import unit_name
+from ..models.units import unit_name
 
 _ACTIVE_OPTIONS = {}
 ISSUE_URL = "https://github.com/aafkegros/MicroscopyNodes/issues/new"

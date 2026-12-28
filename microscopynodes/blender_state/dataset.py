@@ -9,21 +9,21 @@ import bpy
 from cmap import Colormap
 from pydantic_core import core_schema
 
-from ..blender_objects import recipes
-from ..blender_objects.factories import MinObjectFactory
-from ..blender_objects.holder import Holder
-from ..blender_objects.multichannel import MultiChannelObject, local_name, modifier_name
-from ..blender_objects.axes import Axes
-from ..blender_objects.slice_cube import SliceCubeObject
+from ..importing import recipes
+from ..objects.factories import MinObjectFactory
+from ..objects.holder import Holder
+from ..objects.multichannel import MultiChannelObject, local_name, modifier_name
+from ..objects.axes import Axes
+from ..objects.slice_cube import SliceCubeObject
 from ..models import ChannelModel, DatasetModel, SourceModel
 from ..models.types import Affine, CacheOption, ColormapLike, Contrast, FilePath, Image, PixelSize, Resolution
-from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
-from ..handle_blender_structs.min_keys import min_keys
-from ..handle_blender_structs.node_handling import get_min_gn
+from ..blender.keyframes import dataset_frame_bounds
+from ..blender.constants import min_keys
+from ..blender.modifiers import get_min_gn
 from ..nodes.geometry import affine, builders as geometry
 from ..nodes.geometry.utilities._import_access import is_bound, is_ram
 from .scene import Scene
-from .sources import ImportGroup, is_stream_input, graph_key
+from ..objects.sources import ImportGroup, is_stream_input, graph_key
 
 
 class _Objects(Mapping[str, MultiChannelObject]):

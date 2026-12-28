@@ -81,7 +81,7 @@ class ChannelDescriptor(bpy.types.PropertyGroup):
 
     def to_channelviz(self):
         from ..models import ChannelVizModel
-        from ..blender_objects.colormap import get_colormap
+        from ..materials.colormap import get_colormap
         return ChannelVizModel(
             ix=self.ix,
             name=self.name,
@@ -117,7 +117,7 @@ class ChannelDescriptor(bpy.types.PropertyGroup):
                 self.single_color = lut[-1][:3]
 
     def _matching_cmap_enum(self, channelviz):
-        from ..blender_objects.colormap import get_colormap
+        from ..materials.colormap import get_colormap
 
         target = channelviz.cmap.lut(8).tolist()
         for enum, cmap_name in CMAP_NAMES.items():

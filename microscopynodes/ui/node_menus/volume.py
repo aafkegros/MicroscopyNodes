@@ -7,8 +7,8 @@ from bpy.app.handlers import persistent
 from ...blender_state import node_updates
 from ...streaming import handlers
 from ...blender_state.import_pipeline import apply_import
-from ...blender_state.sources import binding_id
-from ...handle_blender_structs.min_keys import CACHE_OPTIONS
+from ...objects.sources import binding_id
+from ...blender.constants import CACHE_OPTIONS
 from ...nodes.geometry.import_node import MicroscopyVolumeNode
 from ...nodes.geometry.utilities._import_access import is_bound, is_ram
 from ..ops import ImportOperator

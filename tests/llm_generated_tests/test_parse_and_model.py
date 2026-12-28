@@ -8,7 +8,7 @@ import microscopynodes
 from databpy import named_attribute
 from microscopynodes.blender_state import Dataset, Scene
 from microscopynodes import ChannelModel, DatasetModel
-from microscopynodes.handle_blender_structs.node_handling import get_modifier_input_socket
+from microscopynodes.blender.modifiers import get_modifier_input_socket
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
 from ..utils import prep_load, do_load

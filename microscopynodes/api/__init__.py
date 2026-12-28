@@ -8,10 +8,10 @@ from ..models import (
     ChannelModel, ChannelVizModel, Contrast, DatasetModel, MeshShader, SceneModel, SourceModel, VolumeShader,
 )
 from ..blender_state import Dataset, Scene
-from ..blender_objects.multichannel import MultiChannelObject
-from ..blender_objects.channel_inputs import ChannelInput
-from ..blender_objects.channels import MeshChannel, VolumeChannel
-from ..blender_objects.styles import MeshBranch, VolumeBranch
+from ..objects.multichannel import MultiChannelObject
+from ..objects.inputs import ChannelInput
+from ..objects.channels import MeshChannel, VolumeChannel
+from ..materials.branches import MeshBranch, VolumeBranch
 
 __all__ = [
     "add_image", "add_labels",

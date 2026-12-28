@@ -5,7 +5,7 @@ from typing import TypeAlias, TypeGuard
 import bpy
 from nodebpy.builder import FloatSocketGrid
 
-from .. import blender_objects as _objects
+from .. import objects as _objects
 from ..models.names import unique_channel_name
 from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume
 from ..nodes.geometry.import_node import ImportGroup, MicroscopyVolumeNode

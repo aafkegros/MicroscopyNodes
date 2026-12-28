@@ -5,7 +5,7 @@ from dask import array as da
 import numpy as np
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
-from ..handle_blender_structs.units import unit_value
+from .units import unit_value
 from .names import sanitize_channel_name, validate_channel_name
 from .types import Affine, FilePath, Image, PixelSize
 

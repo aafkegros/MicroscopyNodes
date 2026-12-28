@@ -2,7 +2,7 @@
 import databpy as db
 import numpy as np
 
-from ..blender_objects.holder import Holder
+from ..objects.holder import Holder
 
 
 def _saved_range(node):

@@ -1,4 +1,4 @@
-from ..handle_blender_structs.min_keys import min_keys
+from ..blender.constants import min_keys
 from .axes import Axes
 from .holder import Holder
 from .multichannel import MultiChannelObject

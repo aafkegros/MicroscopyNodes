@@ -18,7 +18,7 @@ def fresh(script):
 
 
 def test_holder_packs_aligned_ranges():
-    from microscopynodes.blender_objects.holder import Holder
+    from microscopynodes.objects.holder import Holder
 
     holder = Holder().object
     mesh = holder.data

@@ -10,7 +10,7 @@ from nodebpy.builder import (
 )
 
 import microscopynodes as micn
-from microscopynodes.handle_blender_structs.node_handling import insert_slicing, remove_slicing
+from microscopynodes.materials.slicing import insert_slicing, remove_slicing
 from microscopynodes.nodes import SHADER_GROUPS, node_group
 from microscopynodes.nodes import geometry as mg, shader as ms
 from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
