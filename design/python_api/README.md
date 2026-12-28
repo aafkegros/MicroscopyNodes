@@ -2,6 +2,8 @@
 
 Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for supported calls and limits.
 
+The [folder reorganization plan](folder_reorganization.md) maps current dependencies and sequences the internal moves before the Markdown reference.
+
 The [typing and discoverability plan](typing_discoverability.md) follows the completed [public API simplification plan](public_api_cleanup.md).
 
 The [import API cleanup plan](cleanup.md) covers node access, preparation and RAM lifecycle management.

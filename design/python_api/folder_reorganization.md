@@ -1,0 +1,88 @@
+# Folder reorganization
+
+Reorganize the extension before generating the consolidated Markdown reference in [discoverability step 8](typing_discoverability.md). Make one independently testable move at a time. This plan is temporary. The repository will drop `design/` before merge. Keep lasting tests, code, examples and build inputs outside it.
+
+## Contracts to preserve
+
+- The public imports, exported names, signatures, nodebpy socket types and interactive listings stay stable. Preserve both `import microscopynodes as micn` and Blender’s extension prefix, including `micn.recipes`, `micn.nodes.geometry` and `micn.nodes.shader`.
+- Keep the dataset-based GUI, its panel settings, background and modal operators, progress, cancellation, reload selection and settings-only updates. Keep the same construction helpers available to scripts. Independent scripted imports remain independent of GUI reloads.
+- Blender owns the holder, modifier names, bundle links, channel controls, materials, import settings and packed samples. Keep registered class IDs, node group names, socket identifiers, custom property keys and saved-scene associations stable. Opening a scene must not start a reader.
+- Keep import requests, jobs, reader handles and editing sessions temporary. Preserve a shared RAM budget and the existing file export and reader protocols.
+- Leave the handwritten guide to its author. Separate moves from behavioral changes. Update imports, mocks, worker launch paths, reference tooling and affected tests in the same pass as each move.
+
+## 1. Inventory and boundaries
+
+Implemented. Run `python tests/test_import_boundaries.py` from the repository root with Python 3.13 to print direct package dependencies without starting Blender. The [boundary tests](../../tests/test_import_boundaries.py) also check that runtime imports support a variable extension prefix, that the package does not import test or design code, and that data modules have no direct imports of Blender, the UI or graph wrappers. Update the protected paths when moving modules.
+
+The inventory includes imports inside functions. It skips `TYPE_CHECKING` branches and does not infer transitive dependencies, dynamically assembled import names or registration side effects. An edge in both directions can be a pair of deferred imports. Check the call sites before changing initialization order.
+
+### Current dependencies and intended ownership
+
+| Current code | Dependencies that affect a move | Destination |
+| --- | --- | --- |
+| `api/api.py`, `api/adapters.py` | Convenience calls use `Dataset`. The adapters build source models, interpret calibration and apply display defaults. Models also call the adapters. | `api/convenience.py` and model-specific constructors or helpers |
+| `data_model.py` | Public models share aliases and bounds with preparation models. File factories read preferences, reader options and cache artifacts. | `models/` for public configuration, `importing/` for job data |
+| `file_to_array/` | `__init__` loads GUI callbacks and registers `ArrayOption`. Format loaders use local imports of `SourceLevel` when reading metadata. | `io/readers/` and `io/arrays.py`, GUI pieces in `ui/` |
+| `io/` | Cache generation uses Blender paths, progress and array helpers. The read planner and standalone reader have different startup requirements. | `io/cache/` and `streaming/` |
+| `blender_state/` | Dataset and scene wrappers, import orchestration, live source lookup and streaming share a package. Several functions read add-on preferences. | `api/`, `importing/`, `objects/` and `streaming/` |
+| `blender_objects/` | Wrappers reference the dataset and node builders. Editing invokes import preparation. Branches access shader nodes and colormaps. | `objects/`, `materials/` and `importing/` |
+| `recipes.py`, `blender_objects/recipes.py` | Public recipes wire graphs during an edit. Internal helpers also recognize GUI-owned paths and apply reloads. | Keep `microscopynodes.recipes` importable. Separate shared construction from reload handling in `importing/`. |
+| `handle_blender_structs/` | Mixes NumPy helpers, scene callbacks, modifier access, units, keyframes, progress and collections. | Distribute by responsibility. Reserve `blender/` for shared Blender operations. |
+| `nodes/` | Node groups have public package exports. The custom import node invokes UI actions and bound wrappers delegate to node updates. | Keep the public node namespaces. Keep the UI bridge local to the custom node. |
+| `ui/` | Operators and controls call the import pipeline. Preferences derive the add-on key from the package name. | Keep registration and panel interaction in `ui/`. |
+
+### Target layout
+
+```text
+microscopynodes/
+    __init__.py          public exports and Blender registration
+    recipes.py           public recipe entry points
+    api/                 dataset, scene, convenience
+    models/              source, channel, dataset, scene, shader, types
+    objects/             holder, multichannel, channels, inputs, sources, editing, axes, slice_cube
+    materials/           branches, editing, colormap
+    importing/           pipeline, preparation, node_updates, recipes, reload
+    io/                  arrays, metadata, rescaling
+        readers/         format loaders and chunk helpers
+        cache/           artifacts, volume, labelmask, generation, process and worker
+    streaming/           requests, dataset, multiscale, packing, viewport, handlers, reader and worker
+    nodes/
+        geometry/
+        shader/
+    blender/             collections, keyframes, modifiers, shared constants and scene scale
+    ui/                  panel, properties, preferences, operators, channels, file selection, node menus
+```
+
+Keep the public recipe module at the package root so that both attribute access and explicit submodule imports work. The names above describe ownership. Small related functions can stay together.
+
+### Dependency direction
+
+1. Public entry points and the GUI call shared orchestration. Neither needs to construct the other’s interface. Pass preferences to reader functions at the boundary. Keep Blender callbacks out of format readers.
+2. Model validation, calibration math and format metadata can run without opening a scene. Keep array indexing and numeric unit conversion independent of Blender. Today the file factories still reach into `ui.preferences`. Move that lookup only when its defaults can be preserved.
+3. Preparation consumes configuration and produces data products. Blender binding resolves the current graph and applies results on the main thread. Dataset reload and single-node updates remain distinct operations.
+4. Object and material wrappers read Blender state and use node builders. Keep reusable group definitions independent of GUI selection. Avoid importing the entire extension from nested modules.
+5. The standalone reader must start without importing Blender or executing the extension initializer. File exports can use background Blender. Test both processes independently.
+
+### Path-sensitive entry points
+
+- `io/reader_process.py` finds `reader_worker.py` beside itself. The worker starts under isolated Python, adds `io` and `file_to_array` to its search path and imports `multiscale` and `sources` directly. Move the worker bootstrap with its targets. Avoid a top-level `import io` for the new package because Python already provides `io`.
+- `io/local_file_process.py` locates `local_file_worker.py` by filename. The worker resolves `data_model.ImportBatch`, `io.generate`, `io.artifacts` and `handle_blender_structs.progress_handling` under the supplied package prefix. `blender_state/import_pipeline.py` computes that prefix. Change the dynamic imports alongside each move.
+- `ui/preferences.py` derives the extension key from `__package__`. The package initializer registers file selection properties, UI classes and the custom volume node. Check unregister and re-register after any ownership change.
+- `docs_reference.py` reads exported objects through Griffe and looks for `_import_access.py` beside import groups. `docs_fields.py` handles model fields. The typing contract checker currently opens source paths directly. Check these consumers whenever moving their inputs.
+
+## Remaining passes
+
+| Pass | Scope | Targeted verification |
+| --- | --- | --- |
+| 2. Models | Separate public configuration, type aliases and shader settings. Keep temporary `SourceImport` and `ImportBatch` with preparation. Preserve validators, serialized fields and lazy arrays. | Model constructors, array calibration, worker JSON round trips, type contracts and field descriptions |
+| 3. Readers and cache | Consolidate loaders, metadata and array helpers in `io/`. Move file products and generation into `io/cache/`. Move file selection callbacks and property registration to `ui/` in lockstep. | Reader metadata, cache paths, label and volume export, worker startup, GUI file selection |
+| 4. Streaming | Move requests, reader process, planning, packing and lifecycle into `streaming/`. Keep projection sharing, reader reuse and packing behavior. Split large files only after the move works. | Request collection, budget sharing, saved samples, offline reopen and explicit restart |
+| 5. Objects and materials | Move live wrappers and source lookup to `objects/`, shader branches and edits to `materials/`, and shared Blender operations to `blender/`. | Live mappings, replaced channels, modifier animation, mixed geometry and branch edits |
+| 6. Importing and GUI | Move job execution, node updates, recipe construction and reload associations to `importing/`. Finish distributing scene properties, callbacks, progress and operators. Retire the old helper directory when empty. | GUI and Python parity, settings-only reload, cancellation, independent graphs and registration |
+| 7. Public entry points | Move `Dataset`, `Scene` and convenience functions into `api/`. Keep root exports and explicit recipe imports. Check for remaining reverse imports and stale paths. | Runtime help, namespace completion, type inference, both import prefixes and generated reference pages |
+| 8. Repository assets | Move executable examples to `examples/` and reusable typing checks and stubs to `tests/typing/`. Update paths in tests and build tooling. Leave historical design documents disposable. | Run a representative example, type checks and example downloads from a tree without `design/` |
+| 9. Verify the layout | Remove unused internal forwarding modules, verify packaging and reconcile generated references. Keep a short lasting contributor overview with the code. | Import inventory, extension registration, saved-scene smoke check and reference build without `design/` |
+
+## Before removing design/
+
+`tests/conftest.py` and `docs_macros.py` currently read `design/python_api/examples/`. Snippet directives in `docs/python_examples.md`, `docs/python_geometry.md` and `docs/python_shaders.md` also refer to it. Coordinate the snippet path change with the guide author or resolve it in the build configuration. Verify that downloads, embedded examples and tests all work after removal. No archive or migration of the design plans is needed.
