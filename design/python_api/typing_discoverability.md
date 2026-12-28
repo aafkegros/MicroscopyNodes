@@ -28,7 +28,11 @@ Check the live Blender menus and scene enums alongside the positive and negative
 
 ## 4. Improve recipe overloads
 
-Distinguish files, arrays and configured sources in the public recipes using the existing adapter rules. Keep mesh storage and resolution constraints visible. Check return types, reject incompatible calibration arguments and verify that the reference displays each supported form.
+Implemented. Each of `volume`, `surface` and `labelmask` has five overloads. A configured source supplies its channel and calibration. Files allow channel and axis selection. Arrays allow pixel size, an affine, or scale and translation in array order. The three array signatures keep those calibration methods mutually exclusive.
+
+Arrays have only level 0. Grid recipes also accept dynamic sampling in RAM. Label meshes use file storage and fixed levels. The adapter checks constraints that depend on the selected file, model or holder at runtime.
+
+The contract checks compare the overloads with the design stubs. The type checks exercise accepted and rejected calls, and the reference checks verify that all five forms render for each recipe.
 
 ## 5. Check inference with Pyright
 

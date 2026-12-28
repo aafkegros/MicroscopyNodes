@@ -44,7 +44,19 @@ def test_scripting_signatures():
     assert not hasattr(micn.Dataset, "import_channel")
     assert not hasattr(micn.Dataset, "import_channels")
     for name in micn.recipes.__all__:
-        check_hints(getattr(micn.recipes, name))
+        recipe = getattr(micn.recipes, name)
+        check_hints(recipe)
+        variants = [get_type_hints(f) for f in get_overloads(recipe)]
+        assert len(variants) == 5
+        assert all(v["return"] is get_type_hints(recipe)["return"] for v in variants)
+        model, file, *arrays = variants
+        assert "channel" not in model and "axes_order" not in model
+        assert "channel" in file and "axes_order" in file
+        calibration = {"pixel_size", "affine", "scale", "translate"}
+        assert calibration.isdisjoint(model) and calibration.isdisjoint(file)
+        assert [calibration.intersection(v) for v in arrays] == [
+            {"pixel_size"}, {"affine"}, {"scale", "translate"},
+        ]
     add = micn.MultiChannelObject.add_channel
     assert len(get_overloads(add)) == 2
     for func in [add, *get_overloads(add)]:
@@ -222,6 +234,11 @@ def test_generated_reference(reference_pages):
     # Ignore syntax highlighting, type links and line wrapping.
     text = " ".join(html.unescape(re.sub(r"<[^>]*>", "", reference)).split())
     compact = text.replace(" ", "")
+    for name in micn.recipes.__all__:
+        prefix = f"{name}(obj:MultiChannelObject,source:"
+        assert compact.count(prefix + "SourceModel,*") == 1
+        assert compact.count(prefix + "FilePath,*") == 1
+        assert compact.count(prefix + "Image,*") == 3
     assert "Dataset(data:DatasetModel|Mapping[str,Any])" in compact
     assert "Dataset(data:FilePath,*," in compact and "Dataset(data:Image,*," in compact
     assert "Dataset(*,channels:Sequence[SourceModel|ChannelModel]" in compact

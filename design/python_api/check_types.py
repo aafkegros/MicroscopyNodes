@@ -96,7 +96,23 @@ if TYPE_CHECKING:
         assert_type(micn.recipes.labelmask(volume, np.ones((3, 4, 5))), micn.MeshChannel)
         assert_type(volume.import_mesh("labels.tif"), mg.ImportMicroscopyMeshes)
         volume.import_mesh("labels.tif", cache_option="IN_RAM")  # type: ignore[arg-type]
-        micn.recipes.labelmask(volume, image, cache_option="IN_RAM")  # type: ignore[arg-type]
+        label_data = image.astype("uint16")
+        dna_source = model.sources["DNA"]
+        assert_type(micn.recipes.volume(volume, "signal.tif", channel=1), micn.VolumeChannel)
+        assert_type(micn.recipes.volume(volume, image, affine=np.eye(4)), micn.VolumeChannel)
+        assert_type(micn.recipes.surface(volume, dna_source, iso_threshold=.5), micn.MeshChannel)
+        assert_type(micn.recipes.surface(volume, image, scale=(1., .2, .2)), micn.MeshChannel)
+        assert_type(micn.recipes.labelmask(volume, "labels.tif", resolution=1), micn.MeshChannel)
+        assert_type(micn.recipes.labelmask(volume, dna_source, mesh_resolution=2), micn.MeshChannel)
+        assert_type(micn.recipes.labelmask(volume, label_data, pixel_size=.5), micn.MeshChannel)
+        micn.recipes.volume(volume, dna_source, channel=0)  # type: ignore[call-overload]
+        micn.recipes.surface(volume, "signal.tif", pixel_size=2.)  # type: ignore[call-overload]
+        micn.recipes.labelmask(volume, "labels.tif", affine=np.eye(4))  # type: ignore[call-overload]
+        micn.recipes.volume(volume, image, pixel_size=1., affine=np.eye(4))  # type: ignore[call-overload]
+        micn.recipes.surface(volume, image, affine=np.eye(4), translate=(0., 0.))  # type: ignore[call-overload]
+        micn.recipes.surface(volume, image, resolution=1)  # type: ignore[call-overload]
+        micn.recipes.labelmask(volume, label_data, resolution="dynamic")  # type: ignore[call-overload]
+        micn.recipes.labelmask(volume, image, cache_option="IN_RAM")  # type: ignore[call-overload]
         volume.import_grid(model.sources["DNA"])
         volume.import_grid(model.channels[0])  # type: ignore[call-overload]
     assert_type(viz.volume_shader, micn.VolumeShader)
@@ -172,8 +188,8 @@ if TYPE_CHECKING:
         assert_type(surface.add_channel("Cells", mesh=projected.o.mesh), micn.MeshChannel)
         assert_type(volume.add_channel("Outline", mesh=projected.o.mesh), micn.MeshChannel)
         volume.add_channel("Bad", mesh=projected.o.mesh, shader=micn.VolumeShader())  # type: ignore[call-overload]
-        micn.recipes.surface(volume, "signal.tif", iso_threshold="high")  # type: ignore[arg-type]
-        micn.recipes.volume(volume, "signal.tif", shader=micn.MeshShader())  # type: ignore[arg-type]
+        micn.recipes.surface(volume, "signal.tif", iso_threshold="high")  # type: ignore[call-overload]
+        micn.recipes.volume(volume, "signal.tif", shader=micn.MeshShader())  # type: ignore[call-overload]
         volume.read_grid(source)  # type: ignore[arg-type]
         volume.import_grid(output)  # type: ignore[call-overload]
 
