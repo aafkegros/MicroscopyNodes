@@ -31,7 +31,8 @@ def test_independent_replacement(sources, storage):
     count = len(ds.volume.node_tree.nodes)
     assert isinstance(vol.import_node, ImportMicroscopyVolume)
     assert isinstance(sibling.import_node, ImportMicroscopyVolume)
-    target = vol.import_node.node
+    imported = vol.import_node
+    target = imported.node
     assert vol.import_node.o.grid.socket == target.outputs['Grid']
     assert vol.import_node.i.include.socket == target.inputs['Include']
     assert len(ds.volume.node_tree.nodes) == count
@@ -46,7 +47,7 @@ def test_independent_replacement(sources, storage):
     assert matrix(sibling.import_node.node)[0, 3] == pytest.approx(4 - ds.holder.dataset_intermediate_bbox[0][0])
     before = matrix(sibling.import_node.node)
     other = micn.SourceModel.from_file(sources[1], name="Signal")
-    new = micn.update_source(target, other)
+    new = imported.update_source(other)
     assert new.node != original.node
     assert vol.import_node.node == new.node and new.path == str(sources[1])
     assert sibling.import_node.node == original.node and original.path == str(sources[0])
@@ -58,12 +59,10 @@ def test_independent_replacement(sources, storage):
         stream = streams.stream_for_holder(holder)
         assert len(stream.channels) == 2
         assert target.inputs["Vertex Offset"].default_value != sibling.import_node.node.inputs["Vertex Offset"].default_value
-    micn.update_affine(target, np.diag([2., 2., 2., 1.]))
+    imported.update_affine(np.diag([2., 2., 2., 1.]))
     assert matrix(target)[0, 0] == 2
     np.testing.assert_allclose(matrix(sibling.import_node.node), before)
     for invalid in (original, original.node):
-        with pytest.raises(TypeError, match="SourceModel"):
-            micn.update_source(target, invalid)
         with pytest.raises(TypeError, match="SourceModel"):
             new.update_source(invalid)
     assert new.path == str(sources[1])
@@ -72,7 +71,7 @@ def test_independent_replacement(sources, storage):
 
 def test_scripted_node(sources):
     ds = micn.Dataset()
-    with ds.volume("Custom") as vol:
+    with ds.multichannel("Custom") as vol:
         imported = vol.import_grid(sources[0], name="Initial")
         a = vol.add_channel("A", grid=imported.o.grid)
         b = vol.add_channel("B", grid=imported.o.grid)
@@ -96,14 +95,15 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     ds = shared(sources, "IN_RAM")
     holder = ds.holder.object
     stream = streams.stream_for_holder(holder)
-    target = ds.surface.channels["DNA"].import_node.node
+    imported = ds.surface.channels["DNA"].import_node
+    target = imported.node
     original = matrix(target)
     original[:3, 3] += ds.holder.dataset_intermediate_bbox[0]
     moved = original.copy()
     moved[0, 3] += 1000
     with monkeypatch.context() as patch:
         patch.setattr(streams.pool, "read_sync", lambda *_: pytest.fail("Unexpected data read"))
-        micn.update_affine(target, moved)
+        imported.update_affine(moved)
     assert streams.stream_for_holder(holder) is stream
     projection = Matrix.Scale(.1, 4) @ holder.matrix_world.inverted()
     monkeypatch.setattr(addon_preferences(), "ram_view", "AUTO")
@@ -111,11 +111,11 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
     streams._refresh_scene(bpy.context.scene)
     assert any(c.visible for c in stream.channels)
     assert not next(c for c in stream.channels if target in c.nodes).visible
-    micn.update_affine(target, original)
+    imported.update_affine(original)
     assert len(stream.channels) == 1 and stream.channels[0].key
 
     # A new staging stream must respect calibration edited on retained sources.
-    micn.update_affine(target, moved)
+    imported.update_affine(moved)
     with monkeypatch.context() as patch:
         patch.setattr(streams.pool, "read_sync", lambda *_: pytest.fail("Reread a culled file"))
         ds.import_channel(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Second"))
@@ -128,24 +128,25 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
 
     ds = shared(sources, "IN_RAM")
     stream = streams.stream_for_holder(ds.holder.object)
-    target = ds.volume.channels["DNA"].import_node.node
+    imported = ds.volume.channels["DNA"].import_node
+    target = imported.node
     before = matrix(target)
     with pytest.raises(ValueError, match="invertible"):
-        micn.update_affine(target, np.diag([0, 1, 1, 1]))
+        imported.update_affine(np.diag([0, 1, 1, 1]))
     with pytest.raises(ValueError, match="units"):
-        micn.update_source(target, micn.SourceModel.from_array(np.ones((4, 4, 4)), unit="nm"))
+        imported.update_source(micn.SourceModel.from_array(np.ones((4, 4, 4)), unit="nm"))
 
     def fail(*args, **kwargs):
         raise RuntimeError("Read failed")
 
     monkeypatch.setattr(import_pipeline, "prepare_data", fail)
     with pytest.raises(RuntimeError, match="Read failed"):
-        micn.update_source(target, micn.SourceModel.from_file(sources[1]))
+        imported.update_source(micn.SourceModel.from_file(sources[1]))
     assert ds.volume.channels["DNA"].import_node.path == ds.surface.channels["DNA"].import_node.path
     assert streams.stream_for_holder(ds.holder.object) is stream
     target.inputs["Affine XX"].keyframe_insert("default_value", frame=1)
     with pytest.raises(ValueError, match="animated"):
-        micn.update_affine(target, np.diag([2, 1, 1, 1]))
+        imported.update_affine(np.diag([2, 1, 1, 1]))
     np.testing.assert_array_equal(matrix(target), before)
 
 
@@ -161,6 +162,11 @@ def test_update_label_mesh(sources):
     new = node.update_source(micn.SourceModel.from_array(data * 2, name="New"))
     assert new.path != old and ch.import_node.node == new.node
     assert ch.import_node.node == node.node and ch.name == "Objects"
+    with pytest.raises(ValueError, match="IN_RAM"):
+        node.update_source(data, resolution="dynamic")
+    assert node.update_source(data, pixel_size=2) is node
+    assert node.node.label == "New" and node.node == ch.import_node.node
+    np.testing.assert_allclose(node.affine.diagonal(), [2, 2, 2, 1])
     node.update_affine(np.diag([2, 3, 4, 1]))
     np.testing.assert_array_equal(matrix(node.node).diagonal(), [2, 3, 4, 1])
 
@@ -168,8 +174,8 @@ def test_update_label_mesh(sources):
 def test_saved_binding_and_offline_calibration(sources, tmp_path):
     ds = shared(sources, "PATH")
     holder_name = ds.holder.object.name
-    target = ds.volume.channels["DNA"].import_node.node
-    micn.update_source(target, micn.SourceModel.from_file(sources[1], name="Replacement"))
+    imported = ds.volume.channels["DNA"].import_node
+    imported.update_source(micn.SourceModel.from_file(sources[1], name="Replacement"))
     path = str(tmp_path / "edited.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
     sources[1].rename(tmp_path / "offline.tif")
@@ -180,21 +186,22 @@ def test_saved_binding_and_offline_calibration(sources, tmp_path):
     assert volume.import_node.path == str(sources[1])
     assert sibling.import_node.path == str(sources[0])
     before = matrix(sibling.import_node.node)
-    micn.update_affine(volume.import_node.node, np.diag([5, 5, 5, 1]))
+    volume.import_node.update_affine(np.diag([5, 5, 5, 1]))
     assert matrix(volume.import_node.node)[0, 0] == 5
     np.testing.assert_array_equal(matrix(sibling.import_node.node), before)
 
 
 def test_same_file_independent_calibration(sources):
     ds = shared(sources, "IN_RAM")
-    target = ds.volume.channels["DNA"].import_node.node
+    imported = ds.volume.channels["DNA"].import_node
+    target = imported.node
     sibling = ds.surface.channels["DNA"].import_node.node
     bpy.context.view_layer.update()
     holder = ds.holder.object
     before = np.asarray(holder.matrix_world) @ matrix(sibling)
     source = micn.SourceModel.from_file(sources[0], name="Independent")
     source.affine[0][0] = 3
-    micn.update_source(target, source)
+    imported.update_source(source)
     assert matrix(target)[0, 0] == pytest.approx(3)
     # A wider source can move the holder origin. Its sibling must stay
     # fixed in world coordinates after the compensating matrix shift.
@@ -206,5 +213,5 @@ def test_same_file_independent_calibration(sources):
     with other.volume() as volume:
         volume.import_grid(sources[0], name="Other")
     with pytest.raises(TypeError, match="SourceModel"):
-        micn.update_source(target, other.volume.sources["Other"])
+        imported.update_source(other.volume.sources["Other"])
     assert len(ds.volume.sources) == len(ds.surface.sources) == 1

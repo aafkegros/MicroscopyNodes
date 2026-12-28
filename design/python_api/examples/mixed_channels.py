@@ -10,7 +10,7 @@ import bl_ext.blender_org.microscopynodes as micn
 z, y, x = np.ogrid[-16:17, -24:25, -24:25]
 data = np.exp(-((x / 14)**2 + (y / 10)**2 + (z / 8)**2)).astype("float32")
 ds = micn.Dataset(name="Microscopy")
-with ds.object("Cells") as cells:
+with ds.multichannel("Cells") as cells:
     raw = cells.import_grid(data, name="DNA")
     dna = cells.add_channel("Signal", grid=raw.o.grid,
                             shader=micn.VolumeShader(colormap="magma", opacity=.3))

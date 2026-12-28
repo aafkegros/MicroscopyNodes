@@ -1,0 +1,85 @@
+# Public API simplification
+
+Follow-up to the [import and RAM cleanup](cleanup.md). Blender owns objects, graph links, applied import settings, calibration, bundle entries and materials. Models describe requested work. Readers, requests and editing sessions can disappear without changing what the saved scene means.
+
+Implement and verify each pass independently. The examples below for passes 3–7 describe proposed behavior.
+
+## 1. Remove redundant entry points and dead code
+
+Implemented.
+
+Use `ds.multichannel(name)` for every named graph. Keep `ds.volume()`, `ds.surface()` and `ds.labelmask()` as lazy shortcuts for the default names. Calling an existing handle edits that graph, as does `obj.edit()`. A graph may contain both meshes and volumes.
+
+Use `obj.sources[label]` or `channel.import_node` to access a typed import. Keep `update_source()` and `update_affine()` on those wrappers. Remove the package-level equivalents, the named overloads on handles, `Dataset.mesh()` and unused helpers for axes, URI joining, stream detachment and batch cache checks. Migrate call sites, stubs and reference checks in the same pass. Keep `channel.shader_slot` until pass 4 because it also handles outputs with no managed shader.
+
+**Check** that named graphs, default handles, mixed channels, label meshes, saved files and node updates work. Check public exports and both sets of type hints.
+
+## 2. Share creation and replacement inputs
+
+Implemented. `import_grid()` creates a node in an active object edit. `update_source()` targets a bound node, including one obtained from a reopened scene. Both accept the same source forms through `api.adapters.source_model()` and share the import preparation pipeline.
+
+```python
+with ds.multichannel("Signals") as obj:
+    raw = obj.import_grid(path, channel=2, name="DNA")
+    obj.add_channel("Signal", grid=raw.o.grid)
+
+raw.update_source(other_path, channel=1)
+raw.update_source(processed, axes_order="zyx", pixel_size=(.1, .1, .4))
+raw.update_source(configured_source)
+```
+
+- A file or array defaults to channel 0 and preserves the Blender label. A `SourceModel` supplies its own channel, name and reference level. Explicit `name=` overrides either label without modifying the caller’s model.
+- Incoming data supplies the calibration. Files use reader metadata. Arrays accept XYZ `pixel_size` or `affine`, or `scale` and `translate` in array order. The unit must match the holder.
+- Omitted `resolution` preserves the applied sampling mode. A fixed file level must exist in the incoming file. Arrays use level 0 and explicit models use their selected level. In RAM, `None` and `"dynamic"` request adaptive sampling. File caches and label meshes require fixed levels.
+- Replacement keeps applied storage. Use `update_storage()` to move a grid between storage locations or change levels while keeping registration. Keep pending GUI edits separate from applied settings. A failed replacement leaves the current binding intact.
+- Creation reserves a slot and queues an import. Replacement validates and rebinds the existing node, preserving its links and shaders. Label mesh replacement uses the same source parsing with its own product constraints.
+
+**Check** file, NumPy, lazy array and explicit model parity. Verify label and affine behavior, unchanged node identity and links, independent siblings, failed reads, linked inputs and cancellation.
+
+## 3. Expose granular recipes and remove dataset append methods
+
+The GUI and initial dataset construction already share preparation and application. Neither needs `Dataset.import_channel()` or `Dataset.import_channels()`. Remove both public methods once their replacement workflows are covered. Keep batch coordination internal for multi-object imports, reloads and placement.
+
+```python
+with ds.multichannel("Cells") as cells:
+    signal = micn.recipes.volume(cells, data, name="Signal")
+    outline = micn.recipes.surface(cells, data, name="Outline", iso_threshold=.4)
+
+with ds.labelmask() as labels:
+    objects = micn.recipes.labelmask(labels, segmentation, name="Objects")
+```
+
+- Expose `volume`, `surface` and `labelmask` from `micn.recipes`. Accept the active graph and a file, array or configured source. Return the actual `VolumeChannel` or `MeshChannel`. Choose the recipe by function, independent of graph name.
+- Share graph construction between the public recipes, GUI, default loaders and reloads. Build on `import_grid()`, a file-backed mesh import operation, `add_channel()` and exposed inputs. Preserve the association between each managed import and its output. Use `channel.import_node` for edits.
+- Wire the graph during the edit. Apply metadata-dependent thresholds, histograms and material defaults when preparation completes. Keep a single batch per edit and coordinate all affected trees together for dataset imports. Avoid one export, RAM read or holder resize per recipe.
+- Retain the current file-storage requirement for label meshes. Decide how the default for a label recipe in a RAM graph should work. Keep storage choices on the import.
+- Replace append examples, tests, stubs and reference entries. Retire `build_channels_request()` and other append-only machinery once remaining callers use the shared path. Preserve independent custom graphs, placement, timing, name deduplication and selection.
+- Review public `dynamic_scale` separately against `resolution`, including the distinction between reference level and dynamic sampling.
+
+**Check** appending through a reopened holder, duplicate labels, simultaneous surface and volume, fixed and dynamic grids, label meshes, mixed storage, one coordinated update and unchanged custom graphs.
+
+## 4. Separate shader capacity from source slots
+
+Use the bundle socket to find the branch and the live material link to find its position. Size each combiner from its connected branches. Review `_required_slots()`, `_ensure_channel_capacity()`, preferred source slots, the extra slots preference and shader participation in source slot reservation. Preserve manual connections and slot animation when growing a combiner. Decide whether nullable slot lookup belongs on the branch or channel.
+
+**Check** sparse file indices, many imports feeding one channel, one import feeding several channels, mixed shader outputs, missing branches, manual rewiring and saved scenes.
+
+## 5. Separate import identity, recipe association and read sharing
+
+Trace every use of `_MiN_source_id` before changing it. File channel indices identify reader inputs. Blender nodes own individual bindings. Recipe associations identify GUI-managed paths. Bundle sockets identify outputs. Compatible requests determine read sharing. A copied node or a sibling recipe must be independently editable even if it reads the same data.
+
+Move reload matching and helper lookup behind recipe code. Test how Blender preserves or duplicates identifiers on copy, undo and reopen. Keep runtime lookup local to the live tree. Do not introduce a Python registry. Preserve compatible read sharing across trees and holders under one RAM budget.
+
+**Check** duplicate nodes, mixed calibration, divergent crops, removal, independent replacement, partial recovery, rename, undo and reload without overwriting custom graphs.
+
+## 6. Reduce holder metadata and review older scenes
+
+Keep placement, timing, packed samples and useful creation defaults on the holder. Audit `_MiN_source` and `_MiN_scale` as GUI reload hints. Use applied import settings for existing bindings. Define what the panel should show for ambiguous multi-file graphs. Review older storage inference, affine helpers, name matching and modifier migrations individually. Full 3.x compatibility is outside scope.
+
+**Check** that opening a saved scene requires no source I/O, mixed storage remains independent and missing sources retain saved samples. Distinguish rendering an older graph from editing it.
+
+## 7. Check the scripting workflows and reference
+
+Keep examples runnable from Blender. Demonstrate creation, replacement, storage changes, pending settings, default recipe append and editing an existing holder. Show the difference between two imports, two outputs of one import and a derived output with multiple inputs. Check the generated reference against exports, annotations, stubs and node socket documentation.
+
+**Check** targeted example scripts, runtime signatures, positive and negative type checks, and generated reference pages. Keep the handwritten Python guide separate.

@@ -8,7 +8,7 @@ import sys
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import unquote_to_bytes, urljoin
+from urllib.parse import unquote_to_bytes
 
 import dask.array as da
 import numpy as np
@@ -180,14 +180,6 @@ def _in_unit_of_first_axis(scale: cs.Scale, space_axes):
         return scale.with_unit_converted({axis: scale.unit[space_axes[0]] for axis in space_axes})
     except ValueError:
         return scale
-
-
-def append_uri(uri, append):
-    if Path(uri).exists():
-        return Path(uri) / append
-    if uri[-1] != '/':
-        uri += "/"
-    return urljoin(uri, append)
 
 
 def _s3_store(uri):

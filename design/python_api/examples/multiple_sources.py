@@ -23,7 +23,6 @@ ds = micn.Dataset(name="Overlay")
 with ds.volume() as volume:
     nucleus = volume.import_grid(mask_data, name="Nucleus", scale=(0.4, 0.1, 0.1))
     signal = volume.import_grid(signal_data, name="Signal", scale=(0.4, 0.1, 0.1))
-    assert ds.holder is not None
     split = mg.MaskGrid(
         grid=signal.o.grid, with_="Grid", mask=nucleus.o.grid, holder=ds.holder.object,
     )

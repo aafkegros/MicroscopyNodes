@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
-from os import PathLike
 from typing import Self, overload
 
 import bpy
@@ -79,16 +78,16 @@ class MultiChannelObject(MiNObject):
         """Edit this graph in place and bind new imports on successful exit."""
         return _edit_representation(self)
 
-    def __call__(self, name: str | None = None) -> AbstractContextManager[MultiChannelObject]:
-        """Edit this tree or open another named graph on the same dataset."""
-        return self.edit() if name is None else self.dataset.object(name)
+    def __call__(self) -> AbstractContextManager[Self]:
+        """Edit this tree. Use `dataset.multichannel(name)` for a different graph."""
+        return self.edit()
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         """Read a processed volume channel, using a named grid across trees."""
         return self._editing.read_grid(channel)
 
     def __init__(self, obj: bpy.types.Object) -> None:
-        """Wrap an existing managed child. Create graphs through Dataset.object."""
+        """Wrap an existing managed child. Create graphs through Dataset.multichannel."""
         if local_name(obj) is None:
             raise ValueError("Expected a managed volume or mesh")
         self.dataset = _dataset.Dataset.from_holder(obj.parent)
@@ -289,35 +288,10 @@ class MultiChannelObject(MiNObject):
         can be sampled dynamically or pinned to its own `dataset_resolution`.
         """
         session = self._editing
-        if resolution is not None and resolution != "dynamic" and type(resolution) is not int:
-            raise ValueError("Expected a zero-based resolution or 'dynamic'")
-        level = resolution if isinstance(resolution, int) else None
-        calibrated = any(v is not None for v in (pixel_size, affine, scale, translate, unit))
-        index = 0 if channel is None else channel
-        if isinstance(source, SourceModel):
-            if calibrated or channel is not None or axes_order is not None:
-                raise TypeError("Only name, resolution and storage can be supplied with a SourceModel")
-            if level is not None and level != source.dataset_resolution:
-                raise ValueError("Pass a file path to select a different SourceModel resolution")
-            model = source
-        elif isinstance(source, (Import, bpy.types.Node)):
-            raise TypeError("Pass a file, array or SourceModel. Use an existing import's .o.grid directly.")
-        elif isinstance(source, (str, PathLike)):
-            if calibrated:
-                raise TypeError("File sources use the reader's calibration")
-            model = SourceModel.from_file(source, channel=index, axes_order=axes_order, resolution=level)
-        else:
-            if level not in (None, 0):
-                raise TypeError("An array has only resolution 0")
-            if scale is not None or translate is not None:
-                from ..api.adapters import spatial_affine
-                from ..file_to_array.arrays import array_axes
+        from ..api.adapters import source_model
 
-                if pixel_size is not None or affine is not None:
-                    raise ValueError("Use scale and translate separately from pixel_size or affine")
-                affine = spatial_affine(array_axes(source, axes_order), scale, translate)
-            model = SourceModel.from_array(source, channel=index, axes_order=axes_order,
-                                           pixel_size=pixel_size, affine=affine, unit="µm" if unit is None else unit)
+        model = source_model(source, channel=channel, axes_order=axes_order, resolution=resolution,
+                             pixel_size=pixel_size, affine=affine, scale=scale, translate=translate, unit=unit)
         return session.import_grid(model, name, resolution, cache_option, cache_path)
 
     @overload

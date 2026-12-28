@@ -39,6 +39,69 @@ def test_source_file(sources):
     assert fourth.node == volume.sources["DNA_003"].node
 
 
+@pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
+def test_replace_with_file_and_array(sources, tmp_path, storage):
+    path = tmp_path / "replacement.tif"
+    tifffile.imwrite(path, np.arange(1536, dtype="u2").reshape(8, 3, 8, 8),
+                     imagej=True, metadata={"axes": "ZCYX"})
+    ds = micn.Dataset()
+    with ds.multichannel("Signals") as obj:
+        raw = obj.import_grid(sources[0], name="DNA", cache_option=storage,
+                              cache_path=tmp_path if storage == "PATH" else None, resolution=0)
+        channel = obj.add_channel("Signal", grid=raw.o.grid)
+    node = raw.node
+    grid, frame = channel.grid.socket, channel.shader.frame
+    rebound = micn.Dataset.from_holder(ds.holder.object).objects["Signals"].sources["DNA"]
+    assert rebound.update_source(path, channel=2) is rebound
+    assert raw.path == str(path) and raw.channel_index == 2
+    assert raw.cache_option == storage and raw.resolution == 0
+    assert raw.cache_path == (str(tmp_path) if storage == "PATH" else None)
+    data = da.arange(120, chunks=20, dtype="f4").reshape(2, 3, 4, 5)
+    raw.update_source(data, channel=1, axes_order="czyx", scale=(3, 2, 1), translate=(6, 5, 4))
+    assert raw.channel_index == 1 and raw.resolution == 0
+    np.testing.assert_allclose(raw.affine[:3, 3], [4, 5, 6])
+    np.testing.assert_allclose(raw.affine.diagonal(), [1, 2, 3, 1])
+    assert obj.sources["DNA"].node == node
+    raw.update_source(np.ones((4, 4, 4)), pixel_size=2, name="Filtered")
+    assert list(obj.sources) == ["Filtered"]
+    assert channel.import_node.node == node and channel.grid.socket == grid
+    assert channel.shader.frame == frame and list(obj.channels) == ["Signal"]
+    np.testing.assert_allclose(raw.affine.diagonal(), [2, 2, 2, 1])
+    before = raw.applied_settings
+    with pytest.raises(TypeError, match="calibration"):
+        raw.update_source(path, pixel_size=1)
+    with pytest.raises(ValueError, match="No channel"):
+        raw.update_source(path, channel=4)
+    with pytest.raises(ValueError, match="scale"):
+        raw.update_source(data, axes_order="czyx", pixel_size=1, scale=(1, 1, 1))
+    assert raw.applied_settings == before and raw.node == node
+
+
+def test_replacement_sampling_mode(sources):
+    from .test_volume_sources import write_pyramid
+
+    path = sources[0].with_suffix(".ims")
+    write_pyramid(path)
+    with micn.Dataset().volume() as volume:
+        raw = volume.import_grid(path, resolution=1, name="Fixed")
+    raw.update_source(path)
+    assert raw.resolution == 1
+    before = raw.applied_settings
+    with pytest.raises(ValueError, match="resolution"):
+        raw.update_source(sources[0])
+    assert raw.applied_settings == before
+    raw.update_source(path, resolution=None)
+    assert raw.resolution == "dynamic"
+    raw.update_source(path)
+    assert raw.resolution == "dynamic"
+    raw.update_source(path, resolution=0)
+    assert raw.resolution == 0
+    configured = micn.SourceModel.from_file(path, name="Model", resolution=1)
+    raw.update_source(configured, name="Override")
+    assert raw.resolution == 1 and raw.node.label == "Override"
+    assert configured.name == "Model"
+
+
 def test_source_array(sources):
     data = da.arange(120, chunks=20, dtype="f4").reshape(2, 3, 4, 5)
     with micn.Dataset().volume() as volume:

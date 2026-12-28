@@ -54,7 +54,7 @@ Populate dynamic enums from small metadata descriptors. Keep enum strings alive 
 The [first cleanup pass](cleanup.md) centralizes live reads on the typed import. `is_bound` includes hidden and offline bindings. `is_ram` reports packed storage even if the reader is stopped. `requested_settings` and `applied_settings` each return a fresh immutable snapshot. `apply_settings()` commits pending controls synchronously, including any file export. `update_storage()` starts from the applied source.
 
 ```python
-with ds.object("Cells") as cells:
+with ds.multichannel("Cells") as cells:
     dna = cells.import_grid(path, channel=0, name="DNA", resolution=None, cache_option="IN_RAM")
     membrane = cells.import_grid(path, channel=1, resolution=2,
                                  cache_option="TEMPORARY")

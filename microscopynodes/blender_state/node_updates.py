@@ -1,5 +1,6 @@
 """Edit one bound import in a live geometry tree, independently of its outputs."""
-from typing import TypeAlias
+
+from os import PathLike
 
 import bpy
 
@@ -7,18 +8,14 @@ from ..blender_objects.channel_inputs import is_animated
 from ..data_model import Affine, SourceImport, SourceModel, unique_channel_name, validate_channel_name
 from ..nodes.geometry.import_node import MicroscopyVolumeNode
 from ..nodes.geometry.utilities._import_access import ImportSettings, applied_settings, is_bound, reference_level
-from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, affine as calibration
+from ..nodes.geometry import affine as calibration
 from . import streams
 from .dataset import Dataset
 from .import_pipeline import _reserved_slots, allocate_slot, check_units, node_request, run_import
-from .sources import Import, is_managed_import, source_id, wrap_import
+from .sources import is_managed_import, source_id
 
 
-ImportNode: TypeAlias = bpy.types.Node | ImportMicroscopyVolume | ImportMicroscopyMeshes
-
-
-def _target(target: ImportNode, *, allow_empty=False):
-    node = getattr(target, "node", target)
+def _dataset_for(node: bpy.types.Node, *, allow_empty=False) -> Dataset:
     if not is_managed_import(node) or "Holder" not in node.inputs:
         raise TypeError("Expected a managed microscopy import node")
     if not all(name in node.inputs for name in ("original_path", "channel_ix", "Channel Affine Matrix")):
@@ -31,19 +28,12 @@ def _target(target: ImportNode, *, allow_empty=False):
     dataset = Dataset.from_holder(holder.default_value)
     if node not in dataset._imports():
         raise ValueError("The import does not belong to this holder")
-    return dataset, node
+    return dataset
 
 
-def update_affine(node: ImportNode, affine: Affine) -> None:
-    """Set one bound import's absolute 4×4 transform from XYZ voxels to physical dataset
-    coordinates.
-
-    Accepts a typed import wrapper or its Blender node. Pass the full invertible affine,
-    including translation. All downstream uses of this node move together. Other imports and the
-    holder bounds stay fixed. Linked or animated calibration inputs must be writable before
-    updating.
-    """
-    ds, node = _target(node)
+def update_affine(node: bpy.types.Node, affine: Affine) -> None:
+    """Change calibration without resizing or repositioning the holder."""
+    ds = _dataset_for(node)
     holder = ds.holder
     values = calibration.translated(SourceModel._validate_affine(affine), -holder.dataset_intermediate_bbox[0])
     calibration.write_all([(node, values)])
@@ -51,22 +41,29 @@ def update_affine(node: ImportNode, affine: Affine) -> None:
         streams._refresh_scene(ds.scene.scene)
 
 
-def update_source(node: ImportNode, source: SourceModel) -> Import:
-    """Replace the data and calibration of a bound import and return its typed wrapper.
+def update_source(node: bpy.types.Node, source, *, name, resolution, **options) -> None:
+    """Resolve the replacement against the applied binding, ignoring pending UI edits."""
+    from ..api.adapters import source_model
 
-    Pass the wrapper or its Blender node and a `SourceModel` in the dataset's physical unit. All
-    outputs wired to this node see the new data. The bundle, shader and downstream links remain
-    in place. Other imports of the same file are independent.
-
-    The node label can change to match the new source. Replacement fails if it would overwrite
-    linked or animated source settings.
-    """
-    if not isinstance(source, SourceModel):
-        raise TypeError("Pass a SourceModel to update_source(). To reuse a grid, link its .o.grid output.")
-    ds, node = _target(node)
+    ds = _dataset_for(node)
     settings = applied_settings(node) if "Grid" in node.outputs else None
-    run_import(_replacement_request(ds, node, source, settings), dataset=ds)
-    return wrap_import(node)
+    ram = settings is not None and settings.cache_option == "IN_RAM"
+    if resolution == "current":
+        dynamic = settings is not None and settings.resolution == "dynamic"
+        # Fixed file inputs retain their level. Models and arrays carry their own.
+        resolution = reference_level(node) if not dynamic and isinstance(source, (str, PathLike)) else None
+    else:
+        if resolution == "dynamic" and not ram:
+            raise ValueError("Dynamic resolution requires IN_RAM storage")
+        dynamic = ram and resolution in (None, "dynamic")
+    model = source_model(source, resolution=resolution, **options)
+    if name is None and not isinstance(source, SourceModel):
+        name = node.label or model.name
+    if name is not None:
+        model = model.model_copy(update={"name": name})
+    if settings:
+        settings = settings._replace(resolution="dynamic" if dynamic else model.dataset_resolution)
+    run_import(_replacement_request(ds, node, model, settings), dataset=ds)
 
 
 def _replacement_request(ds, node, source, settings: ImportSettings | None, *, reload=False):
@@ -179,7 +176,7 @@ def validate_storage(location, path):
 
 def update_storage(node, cache_option, cache_path, resolution):
     """Use applied sockets, even while the node editor has unrelated pending edits."""
-    ds, node = _target(node)
+    ds = _dataset_for(node)
     current = applied_settings(node)
     location = current.cache_option if cache_option is None else cache_option
     if location is None:
@@ -197,7 +194,7 @@ def update_storage(node, cache_option, cache_path, resolution):
 
 def settings_request(node: MicroscopyVolumeNode, *, reload=False):
     """Use the editor's requested settings for both modal and synchronous Apply."""
-    ds, node = _target(node, allow_empty=not node.inputs["original_path"].default_value)
+    ds = _dataset_for(node, allow_empty=not node.inputs["original_path"].default_value)
     options = None
     if not node.file_path.startswith("array://") and node.get("_MiN_menu_path") != node.file_path:
         if node.cache_option != "IN_RAM":

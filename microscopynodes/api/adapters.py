@@ -1,10 +1,51 @@
 """Translate image-style arguments into native calibration and visualization settings."""
 from collections.abc import Sequence
 
+from os import PathLike
+
 import numpy as np
 from cmap import Colormap
 
-from ..data_model import SourceModel, ChannelVizModel, ColormapLike, Contrast, DatasetModel
+from ..data_model import (
+    Affine, ChannelVizModel, ColormapLike, Contrast, DatasetModel, FilePath, Image, PixelSize,
+    Resolution, SourceModel,
+)
+
+
+def source_model(
+    source: SourceModel | FilePath | Image, *, channel: int | None, axes_order: str | None,
+    resolution: Resolution | None, pixel_size: PixelSize | None, affine: Affine | None,
+    scale: Sequence[float] | None, translate: Sequence[float] | None, unit: str | float | None,
+) -> SourceModel:
+    """Select and calibrate one source for creation or replacement, independent of its binding."""
+    if resolution is not None and resolution != "dynamic" and type(resolution) is not int:
+        raise ValueError("Expected a zero-based resolution or 'dynamic'")
+    level = resolution if isinstance(resolution, int) else None
+    calibrated = any(v is not None for v in (pixel_size, affine, scale, translate, unit))
+    if isinstance(source, SourceModel):
+        if calibrated or channel is not None or axes_order is not None:
+            raise TypeError("Only name, resolution and storage can be supplied with a SourceModel")
+        if level is not None and level != source.dataset_resolution:
+            raise ValueError("Pass a file path to select a different SourceModel resolution")
+        return source
+
+    index = 0 if channel is None else channel
+    if isinstance(source, (str, PathLike)):
+        if calibrated:
+            raise TypeError("File sources use the reader's calibration")
+        return SourceModel.from_file(source, channel=index, axes_order=axes_order, resolution=level)
+    if not isinstance(source, Image):
+        raise TypeError("Pass a file, array or SourceModel. Use an existing import's .o.grid directly.")
+    if level not in (None, 0):
+        raise TypeError("An array has only resolution 0")
+    if scale is not None or translate is not None:
+        from ..file_to_array.arrays import array_axes
+
+        if pixel_size is not None or affine is not None:
+            raise ValueError("Use scale and translate separately from pixel_size or affine")
+        affine = spatial_affine(array_axes(source, axes_order), scale, translate)
+    return SourceModel.from_array(source, channel=index, axes_order=axes_order,
+                                  pixel_size=pixel_size, affine=affine, unit="µm" if unit is None else unit)
 
 
 def spatial_affine(

@@ -378,19 +378,6 @@ def _update_status(scene):
             scene.MiN_progress_str = log
 
 
-def detach_stream(holder):
-    """Stop only this holder's reader, including any unfinished batch."""
-    for stream in list(_streams):
-        if stream.holder == holder:
-            _streams.remove(stream)
-            pool.release(stream)
-    if not _streams:
-        _update_status(bpy.context.scene)
-        stop_streams()
-    else:
-        _refresh_scene(bpy.context.scene, budget_only=True)
-
-
 def stop_streams(*_):
     _streams.clear()
     pool.close()

@@ -38,7 +38,7 @@ def test_holder_packs_aligned_ranges():
 
 def test_append_retains_offline_ranges_until_removed(sources, tmp_path):
     ds = micn.Dataset()
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         missing = obj.import_grid(sources[0])
         array = obj.import_grid(np.arange(512, dtype="f4").reshape(8, 8, 8))
     holder = ds.holder.object
@@ -118,7 +118,7 @@ def test_packed_geometry_survives_without_reader(sources, tmp_path):
 
 def test_restart_mixed_in_fresh_process(sources, tmp_path):
     ds = micn.Dataset(cache_option="PATH", cache_path=tmp_path)
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         disk = obj.import_grid(sources[0], name="Disk")
         live = obj.import_grid(sources[1], name="Live", cache_option="IN_RAM")
         entry = obj.add_channel("Signal", grid=live.o.grid)
@@ -168,7 +168,7 @@ def test_restart_mixed_in_fresh_process(sources, tmp_path):
 
 def test_partial_recovery_and_retry(sources, tmp_path):
     ds = micn.Dataset()
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         obj.import_grid(sources[0], name="Missing")
         obj.import_grid(np.arange(512, dtype="f4").reshape(8, 8, 8), name="Array")
         obj.import_grid(sources[1], name="Live")
@@ -226,7 +226,7 @@ def test_add_menu_uses_owning_tree(sources, tmp_path):
     from microscopynodes.ui.node_menus.geometry_ops import _initialize_import
 
     ds = micn.Dataset(cache_option="PATH", cache_path=tmp_path)
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         tree = obj.node_tree
     other = micn.Dataset(sources[0])
     bpy.context.scene.MiN_reload = other.holder.object
@@ -272,7 +272,7 @@ def test_legacy_storage_from_sockets(sources, tmp_path):
 
 def test_file_edit_does_not_resume_saved_ram(sources, tmp_path):
     ds = micn.Dataset()
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         obj.import_grid(sources[0], name="Live")
         obj.import_grid(sources[1], name="Disk", cache_option="TEMPORARY")
     holder = ds.holder.object.name

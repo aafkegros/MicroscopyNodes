@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from functools import cached_property
 
 from os import PathLike
@@ -292,12 +292,8 @@ class Dataset:
         """Live multichannel objects keyed by the name in each managed modifier."""
         return _Objects(self)
 
-    def mesh(self, name: str) -> AbstractContextManager[MultiChannelObject]:
-        """Open a named graph, equivalent to `object(name)`."""
-        return self.object(name)
-
     @contextmanager
-    def object(self, name: str) -> Iterator[MultiChannelObject]:
+    def multichannel(self, name: str) -> Iterator[MultiChannelObject]:
         """Edit a named graph, creating it on first use. Grids and meshes can share one graph."""
         from .import_pipeline import _preserve_selection
 

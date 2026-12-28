@@ -20,7 +20,6 @@ def specimen() -> np.ndarray:
 
 ds = micn.add_image(specimen()[1])
 assert ds.volume.exists
-assert ds.holder is not None
 holder = ds.holder.object
 scene = bpy.context.scene
 bpy.context.view_layer.update()

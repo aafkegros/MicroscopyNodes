@@ -137,8 +137,8 @@ def _node_reference(namespace, groups):
             f"## {name}", f"**Blender group** `{display_name}`", ast.get_docstring(group) or "",
             _node_signature(alias, name, args),
         ])
-        if name == "ImportMicroscopyVolume":
-            sections.append("**Managed import** returned by `MultiChannelObject.import_grid()`")
+        if any(ast.unparse(base) == "_ImportAccess" for base in group.bases):
+            sections.append("**Managed import** available through `obj.sources[label]` or `channel.import_node`")
             access = ast.parse(path.with_name("_import_access.py").read_text(encoding="utf-8"))
             base = next(cls for cls in access.body if isinstance(cls, ast.ClassDef) and cls.name == "_ImportAccess")
             properties = ["| Property | Type |", "| --- | --- |"]
@@ -146,17 +146,21 @@ def _node_reference(namespace, groups):
             for method in [*base.body, *group.body]:
                 if not isinstance(method, ast.FunctionDef) or method.name.startswith("_"):
                     continue
+                if any(ast.unparse(d) == "overload" for d in method.decorator_list):
+                    continue
                 if any(ast.unparse(d) == "property" for d in method.decorator_list):
                     properties.append(f"| `.{method.name}` | `{ast.unparse(method.returns)}` |")
                 else:
                     method.args.args.pop(0)
                     methods.extend([_node_signature("import_node", method.name, method.args, method.returns),
                                     ast.get_docstring(method) or ""])
-            fields = next(cls for cls in access.body if isinstance(cls, ast.ClassDef) and cls.name == "ImportSettings")
-            settings = [f"`.{ast.unparse(f.target)}` (`{ast.unparse(f.annotation)}`)"
-                        for f in fields.body if isinstance(f, ast.AnnAssign)]
-            sections.extend(["\n".join(properties), "**ImportSettings**", ", ".join(settings),
-                             *methods, "**Geometry Nodes sockets**"])
+            sections.append("\n".join(properties))
+            if name == "ImportMicroscopyVolume":
+                fields = next(cls for cls in access.body if isinstance(cls, ast.ClassDef) and cls.name == "ImportSettings")
+                settings = [f"`.{ast.unparse(f.target)}` (`{ast.unparse(f.annotation)}`)"
+                            for f in fields.body if isinstance(f, ast.AnnAssign)]
+                sections.extend(["**ImportSettings**", ", ".join(settings)])
+            sections.extend([*methods, "**Geometry Nodes sockets**"])
         rows = ["| Socket | Type |", "| --- | --- |"]
         for accessor, prefix in (("_Inputs", "i"), ("_Outputs", "o")):
             sockets = [

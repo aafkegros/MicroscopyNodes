@@ -30,7 +30,6 @@ with ds.surface() as surface:
     outline = surface.channels["Nucleus"]
     assert isinstance(source, micn.VolumeChannel) and isinstance(outline, micn.MeshChannel)
     signal = surface.read_grid(source)
-    assert ds.holder is not None
     projected = mg.ProjectGridToMesh(
         grid=signal, mesh=outline.mesh, holder=ds.holder.object,
         distance=0.5, samples=12, direction="Both", name="signal_mean",

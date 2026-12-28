@@ -13,13 +13,13 @@ def test_named_volume_and_mesh(sources, storage):
     ds = micn.Dataset(cache_option=storage, cache_path=sources[0].parent)
     objects = ds.objects
     assert not objects
-    with ds.volume("Fluorescence") as first:
+    with ds.multichannel("Fluorescence") as first:
         a = first.import_grid(sources[0], name="DNA")
         dna = first.add_channel("Signal", grid=a.o.grid)
-    with ds.volume("EM") as second:
+    with ds.multichannel("EM") as second:
         b = second.import_grid(sources[0], name="DNA")
         em = second.add_channel("Signal", grid=b.o.grid, shader=micn.VolumeShader(emission=False))
-    with ds.mesh("Annotations") as mesh:
+    with ds.multichannel("Annotations") as mesh:
         grid = mesh.read_grid(em)
         outline = mesh.add_channel("Outline", mesh=g.GridToMesh(grid=grid).o.mesh)
     assert set(objects) == {"EM", "Annotations", "Fluorescence"}
@@ -34,7 +34,7 @@ def test_named_volume_and_mesh(sources, storage):
         stream = streams.stream_for_holder(ds.holder.object)
         stream.sync_imports()
         assert {node for channel in stream.channels for node in channel.nodes} == {a.node, b.node}
-    with ds.volume("Fluorescence") as same:
+    with ds.multichannel("Fluorescence") as same:
         assert same.object == first.object
         same.add_channel("Copy", grid=same.channels["Signal"].grid)
     assert "Copy" in first.channels and "Copy" not in second.channels
@@ -56,7 +56,7 @@ def test_mixed_example(example):
 @pytest.mark.parametrize("mesh_first", [False, True])
 def test_mixed_channels(sources, tmp_path, mesh_first):
     ds = micn.Dataset(cache_option="PATH", cache_path=tmp_path)
-    with ds.object("Cells") as obj:
+    with ds.multichannel("Cells") as obj:
         raw = obj.import_grid(sources[0], name="DNA")
         if mesh_first:
             first = obj.add_channel("Mesh", mesh=g.Cube().o.mesh)
@@ -84,7 +84,7 @@ def test_mixed_channels(sources, tmp_path, mesh_first):
     grid.visible = False
     mesh.shader.emission = False
     assert mesh.visible and not grid.visible and grid.shader.emission
-    with ds.mesh("Cells") as same:
+    with ds.multichannel("Cells") as same:
         same.replace_channel("Mesh", mesh=g.Cube().o.mesh)
         same.replace_channel("Grid", grid=grid.grid)
     obj._ensure_channel_capacity(14)
@@ -121,7 +121,7 @@ def test_mixed_recipe_slicing_and_edits(sources):
     model.slice_cube_mode = "SHADER"
     ds = micn.Dataset(model)
     signal, = ds.volume.channels.values()
-    with ds.object("volume") as obj:
+    with ds.multichannel("volume") as obj:
         outline = obj.add_channel("Outline", mesh=g.GridToMesh(grid=signal.grid).o.mesh)
     output = obj.material.node_tree.nodes["Material Output"]
     paths = [output.inputs[key] for key in ("Surface", "Volume")]
@@ -152,7 +152,7 @@ def test_mapping_follows_blender(sources):
     ds = micn.Dataset()
     attached = micn.Dataset.from_holder(ds.holder.object)
     live = attached.objects
-    with ds.mesh("Annotations") as mesh:
+    with ds.multichannel("Annotations") as mesh:
         entry = mesh.add_channel("Cube", mesh=g.Cube().o.mesh)
     original = live["Annotations"]
     key = entry.identifier
@@ -163,10 +163,10 @@ def test_mapping_follows_blender(sources):
     assert "Annotations" not in live
     assert live["Renamed"].channels["Cube"].identifier == key
     assert original.object == mesh.object and original.object.name == "Renamed"
-    with ds.volume("Renamed") as reopened:
+    with ds.multichannel("Renamed") as reopened:
         assert reopened.object == original.object
     with pytest.raises(ValueError, match="name"):
-        with ds.mesh("  "):
+        with ds.multichannel("  "):
             pass
     assert len(live) == 1
     obj = original.object
@@ -180,7 +180,7 @@ def test_mapping_follows_blender(sources):
 
 def test_named_imports_reserve_slots_and_keep_default_recipes_separate(sources):
     ds = micn.Dataset()
-    with ds.volume("Volume detail") as custom:
+    with ds.multichannel("Volume detail") as custom:
         imported = custom.import_grid(sources[0], name="A")
         channel = custom.add_channel("Raw", grid=imported.o.grid)
     channel.shader.opacity = .23
@@ -197,7 +197,7 @@ def test_named_imports_reserve_slots_and_keep_default_recipes_separate(sources):
 def test_named_reopen_and_reload(sources, tmp_path):
     model = micn.DatasetModel.from_file(sources[0], cache_option="PATH", cache_path=tmp_path)
     ds = micn.Dataset(model)
-    with ds.volume("EM") as custom:
+    with ds.multichannel("EM") as custom:
         imported = custom.import_grid(model.channels[0].source)
         signal = custom.add_channel("Density", grid=imported.o.grid)
         signal.shader.opacity = .31
@@ -214,7 +214,7 @@ def test_named_reopen_and_reload(sources, tmp_path):
     assert set(restored.objects) == {"volume", "EM"}
     assert restored.objects["EM"].object.name == "Renamed"
     assert restored.volume.object.name == "Original"
-    with restored.volume("EM") as reopened:
+    with restored.multichannel("EM") as reopened:
         current = reopened.channels["Density"]
         assert current.identifier == identifier
         frame = current.shader.frame
@@ -230,7 +230,7 @@ def test_named_reopen_and_reload(sources, tmp_path):
 
 def test_named_placement_and_gui_channel(sources):
     ds = micn.Dataset()
-    with ds.volume("A") as first:
+    with ds.multichannel("A") as first:
         a = first.import_grid(sources[0], name="DNA")
         first.add_channel("DNA", grid=a.o.grid)
     translation = a.i.affine_xt.socket
@@ -252,7 +252,11 @@ def test_named_object_example(example):
     assert objects["Fluorescence"].channels["Signal"].shader.opacity != pytest.approx(.25)
     assert objects["Annotations"].channels["Nucleus"].inputs["Threshold"].value == pytest.approx(.45)
     membrane = objects["Membrane"].channels["Signal"].import_node
-    assert membrane.path == result["sharper"].source
+    assert membrane.node == result["raw"].node
+    reader = streams.stream_for_holder(result["ds"].holder.object)
+    data = next(c.channel.data for c in reader.channels if membrane.node in c.nodes)
+    assert data.source == membrane.path
+    assert data.data.compute() == pytest.approx(result["membrane"] ** 2)
     assert membrane.affine[0, 3] == 1 and result["nucleus"].affine[0, 3] == 0
 
 
@@ -271,7 +275,7 @@ def test_mapping_resolves_exact_blender_child(sources):
     assert ds.objects["surface"].object == original
     assert ds.objects["Second surface"].object == duplicate
     other = micn.Dataset()
-    with other.mesh("Second surface") as independent:
+    with other.multichannel("Second surface") as independent:
         assert independent.object.name != duplicate.name
         assert other.objects["Second surface"].object == independent.object
         assert ds.objects["Second surface"].object == duplicate
@@ -283,8 +287,7 @@ def test_default_handles_are_local_aliases(sources, key):
     for ds in (a, b):
         handle = getattr(ds, key)
         assert not handle.exists and not handle.channels and not ds.objects
-        editor = ds.volume if key == "volume" else ds.mesh
-        with editor(key) as obj:
+        with ds.multichannel(key) as obj:
             assert obj is handle and ds.objects[key] is obj
             assert obj.local_name == key
             assert obj.gn_mod.name == f"[Microscopy Nodes {key}]"
@@ -314,13 +317,13 @@ def test_modifier_keys_are_independent_of_object_and_frame_names(sources):
     ds = micn.Dataset()
     cube = ds.slicecube.object
     axes = ds.axes.object
-    with ds.mesh("channels") as obj:
+    with ds.multichannel("channels") as obj:
         obj.object.name = "Display name"
         obj._gn_frame().name = "[Channels Frame]"
     attached = micn.Dataset.from_holder(ds.holder.object)
     assert attached.objects["channels"].object == obj.object
     for name in ("slicecube", "Axes detail", "surface detail"):
-        with attached.mesh(name) as mesh:
+        with attached.multichannel(name) as mesh:
             assert attached.objects[name].object == mesh.object
     assert attached.slicecube.object == cube and attached.axes.object == axes
     assert not attached.surface.exists
@@ -367,9 +370,9 @@ def test_moving_a_default_recipe_to_a_custom_key(sources):
 
 def test_sources_are_individual_tree_instances(sources):
     ds = micn.Dataset()
-    with ds.volume("First") as first:
+    with ds.multichannel("First") as first:
         a = first.import_grid(sources[0], name="DNA")
-    with ds.volume("Second") as second:
+    with ds.multichannel("Second") as second:
         b = second.import_grid(sources[0], name="DNA")
     assert first.sources["DNA"].node == a.node
     assert second.sources["DNA"].node == b.node != a.node

@@ -79,7 +79,6 @@ if __name__ == "__main__":
         axes_order="czyx", channel_names=["Cells", "Signal"],
         surface=[True, False], volume=[False, True], emission=[False, None],
     )
-    assert ds.holder is not None
     with ds.surface() as surface:
         source = ds.volume.channels["Signal"]
         outline = surface.channels["Cells"]

@@ -1,13 +1,11 @@
 """Design-only public interface. Use the stubs directory as a type-checker root."""
 from collections.abc import Sequence
 from cmap import Colormap, ColormapLike
-from bpy.types import Node
 from . import nodes as nodes
-from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 from .models import (
     ChannelModel as ChannelModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,
-    SceneModel as SceneModel, Contrast as Contrast, Affine, Cache, Image, Path,
+    SceneModel as SceneModel, Contrast as Contrast, Cache, Image, Path,
 )
 from .scene import (
     ChannelInput as ChannelInput, Scene as Scene, Dataset as Dataset, MultiChannelObject as MultiChannelObject,
@@ -18,11 +16,6 @@ from .shader import (
     VolumeShader as VolumeShader, VolumeBranch as VolumeBranch,
     MeshShader as MeshShader, MeshBranch as MeshBranch,
 )
-
-_ImportNode = Node | ImportMicroscopyVolume | ImportMicroscopyMeshes
-
-def update_source(node: _ImportNode, source: SourceModel) -> ImportMicroscopyVolume | ImportMicroscopyMeshes: ...
-def update_affine(node: _ImportNode, affine: Affine) -> None: ...
 
 def add_image(
     data: Image, *, name: str | None = None,

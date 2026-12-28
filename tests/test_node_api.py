@@ -69,7 +69,7 @@ def test_native_group_reuse():
 
 def test_custom_import_instances(sources):
     ds = micn.Dataset()
-    with ds.object("Cells") as cells:
+    with ds.multichannel("Cells") as cells:
         raw = cells.import_grid(sources[0], name="DNA")
         signal = cells.add_channel("Signal", grid=raw.o.grid)
     node = raw.node

@@ -22,7 +22,7 @@ def test_script_before_and_after_recipe(sources, storage):
     model = micn.DatasetModel.from_file(sources[0], cache_option=storage, cache_path=sources[0].parent)
     ds.update(model)
     recipe = next(n for n in ds.volume.sources.values() if n.node != first.node)
-    with ds.volume("Annotations") as overlay:
+    with ds.multichannel("Annotations") as overlay:
         unused = overlay.import_grid(sources[1], name="Independent")
         unused.node.inputs["Include"].default_value = False
     if storage == "PATH":
@@ -69,7 +69,7 @@ def test_gui_reload_preserves_scripted_array(sources):
 @pytest.mark.parametrize("destination", ["PATH", "IN_RAM"])
 def test_reload_preserves_independent_ram_file(sources, destination, tmp_path):
     ds = micn.Dataset(sources[0])
-    with ds.volume("Custom") as obj:
+    with ds.multichannel("Custom") as obj:
         raw = obj.import_grid(sources[1], name="Extra")
         obj.add_channel("Output", grid=raw.o.grid)
     raw.update_affine(np.diag([3., 1., 1., 1.]))
@@ -98,9 +98,9 @@ def test_matching_scripted_inputs_share_recipe_budget(sources, monkeypatch):
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 8)
     ds = micn.Dataset()
     source = micn.SourceModel.from_file(sources[0])
-    with ds.volume("A") as first:
+    with ds.multichannel("A") as first:
         a = first.import_grid(source, resolution=0)
-    with ds.volume("B") as second:
+    with ds.multichannel("B") as second:
         b = second.import_grid(sources[0], resolution=0)
     reader = streams.stream_for_holder(ds.holder.object)
     assert a.node != b.node

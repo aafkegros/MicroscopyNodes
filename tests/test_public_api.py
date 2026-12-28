@@ -26,8 +26,17 @@ def test_scripting_signatures():
     assert not hasattr(micn.MultiChannelObject, "bundle")
     for cls in (micn.VolumeChannel, micn.MeshChannel):
         assert not hasattr(cls, "source")
-    for update in (micn.update_source, ImportMicroscopyVolume.update_source, ImportMicroscopyMeshes.update_source):
-        assert get_type_hints(update)["source"] is micn.SourceModel
+    assert not hasattr(micn.Dataset, "mesh") and not hasattr(micn.Dataset, "object")
+    assert list(signature(micn.Dataset.multichannel).parameters) == ["self", "name"]
+    assert list(signature(micn.MultiChannelObject.__call__).parameters) == ["self"]
+    for module in (micn, micn.api):
+        assert not hasattr(module, "update_source") and not hasattr(module, "update_affine")
+    for update in (ImportMicroscopyVolume.update_source, ImportMicroscopyMeshes.update_source):
+        variants = get_overloads(update)
+        assert len(variants) == 3
+        assert get_type_hints(variants[0])["source"] is micn.SourceModel
+        assert "channel" in signature(variants[1]).parameters
+        assert "scale" in signature(variants[2]).parameters
     assert not hasattr(micn.Dataset, "set_state")
     assert not hasattr(micn.MultiChannelObject, "import_node")
     assert not hasattr(micn.Dataset, "add_channel")
@@ -150,14 +159,16 @@ def test_generated_reference(reference_pages):
     assert "import_scale:ImportScale" in compact and "ImportScale=Literal[" in compact
     assert "contrast_input:FloatSocket" in compact
     assert "import_node:ImportMicroscopyVolume|ImportMicroscopyMeshes|None" in compact
-    assert "update_source(node:ImportNode,source:SourceModel)->Import" in compact
+    assert "update_source(node:" not in compact
     assert "add_channel(name:str,*,mesh:" in compact
     assert "add_channel(name:str,*,grid:" in compact
     assert "object:Object" in compact and "channels:list[ChannelModel]" in compact
     assert micn.SourceModel.model_fields["affine"].description in text
     assert "_apply_batch" not in text and "_defaults:" not in text
 
-    assert "import_node.update_storage(" in compact
+    assert compact.count("import_node.update_source(") == 2
+    assert compact.count("import_node.update_affine(") == 2
+    assert compact.count("import_node.update_storage(") == 1
     assert "import_node.apply_settings()" in compact
     assert "<code>.is_bound</code>" in reference_pages["geometry"]
     assert "<code>.requested_settings</code>" in reference_pages["geometry"]

@@ -30,7 +30,6 @@ with micn.Dataset().volume() as volume:
 
 
 # Separate the three independent examples in world space.
-assert ds.holder and labels.holder and overlay.holder
 spacing = 1.2 * max(ds.holder.dataset_size)
 labels.holder.object.location.x -= spacing
 overlay.holder.object.location.x += spacing

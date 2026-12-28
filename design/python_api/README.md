@@ -2,6 +2,8 @@
 
 Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for supported calls and limits.
 
+The [public API simplification plan](public_api_cleanup.md) covers the next seven passes.
+
 The [import API cleanup plan](cleanup.md) covers node access, preparation and RAM lifecycle management.
 
 The [node rewrite subplan](node_rewrite.md) describes how the GUI and Python builders share nodebpy classes.
@@ -73,7 +75,7 @@ attached.import_channels([
 print(ds.volume.sources["Signal"].channel_index)
 ```
 
-`ds.import_channel(source)` is the single-source form. Both return typed import nodes for the first enabled recipe, individually or as a list in input order. Appends use the holder’s storage, units, bounds and timing. Existing file imports can stay offline. Existing RAM bindings need their active stream, so reload those data first after reopening a scene.
+`ds.import_channel(source)` is the single-source form. Both return typed import nodes for the first enabled recipe, individually or as a list in input order. Appends use the holder’s storage, units, bounds and timing. Existing file imports can stay offline. RAM appends recover readable bindings from Blender and retain saved samples for offline sources.
 
 
 ### Sources and default channels
@@ -130,7 +132,7 @@ The editor creates its representation on entry. On successful exit it prepares t
 - `output.visible` mutes or unmutes the shader link for one managed output. Its geometry stays available.
 - For a custom import with an unlinked socket, `raw.node.inputs["Include"].default_value` controls the entire import instance. `output.included` reads the corresponding control if the output has an associated import. It returns `None` for derived outputs without a binding or an arbitrary computed link. RAM follows actual import instances in the holder's trees. A disconnected but included duplicate still requests its own view. A computed link keeps the buffer resident for Geometry Nodes to evaluate.
 
-Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.channels["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. Use `obj.sources[name]` to access the existing import, including from `Dataset.from_holder`. Call `obj.sources[label].update_source(model.sources[name])` to replace one input. Runtime channels expose `import_node`, while `ChannelModel.source` describes input data before loading.
+Use `with ds.surface() as surface` and `surface.read_grid(ds.volume.channels["Inside"])` to read a named grid into another tree. Use `replace_channel` to change the incoming geometry without reallocating its shader. Use `obj.sources[name]` to access the existing import, including from `Dataset.from_holder`. Call `obj.sources[label].update_source(path, channel=1)` to replace one input. An array or `SourceModel` works too. Bare inputs retain the Blender label. Use `name=` to change it. Runtime channels expose `import_node`, while `ChannelModel.source` describes input data before loading.
 
 ### Channel controls
 
@@ -307,7 +309,7 @@ with micn.Dataset().volume() as volume:
 print(ds.volume.sources["GFP"].path)
 ```
 
-Each dataset has three lazy default handles and can have additional named objects. All use `micn.MultiChannelObject`. Use `with ds.volume("Fluorescence") as fluorescence:` or `with ds.mesh("Annotations") as annotations:` to create or edit a named object. The live `ds.objects` mapping uses the name inside each child’s `[Microscopy Nodes …]` modifier. Object renames and automatic numeric suffixes leave these keys intact. `ds.surface()` and `ds.labelmask()` open the same handles as `ds.mesh("surface")` and `ds.mesh("labelmask")`. Calling an existing handle opens a temporary editing session and yields that same wrapper. The first edit creates the Blender object if needed. You can continue to access the object, material and channels after the block ends.
+Each dataset has three lazy default handles and can have additional named objects. All use `micn.MultiChannelObject`. Use `with ds.multichannel("Fluorescence") as fluorescence:` or `with ds.multichannel("Annotations") as annotations:` to create or edit a named object. The live `ds.objects` mapping uses the name inside each child’s `[Microscopy Nodes …]` modifier. Object renames and automatic numeric suffixes leave these keys intact. `ds.surface()` and `ds.labelmask()` open the same handles as `ds.multichannel("surface")` and `ds.multichannel("labelmask")`. Calling an existing handle opens a temporary editing session and yields that same wrapper. The first edit creates the Blender object if needed. You can continue to access the object, material and channels after the block ends.
 
 ```python
 ds = micn.Dataset("Overlay", cache_option="TEMPORARY")  # Supports label meshes too.

@@ -75,9 +75,6 @@ class Axes(MiNObject):
             set_modifier_input(self.gn_mod, i, True)
         return
 
-    def ensure_links_of_objects(self, dataset):
-        return
-
     def init_gn(self):
         material = self.init_material_axes()
         self._ensure_material_slot(material)

@@ -1,10 +1,11 @@
 """Operations on a single Blender import instance shared by both nodebpy groups."""
-from typing import NamedTuple, Self, TYPE_CHECKING
+from collections.abc import Sequence
+from typing import Literal, NamedTuple, Self, TYPE_CHECKING, overload
 
 import bpy
 import numpy as np
 
-from ....data_model import Affine, CacheOption, Resolution
+from ....data_model import Affine, CacheOption, FilePath, Image, PixelSize, Resolution
 if TYPE_CHECKING:
     from .... import SourceModel
 else:
@@ -115,13 +116,52 @@ class _ImportAccess:
         """Zero-based channel index within the original data."""
         return self.node.inputs["channel_ix"].default_value
 
-    def update_source(self, source: SourceModel) -> Self:
-        """Rebind this instance and return it. Other imports keep their current data."""
+    @overload
+    def update_source(
+        self, source: SourceModel, *, name: str | None = None,
+        resolution: Resolution | Literal["current"] | None = "current",
+    ) -> Self: ...
+
+    @overload
+    def update_source(
+        self, source: FilePath, *, channel: int = 0, name: str | None = None,
+        axes_order: str | None = None, resolution: Resolution | Literal["current"] | None = "current",
+    ) -> Self: ...
+
+    @overload
+    def update_source(
+        self, source: Image, *, channel: int = 0, name: str | None = None,
+        axes_order: str | None = None, resolution: Resolution | Literal["current"] | None = "current",
+        pixel_size: PixelSize | None = None, affine: Affine | None = None,
+        scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
+        unit: str | float = "µm",
+    ) -> Self: ...
+
+    def update_source(
+        self, source: SourceModel | FilePath | Image, *, channel: int | None = None,
+        name: str | None = None, axes_order: str | None = None,
+        resolution: Resolution | Literal["current"] | None = "current",
+        pixel_size: PixelSize | None = None, affine: Affine | None = None,
+        scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
+        unit: str | float | None = None,
+    ) -> Self:
+        """Replace this import in place and return the same wrapper. Downstream links and shaders stay intact.
+
+        A file or array keeps the node label unless `name` is supplied. A `SourceModel` supplies its
+        own name and calibration. Files use reader calibration. For arrays, use XYZ `pixel_size`
+        or `affine`, or supply `scale` and `translate` in array order. Units must match the holder.
+
+        Keep applied storage and sampling mode by default. A fixed file level must exist in the
+        new file. Arrays use level 0 and models use their configured level. In RAM, `None` and
+        `"dynamic"` request adaptive sampling. File caches and label meshes require fixed levels.
+        """
         from ....blender_state.node_updates import update_source
-        update_source(self.node, source)
+        update_source(self.node, source, channel=channel, name=name, axes_order=axes_order,
+                      resolution=resolution, pixel_size=pixel_size, affine=affine,
+                      scale=scale, translate=translate, unit=unit)
         return self
 
     def update_affine(self, affine: Affine) -> None:
-        """Set this import's absolute XYZ transform in dataset units."""
+        """Set the absolute 4×4 XYZ voxel transform in dataset units, keeping holder bounds fixed."""
         from ....blender_state.node_updates import update_affine
         update_affine(self.node, affine)

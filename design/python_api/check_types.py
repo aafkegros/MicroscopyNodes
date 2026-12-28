@@ -51,9 +51,9 @@ if TYPE_CHECKING:
     with micn.Dataset().volume() as volume:
         assert_type(volume, micn.MultiChannelObject)
         assert_type(volume.dataset, micn.Dataset)
-    with ds.volume("Fluorescence") as fluorescence:
+    with ds.multichannel("Fluorescence") as fluorescence:
         assert_type(fluorescence, micn.MultiChannelObject)
-    with ds.object("Annotations") as annotations:
+    with ds.multichannel("Annotations") as annotations:
         assert_type(annotations, micn.MultiChannelObject)
         assert_type(annotations.local_name, str)
     assert_type(ds.objects["Annotations"], micn.MultiChannelObject)
@@ -82,8 +82,6 @@ if TYPE_CHECKING:
         assert_type(target.o.grid, FloatSocketGrid)
         assert_type(target.update_source(model.sources["DNA"]), mg.ImportMicroscopyVolume)
         target.update_affine(model.sources["DNA"].affine)
-        assert_type(micn.update_source(target, model.sources["DNA"]), mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes)
-        micn.update_affine(target, model.sources["DNA"].affine)
     source = ds.volume.sources["DNA"]
     assert_type(source, mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes)
     assert_type(source.path, str)
@@ -150,8 +148,11 @@ if TYPE_CHECKING:
     micn.add_image(micn.SourceModel.from_file("example.zarr").data, channel_axis="first")  # type: ignore[arg-type]
     micn.Dataset(ds)  # type: ignore[call-overload]
 
-    imported.update_source(source)  # type: ignore[arg-type]
-    micn.update_source(imported, source)  # type: ignore[arg-type]
+    imported.update_source(source)  # type: ignore[call-overload]
+    imported.update_source("image.tif", pixel_size=2)  # type: ignore[call-overload]
+    imported.update_source(model.sources["DNA"], channel=0)  # type: ignore[call-overload]
+    assert_type(imported.update_source("image.tif", channel=1), mg.ImportMicroscopyVolume)
+    assert_type(imported.update_source(np.ones((4, 5)), scale=(.2, .5)), mg.ImportMicroscopyVolume)
     output.source  # type: ignore[attr-defined]
     assert_type(imported.update_source(model.sources["DNA"]), mg.ImportMicroscopyVolume)
     imported.update_affine(model.sources["DNA"].affine)

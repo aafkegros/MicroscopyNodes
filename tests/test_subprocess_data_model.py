@@ -96,7 +96,7 @@ def test_import_batch_round_trips_generated_files_and_file_backed_mask(tmp_path)
 
     restored = ImportBatch.model_validate_json(dataset.model_dump_json())
 
-    assert restored.local_files_exist
+    assert restored.channels[0].files_ready
     assert restored.channels[0].products["grid"].constructors == volume_files.constructors
     assert restored.channels[0].products["grid"].metadata == {
         "histogram": [0, 2, 1],

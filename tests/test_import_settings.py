@@ -63,7 +63,7 @@ def test_independent_menus_and_saved_edits(sources, tmp_path, monkeypatch):
     path = tmp_path / "two.tif"
     tifffile.imwrite(path, np.ones((2, 8, 8), dtype="u2"), metadata={"axes": "CYX"}, photometric="minisblack")
     ds = micn.Dataset(cache_option="PATH", cache_path=tmp_path)
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         a = obj.import_grid(sources[0], name="A").node
         b = obj.import_grid(sources[1], name="B").node
     assert a.node_tree == b.node_tree
@@ -125,7 +125,7 @@ def test_cancel_and_invalid_edits(sources, tmp_path, monkeypatch):
 
 def test_storage_change_preserves_sibling(sources, tmp_path):
     ds = micn.Dataset()
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         a = obj.import_grid(sources[0], name="A").node
         b = obj.import_grid(sources[1], name="B").node
     a.cache_option = "TEMPORARY"
@@ -179,7 +179,7 @@ def test_ram_edits_coalesce_and_files_wait_for_apply(sources, monkeypatch):
 
 def test_live_wrapper_settings_and_apply(sources, tmp_path, monkeypatch):
     ds = micn.Dataset()
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         raw = obj.import_grid(sources[0], name="DNA")
         assert not raw.is_bound and not raw.is_ram
 

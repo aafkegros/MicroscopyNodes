@@ -38,7 +38,7 @@ outline.update_affine(affine)
 Passing the same `SourceModel` twice gives the same result and read count as passing the path twice. Reusing the Python object has no special meaning. Where a mesh should follow the **processed output** of a different tree, keep the explicit graph dependency.
 
 ```python
-with ds.mesh("Measurements") as mesh:
+with ds.multichannel("Measurements") as mesh:
     signal = mesh.read_grid(ds.volume.channels["Signal"])
     mesh.add_channel("Boundary", mesh=g.GridToMesh(grid=signal, threshold=.5).o.mesh)
 ```
@@ -50,13 +50,13 @@ with ds.mesh("Measurements") as mesh:
 | `obj.sources[name]` | Resolve a typed import in this tree, including a pending import or one with no output channel. Resolve duplicate labels without mutating Blender. |
 | `channel.import_node` | Resolve the one associated node when possible. A derived output can return `None`. |
 | `node.affine` | Read a detached 4×4 NumPy array in absolute XYZ dataset units from the current Blender instance. Editing the array has no effect until applied. |
-| `node.update_affine(matrix)` | Validate and update only this instance. Keep the same behavior for `micn.update_affine(target, matrix)` with a raw or typed target. |
+| `node.update_affine(matrix)` | Validate and update only this instance. |
 | `node.update_source(model)` | Stage the replacement data and its model affine together. On success, change only this instance. Preserve downstream links, Include and display controls. Return the same wrapper. |
 | `ds.import_channel(...)`, `ds.import_channels(...)` | Retain current convenience returns for the first enabled recipe per input. Select any other instance through its object. |
 
 ### Migration
 
-- Pass a `SourceModel` as the replacement in `node.update_source(model)` or `micn.update_source(node, model)`. Both a raw Blender node and a typed wrapper work as the target.
+- Use `node.update_source(source)` on the typed wrapper with a file, an array or a `SourceModel`.
 - Use `channel.import_node` in place of runtime `channel.source`. The configuration field `ChannelModel.source` remains. Imports created inside a `with` block can be wired immediately. Wait until the block closes successfully before updating them.
 - To fan out an import within a tree, reuse its output or look up `obj.sources[name].o.grid`. Use `read_grid(channel)` for a processed result from another tree.
 

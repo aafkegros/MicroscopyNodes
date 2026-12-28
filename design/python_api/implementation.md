@@ -101,7 +101,7 @@ The internal helpers work with Blender trees, frames and nodebpy sockets. Defaul
 
 All multichannel objects share `min_keys.MULTICHANNEL`. The [live mapping](../../microscopynodes/blender_state/dataset.py) reads the dataset-local name from each child’s modifier, for example `[Microscopy Nodes Annotations]`. The same key may occur under different holders. Duplicate keys under one holder raise an error.
 
-The local names `volume`, `surface` and `labelmask` select the default recipes for loaders and GUI updates. The lazy handles resolve those same names when used in scripts. `ds.mesh("surface")` and `ds.surface()` yield the same wrapper. A modifier rename moves a graph to its new key and leaves the old slot available. A Blender object rename alone has no effect on a modifier key.
+The local names `volume`, `surface` and `labelmask` select the default recipes for loaders and GUI updates. The lazy handles resolve those same names when used in scripts. `ds.multichannel("surface")` and `ds.surface()` yield the same wrapper. A modifier rename moves a graph to its new key and leaves the old slot available. A Blender object rename alone has no effect on a modifier key.
 
 Slot reservation and placement include all managed objects. Each object has its own source lookup. The GUI’s single-file check considers bound default recipes only. Moving a recipe to a custom key keeps its explicit bundle association for data rebinding. The GUI leaves the custom object’s graph and styling alone. [Named object tests](../../tests/test_named_objects.py) cover shared RAM grids, reopening, placement and edits across trees.
 
@@ -145,7 +145,7 @@ The [GUI guide](../../docs/python_api.md), [examples](examples/), [public contra
 
 ## Appending to an existing holder
 
-`Dataset.from_holder(holder).import_channels(...)` reads existing bindings, storage and placement from Blender. File-backed appends can proceed with offline older sources. RAM appends require the active stream to preserve its packed samples and timing. A prepared channel only lives in the job and, for RAM, in the reader while it is active. The returned list contains one nodebpy wrapper per added channel, in input order. Each wrapper targets the first enabled recipe in volume, surface, labelmask order. Read its Blender label with `node.node.label`, its path with `node.path` and its file channel with `node.channel_index`.
+`Dataset.from_holder(holder).import_channels(...)` reads existing bindings, storage and placement from Blender. File-backed appends can proceed with offline older sources. RAM appends reuse live deliveries or recover bindings from the holder and its import nodes. A prepared channel only lives in the job and, for RAM, in the reader while it is active. The returned list contains one nodebpy wrapper per added channel, in input order. Each wrapper targets the first enabled recipe in volume, surface, labelmask order. Read its Blender label with `node.node.label`, its path with `node.path` and its file channel with `node.channel_index`.
 
 ## Next steps after the initial implementation
 
@@ -167,9 +167,9 @@ This section describes the current implementation. The [RAM rewrite](ram_rewrite
 
 The [node update functions](../../microscopynodes/blender_state/node_updates.py) accept a live Blender node or the typed import returned by nodebpy. Both microscopy import groups expose the same operations as methods. These operations apply to a bound node, including an import with no bundle entry. A channel resolves `channel.import_node` to a typed nodebpy wrapper when the binding is unambiguous. Use `.node` for the existing Blender node. No wrapper or source snapshot is persisted. Scripts can pass a selected node directly for derived graphs.
 
-- `micn.update_source(node, model)` prepares the requested grid or label mesh through A. Replacing a shared use allocates a separate source ID and leaves sibling imports intact. Replacing the sole use keeps its slot. Only the chosen node switches binding. All downstream outputs see the change.
-- Pass a `SourceModel` as the replacement. To use the same grid twice in one tree, wire the existing import’s `.o.grid`. For a processed result from another tree use `read_grid(channel)`. A new `import_grid()` creates an independent instance.
-- **Instance calibration.** `micn.update_affine(node, affine)` validates the absolute XYZ transform in dataset units and changes only that import. Convert through the existing holder origin, keeping its bounds fixed. Replan RAM visibility and reuse resident samples when possible.
+- `node.update_source(model)` prepares the requested grid or label mesh through A. Replacing a shared use allocates a separate source ID and leaves sibling imports intact. Replacing the sole use keeps its slot. Only the chosen node switches binding. All downstream outputs see the change.
+- Pass a file, NumPy or Dask array, or `SourceModel` as the replacement. To use the same grid twice in one tree, wire the existing import’s `.o.grid`. For a processed result from another tree use `read_grid(channel)`. A new `import_grid()` creates an independent instance.
+- **Instance calibration.** `node.update_affine(affine)` validates the absolute XYZ transform in dataset units and changes only that import. Convert through the existing holder origin, keeping its bounds fixed. Replan RAM visibility and reuse resident samples when possible.
 - The [targeted checks](../../tests/test_node_updates.py) cover node-local calibration, independent replacement, labels, animated values, failed preparation, culling, independently calibrated copies of one file and saved graphs with offline data.
 
 #### Future GUI import node (outside this refactor)

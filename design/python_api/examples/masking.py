@@ -26,7 +26,6 @@ assert not ds.volume.exists
 with ds.volume() as volume:
     nucleus = volume.import_grid(model.sources["Nucleus"])
     signal = volume.import_grid(model.sources["Signal"])
-    assert ds.holder is not None
     split = mg.MaskGrid(
         grid=signal.o.grid, with_="Grid", mask=nucleus.o.grid, holder=ds.holder.object,
     )

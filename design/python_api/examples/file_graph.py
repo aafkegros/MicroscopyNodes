@@ -26,7 +26,6 @@ def masked_signal(image_path: str, mask_path: str) -> micn.Dataset:
         ds = volume.dataset
         signal = volume.import_grid(image_path, name="Signal", cache_option="IN_RAM")
         mask = volume.import_grid(mask_path, name="Mask", cache_option="TEMPORARY", resolution=0)
-        assert ds.holder is not None
         split = mg.MaskGrid(
             grid=signal.o.grid, with_="Grid", mask=mask.o.grid, holder=ds.holder.object,
         )

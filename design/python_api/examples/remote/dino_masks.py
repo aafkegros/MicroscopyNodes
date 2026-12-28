@@ -10,7 +10,6 @@ ds = micn.Dataset(name="Dino nucleus")
 with ds.volume() as volume:
     em = volume.import_grid(model.sources["Data"])
     nucleus = volume.import_grid(model.sources["Nucleus"])
-    assert ds.holder is not None
     split = micn.nodes.geometry.MaskGrid(
         grid=em.o.grid, with_="Grid", mask=nucleus.o.grid, holder=ds.holder.object,
     )

@@ -69,7 +69,7 @@ def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch
 
     monkeypatch.setattr(import_pipeline, "apply_import", track_apply)
     monkeypatch.setattr(StreamingDataset, "attach", track_attach)
-    with ds.volume("Custom") as volume:
+    with ds.multichannel("Custom") as volume:
         dna = micn.SourceModel.from_file(sources[0], name="DNA")
         first = volume.import_grid(dna).node
         second = volume.import_grid(sources[1], name="Signal").node
@@ -93,7 +93,7 @@ def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch
     assert volume.sources["Untouched"].node == copy
     assert not second.inputs["Include"].default_value
     assert not volume.channels and not ds.volume.exists
-    with ds.mesh("Custom mesh") as mesh:
+    with ds.multichannel("Custom mesh") as mesh:
         with pytest.raises(TypeError):
             mesh.import_grid(volume.sources["Signal"])
     assert len(jobs) == 1 and not mesh.sources

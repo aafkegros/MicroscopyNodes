@@ -612,10 +612,6 @@ class _Dataset(BaseModel, Generic[_Channel]):
 class ImportBatch(_Dataset[SourceImport]):
     """Ordered source plans with dataset defaults, placement and frame bounds."""
 
-    @property
-    def local_files_exist(self):
-        return all(ch.files_ready for ch in self.channels)
-
 
 class DatasetModel(_Dataset[ChannelModel]):
     """Editable import configuration. Pass it to `Dataset(model)` to create Blender objects.

@@ -375,7 +375,7 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
         ds.import_channel(micn.SourceModel.from_array(np.ones((5, 6)), unit="nm", name="Other"))
     attached = micn.Dataset.from_holder(holder)
     if scripted:
-        with attached.volume("Processed data") as volume:
+        with attached.multichannel("Processed data") as volume:
             volume.import_grid(extra.source)
         added = ds.objects["Processed data"].sources["Processed"]
         assert not volume.channels
@@ -414,7 +414,7 @@ def test_anonymous_export_stays_local_in_mixed_job(sources, monkeypatch, tmp_pat
     job = import_pipeline.prepare_data(request, modal=True)
     try:
         assert sent == [str(sources[0])]
-        assert job.poll(bpy.context) and job.model.local_files_exist
+        assert job.poll(bpy.context) and all(ch.files_ready for ch in job.model.channels)
         assert job.model.channels[0].data.data is model.channels[0].data.data
     finally:
         job.close()

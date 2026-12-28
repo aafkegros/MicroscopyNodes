@@ -13,16 +13,16 @@ dna = np.exp(-(radius / 10)**2).astype("float32")
 membrane = np.exp(-((radius - 14) / 1.5)**2).astype("float32")
 
 ds = micn.Dataset(name="Cell")
-with ds.volume("Fluorescence") as fluorescence:
+with ds.multichannel("Fluorescence") as fluorescence:
     nucleus = fluorescence.import_grid(dna, name="DNA")
     signal = fluorescence.add_channel("Signal", grid=nucleus.o.grid)
 
-with ds.volume("Membrane") as shell:
+with ds.multichannel("Membrane") as shell:
     raw = shell.import_grid(membrane, name="Membrane signal")
     shell.add_channel("Signal", grid=raw.o.grid,
                       shader=micn.VolumeShader(colormap="magma", opacity=.15))
 
-with ds.mesh("Annotations") as annotations:
+with ds.multichannel("Annotations") as annotations:
     grid = annotations.read_grid(signal)
     mesher = g.GridToMesh(grid=grid, threshold=.45)
     outline = annotations.add_channel("Nucleus", mesh=mesher.o.mesh)
@@ -30,8 +30,7 @@ with ds.mesh("Annotations") as annotations:
 
 # Rebind the existing membrane import. Its shader and downstream links survive.
 membrane_input = shell.sources["Membrane signal"]
-sharper = micn.SourceModel.from_array(membrane**2, name="Membrane signal")
-membrane_input.update_source(sharper)
+membrane_input.update_source(membrane**2)
 placement = membrane_input.affine
 placement[0, 3] += 1.0
 membrane_input.update_affine(placement)

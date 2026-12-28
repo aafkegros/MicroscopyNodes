@@ -15,7 +15,7 @@ from .test_file_api import source
 
 def test_one_edit_combines_locations_and_levels(source, tmp_path):
     ds = micn.Dataset(cache_option="PATH", cache_path=tmp_path)
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         a = obj.import_grid(source, resolution=1, name="A")
         b = obj.import_grid(source, cache_option="IN_RAM", name="B")
         c = obj.import_grid(source, resolution=0, cache_option="TEMPORARY", name="C")
@@ -46,7 +46,7 @@ def test_one_edit_combines_locations_and_levels(source, tmp_path):
 
 def test_hidden_import_keeps_stream_until_deletion(sources):
     ds = micn.Dataset()
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         a = obj.import_grid(sources[0], name="A")
         b = obj.import_grid(sources[1], name="B")
         b.i.include.socket.default_value = False
@@ -66,7 +66,7 @@ def test_hidden_import_keeps_stream_until_deletion(sources):
 
 def test_project_storage_and_validation(sources, tmp_path):
     ds = micn.Dataset()
-    with ds.object("Mix") as obj:
+    with ds.multichannel("Mix") as obj:
         with pytest.raises(ValueError, match="Save the project"):
             obj.import_grid(sources[0], cache_option="WITH_PROJECT")
         with pytest.raises(ValueError, match="dynamic|Dynamic"):
@@ -92,7 +92,7 @@ def test_failed_mixed_stage_keeps_existing_grid(sources, tmp_path, monkeypatch):
         raise RuntimeError("local read failed")
     monkeypatch.setattr(streams.pool, "local_result", fail)
     with pytest.raises(RuntimeError, match="local read failed"):
-        with ds.object("Mix") as obj:
+        with ds.multichannel("Mix") as obj:
             disk = obj.import_grid(sources[1], cache_option="PATH", cache_path=tmp_path)
             ram = obj.import_grid(np.ones((4, 4, 4)), cache_option="IN_RAM")
     assert disk.node.get("_MiN_unloaded") and ram.node.get("_MiN_unloaded")

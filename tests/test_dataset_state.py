@@ -156,7 +156,7 @@ def test_reopen_offline(sources, tmp_path, monkeypatch):
     assert signal.import_node.node.inputs["original_path"].default_value == str(sources[1])
     assert signal.shader_slot == 1
     restored.import_channel(min.SourceModel.from_array(np.ones((4, 4, 4)), name="New"))
-    with restored.volume("Computed") as volume:
+    with restored.multichannel("Computed") as volume:
         volume.import_grid(np.ones((4, 4, 4)), name="Derived")
     assert set(restored.volume.sources) == {"DNA", "Signal", "New"}
     assert list(restored.objects["Computed"].sources) == ["Derived"]
