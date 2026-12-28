@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import tifffile
 
-from microscopynodes.blender_state import Dataset
+from microscopynodes import Dataset
 from microscopynodes.importing import pipeline, reload
 from microscopynodes.streaming import handlers
 from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode

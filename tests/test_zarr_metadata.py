@@ -4,7 +4,7 @@ import pytest
 import zarr
 from mathutils import Vector
 
-from microscopynodes.blender_state import Dataset
+from microscopynodes import Dataset
 from microscopynodes.ui.settings import parse_channellist
 from microscopynodes.ui.preferences import addon_preferences
 

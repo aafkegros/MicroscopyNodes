@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from microscopynodes.importing import reload
-from microscopynodes.blender_state import Dataset
+from microscopynodes import Dataset
 from microscopynodes.streaming.handlers import _streams, stop_streams
 from microscopynodes.ui.preferences import addon_preferences
 

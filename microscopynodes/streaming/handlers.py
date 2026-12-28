@@ -129,7 +129,7 @@ def restart_reader(context=None):
         for channel in stream.channels:
             channel.last_view = channel.error = None
     failures = []
-    from ..blender_state.dataset import Dataset
+    from ..dataset import Dataset
     for holder, previous in list(_saved_holders(context.scene)):
         try:
             dataset = Dataset._from_scene(context.scene, holder)
@@ -309,7 +309,7 @@ def _refresh_scene(scene, *, budget_only=False, render_graph=None):
         try:
             stream.prepare_view(render_graph, projection=projection)
             if not stream.channels:
-                from ..blender_state.dataset import Dataset
+                from ..dataset import Dataset
                 from .packing import compact_saved
 
                 compact_saved(Dataset._from_scene(scene, stream.holder))

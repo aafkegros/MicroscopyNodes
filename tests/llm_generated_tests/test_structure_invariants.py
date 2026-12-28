@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 
 import microscopynodes
-from microscopynodes.blender_state import Dataset
+from microscopynodes import Dataset
 from microscopynodes.importing.pipeline import build_request, run_import
 from microscopynodes.ui.settings import parse_blender_ui
 

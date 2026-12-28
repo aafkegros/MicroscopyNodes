@@ -7,13 +7,14 @@ import bpy
 from ..objects.inputs import is_animated
 from .preparation import SourceImport
 from ..models import SourceModel
+from ..models.source import source_model
 from ..models.names import unique_channel_name, validate_channel_name
 from ..models.types import Affine
 from ..nodes.geometry.import_node import MicroscopyVolumeNode
 from ..nodes.geometry.utilities._import_access import ImportSettings, applied_settings, is_bound, reference_level
 from ..nodes.geometry import affine as calibration
 from ..streaming import handlers
-from ..blender_state.dataset import Dataset
+from ..dataset import Dataset
 from .pipeline import check_units, node_request, run_import
 from ..objects.sources import graph_key, is_managed_import
 
@@ -46,8 +47,6 @@ def update_affine(node: bpy.types.Node, affine: Affine) -> None:
 
 def update_source(node: bpy.types.Node, source, *, name, resolution, **options) -> None:
     """Resolve the replacement against the applied binding, ignoring pending UI edits."""
-    from ..api.adapters import source_model
-
     ds = _dataset_for(node)
     settings = applied_settings(node) if "Grid" in node.outputs else None
     ram = settings is not None and settings.cache_option == "IN_RAM"

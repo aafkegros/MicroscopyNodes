@@ -14,6 +14,7 @@ from databpy.errors import LinkedObjectError
 
 from .sources import Import, ImportGroup, Sources, _wrap_volume, is_managed_import
 from ..models import MeshShader, SourceModel, VolumeShader
+from ..models.source import source_model
 from ..models.names import unique_channel_name, validate_channel_name
 from ..models.shader import default_colormap
 from ..models.types import Affine, CacheOption, FileCacheOption, FilePath, Image, PixelSize, Resolution
@@ -28,7 +29,7 @@ from .channels import MeshChannel, VolumeChannel
 from .editing import _EditSession, _edit_representation
 
 
-from ..blender_state import dataset as _dataset
+from .. import dataset as _dataset
 
 
 _PREFIX = "[Microscopy Nodes "
@@ -289,8 +290,6 @@ class MultiChannelObject(MiNObject):
         can be sampled dynamically or pinned to its own `dataset_resolution`.
         """
         session = self._editing
-        from ..api.adapters import source_model
-
         model = source_model(source, channel=channel, axes_order=axes_order, resolution=resolution,
                              pixel_size=pixel_size, affine=affine, scale=scale, translate=translate, unit=unit)
         return _wrap_volume(session.queue_import(model, name, resolution, cache_option, cache_path))
@@ -308,8 +307,6 @@ class MultiChannelObject(MiNObject):
         Resolution selects the source level. Mesh resolution controls simplification.
         A RAM holder defaults to temporary files for this import only.
         """
-        from ..api.adapters import source_model
-
         session = self._editing
         if type(mesh_resolution) is not int or mesh_resolution < 0:
             raise ValueError("Expected a non-negative integer mesh resolution")

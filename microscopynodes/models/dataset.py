@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .units import unit_label_from_value
 from .channel import ChannelModel, ChannelVizModel
 from .names import unique_channel_name
-from .source import SourceModel
+from .source import SourceModel, spatial_affine
 from .types import (
     Affine, CacheOption, ColormapLike, Contrast, FileCacheOption, FilePath, Image, PixelSize, Resolution,
 )
@@ -128,7 +128,6 @@ class DatasetModel(_Dataset[ChannelModel]):
         accepts a single value or one per channel. `None` keeps the GUI default.
         `iso_threshold` sets the normalized isovalue for enabled surfaces. Label masks require file storage.
         """
-        from ..api.adapters import apply_visualization_settings
         from ..io.metadata import from_file
         from ..ui.preferences import addon_preferences
 
@@ -181,7 +180,6 @@ class DatasetModel(_Dataset[ChannelModel]):
         isovalue for enabled surfaces.
         For label masks choose file storage, e.g. `cache_option="TEMPORARY"`.
         """
-        from ..api.adapters import apply_visualization_settings
         from ..io.arrays import array_sources
 
         sources = array_sources(
@@ -213,7 +211,6 @@ class DatasetModel(_Dataset[ChannelModel]):
         opacity: float | Sequence[float | None] | None = None,
     ) -> "DatasetModel":
         """Map scale and translation in array order, skipping time and channel axes."""
-        from ..api.adapters import spatial_affine
         from ..io.arrays import array_axes
 
         axes = array_axes(data, axes_order, channel_axis)
@@ -275,3 +272,49 @@ class DatasetModel(_Dataset[ChannelModel]):
                 channels[i] = ch.model_copy(update={"viz": ch.viz.model_copy(update={"name": name})})
             used.add(name)
         return channels
+
+
+def channel_values(value, count, name):
+    """Expand a shared setting or require one explicit entry for each channel."""
+    shared_range = (
+        name == "contrast_limits" and isinstance(value, tuple)
+        and len(value) == 2 and all(np.isscalar(bound) for bound in value)
+    )
+    if shared_range or isinstance(value, (str, Colormap)) or np.isscalar(value):
+        return [value] * count
+    if not isinstance(value, (Sequence, np.ndarray)) or len(value) != count:
+        raise ValueError(f"{name} requires one value per channel ({count})")
+    return value
+
+
+def apply_visualization_settings(
+    model: DatasetModel, *,
+    volume: bool | Sequence[bool | None] | None = None,
+    surface: bool | Sequence[bool | None] | None = None,
+    iso_threshold: float | Sequence[float | None] | None = None,
+    labelmask: bool | Sequence[bool | None] | None = None,
+    emission: bool | Sequence[bool | None] | None = None,
+    colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
+    contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
+    opacity: float | Sequence[float | None] | None = None,
+) -> None:
+    """Override only explicit values after resolving reader and channel defaults."""
+    settings = dict(
+        volume=volume, surface=surface, iso_threshold=iso_threshold, labelmask=labelmask,
+        emission=emission, colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
+    )
+    count = len(model.channels)
+    overrides = {
+        ("cmap" if name == "colormap" else name): channel_values(value, count, name)
+        for name, value in settings.items() if value is not None
+    }
+    if not overrides:
+        return
+    for i, channel in enumerate(model.channels):
+        changes = {key: values[i] for key, values in overrides.items() if values[i] is not None}
+        # cmap's Pydantic parser treats dictionaries as serialized colormaps.
+        # Its constructor also accepts position-to-color mappings and other gradients.
+        if "cmap" in changes and not isinstance(changes["cmap"], Colormap):
+            changes["cmap"] = Colormap(changes["cmap"])
+        if changes:
+            channel.viz = ChannelVizModel.model_validate({**dict(channel.viz), **changes})

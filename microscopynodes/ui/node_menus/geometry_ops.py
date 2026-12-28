@@ -35,7 +35,7 @@ def _set_holder_input(context, holder_input):
 
 def _initialize_import(node):
     """Reserve a pending slot only inside a managed holder's own tree."""
-    from ...blender_state.dataset import Dataset
+    from ...dataset import Dataset
     from ...importing.pipeline import _reserved_slots
     from ...nodes.geometry.builders import _show_import_controls
 

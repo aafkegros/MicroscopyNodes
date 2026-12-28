@@ -1,11 +1,34 @@
-"""Synchronous dataset imports."""
+"""Public models, Blender wrappers and array helpers exported at the package root.
+
+Use `DatasetModel` and `SourceModel` for configuration, `Dataset` for live
+Blender access and `add_image` or `add_labels` for array-axis calibration.
+"""
 from collections.abc import Sequence
 
 from cmap import Colormap
 
-from ..models import DatasetModel
-from ..models.types import ColormapLike, Contrast, FileCacheOption, FilePath, Image
-from ..blender_state import Dataset
+from .models.types import ColormapLike, FileCacheOption, FilePath, Image
+from .models import (
+    ChannelModel, ChannelVizModel, Contrast, DatasetModel, MeshShader, SceneModel, SourceModel, VolumeShader,
+)
+from .dataset import Dataset
+from .scene import Scene
+from .objects.multichannel import MultiChannelObject
+from .objects.inputs import ChannelInput
+from .objects.channels import MeshChannel, VolumeChannel
+from .materials.branches import MeshBranch, VolumeBranch
+
+__all__ = [
+    "add_image", "add_labels",
+    "ChannelModel", "ChannelVizModel", "Contrast", "DatasetModel",
+    "SceneModel", "SourceModel", "Dataset", "Scene", "MultiChannelObject",
+    "ChannelInput", "MeshChannel", "VolumeChannel", "MeshBranch", "VolumeBranch",
+    "MeshShader", "VolumeShader",
+]
+
+
+def __dir__() -> list[str]:
+    return sorted(__all__)
 
 
 def add_image(

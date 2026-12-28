@@ -7,7 +7,7 @@ import pytest
 import tifffile
 
 import microscopynodes as min
-from microscopynodes.blender_state import Dataset
+from microscopynodes import Dataset
 from microscopynodes.streaming import handlers
 from microscopynodes.ui.preferences import addon_preferences
 

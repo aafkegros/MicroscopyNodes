@@ -21,8 +21,8 @@ from ..io.cache import generate
 from ..io.cache.generate import channel_cache_path, generate_local_files
 from ..io.cache.process import LocalFileProcess
 from ..nodes.geometry.utilities._import_access import is_bound
-from ..blender_state.dataset import Dataset
-from ..blender_state.scene import set_background_color, set_render_settings
+from ..dataset import Dataset
+from ..scene import set_background_color, set_render_settings
 from ..objects.sources import binding_id, graph_key
 
 if TYPE_CHECKING:

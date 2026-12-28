@@ -98,7 +98,7 @@ def parse_blender_ui():
     ensure_valid_reload_object(scn)
     dataset = None
     if scn.MiN_reload is not None:
-        from ..blender_state import Dataset
+        from ..dataset import Dataset
 
         path, settings = reload_selection(scn.MiN_reload)
         if path and settings is None and scn.MiN_update_data:

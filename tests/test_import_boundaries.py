@@ -46,9 +46,16 @@ def test_extension_imports_are_relocatable():
     assert not [(src, dst) for src, dst in imports() if dst.split(".")[0] in forbidden]
 
 
+def test_only_package_root_imports_api_exports():
+    assert {src for src, dst in imports() if dst == ".api"} == {"__init__"}
+
+
 def test_configuration_models_are_independent_of_preparation():
     # GUI defaults still come from preferences in the file factories.
-    forbidden = {"bpy", "nodebpy", "databpy", ".importing", ".blender_state", ".objects", ".materials", ".blender", ".nodes", ".io.cache"}
+    forbidden = {
+        "bpy", "nodebpy", "databpy", ".importing", ".api", ".dataset", ".scene",
+        ".objects", ".materials", ".blender", ".nodes", ".io.cache",
+    }
     assert not [
         (src, dst) for src, dst in imports()
         if src == "models" or src.startswith("models.")
@@ -61,7 +68,10 @@ def test_data_modules_do_not_import_blender_or_the_gui():
         "io.arrays", "io.histogram", "io.metadata", "io.rescaling", "io.readers",
         "io.cache.artifacts", "streaming.multiscale", "streaming.reader_worker", "streaming.reader_process",
     }
-    forbidden = {"bpy", "bmesh", "nodebpy", "databpy", ".ui", ".nodes", ".blender_state", ".objects", ".materials", ".blender"}
+    forbidden = {
+        "bpy", "bmesh", "nodebpy", "databpy", ".ui", ".nodes", ".api", ".dataset",
+        ".scene", ".objects", ".materials", ".blender",
+    }
     edges = list(imports())
     # A move must update the inventory rather than silently dropping coverage.
     assert modules <= {src for src, _ in edges}

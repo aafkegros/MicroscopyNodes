@@ -20,11 +20,11 @@ The inventory includes imports inside functions. It skips `TYPE_CHECKING` branch
 
 | Current code | Dependencies that affect a move | Destination |
 | --- | --- | --- |
-| `api/api.py`, `api/adapters.py` | Convenience calls use `Dataset`. The adapters build source models, interpret calibration and apply display defaults. Models also call the adapters. | `api/convenience.py` and model-specific constructors or helpers |
+| `api/api.py`, `api/adapters.py` | Convenience calls use `Dataset`. The adapters build source models, interpret calibration and apply display defaults. Models also call the adapters. | `api.py` and helpers in `models/source.py` and `models/dataset.py` |
 | `data_model.py` | Public models share aliases and bounds with preparation models. File factories read preferences, reader options and cache artifacts. | `models/` for public configuration, `importing/` for job data |
 | `file_to_array/` | `__init__` loads GUI callbacks and registers `ArrayOption`. Format loaders use local imports of `SourceLevel` when reading metadata. | `io/readers/` and `io/arrays.py`, GUI pieces in `ui/` |
 | `io/` | Cache generation uses Blender paths, progress and array helpers. The read planner and standalone reader have different startup requirements. | `io/cache/` and `streaming/` |
-| `blender_state/` | Dataset and scene wrappers, import orchestration, live source lookup and streaming share a package. Several functions read add-on preferences. | `api/`, `importing/`, `objects/` and `streaming/` |
+| `blender_state/` | Dataset and scene wrappers, import orchestration, live source lookup and streaming share a package. Several functions read add-on preferences. | `dataset.py`, `scene.py`, `importing/`, `objects/` and `streaming/` |
 | `blender_objects/` | Wrappers reference the dataset and node builders. Editing invokes import preparation. Branches access shader nodes and colormaps. | `objects/`, `materials/` and `importing/` |
 | `recipes.py`, `blender_objects/recipes.py` | Public recipes wire graphs during an edit. Internal helpers also recognize GUI-owned paths and apply reloads. | Keep `microscopynodes.recipes` importable. Separate shared construction from reload handling in `importing/`. |
 | `handle_blender_structs/` | Mixes NumPy helpers, scene callbacks, modifier access, units, keyframes, progress and collections. | Distribute by responsibility. Reserve `blender/` for shared Blender operations. |
@@ -37,7 +37,9 @@ The inventory includes imports inside functions. It skips `TYPE_CHECKING` branch
 microscopynodes/
     __init__.py          public exports and Blender registration
     recipes.py           public recipe entry points
-    api/                 dataset, scene, convenience
+    api.py               public exports, add_image and add_labels
+    dataset.py           live dataset and object mapping
+    scene.py             scene wrapper and render settings
     models/              source, channel, dataset, scene, shader, names, types, units
     objects/             holder, multichannel, channels, inputs, sources, editing, axes, slice_cube
     materials/           branches, editing, colormap, slicing
@@ -110,11 +112,18 @@ Implemented. [Importing](../../microscopynodes/importing/) owns dataset jobs, si
 
 Verified GUI and direct import parity, settings-only updates, independent graphs, cancellation, progress reporting and the extension-prefixed worker. Compared all 31 property definitions and their order, and exercised two registration cycles.
 
+## 7. Public entry points
+
+Implemented with root-level modules. [api.py](../../microscopynodes/api.py) defines `add_image`, `add_labels` and the names re-exported by the package root. [dataset.py](../../microscopynodes/dataset.py) and [scene.py](../../microscopynodes/scene.py) own the live wrappers. `micn.api` remains importable, and `micn.recipes` remains a separate module. Removed the old `api/` and `blender_state/` packages.
+
+Source selection and calibration live in `models/source.py`. Per-channel visualization overrides live in `models/dataset.py`. Only the package root imports `api.py`. Internal callers use the defining modules.
+
+Verified public help, completion, export identity, GUI parity, both import prefixes, mypy, Pyright and generated reference assertions. Used a temporary non-strict documentation build because the guide still links to the missing `python_geometry.md`.
+
 ## Remaining passes
 
 | Pass | Scope | Targeted verification |
 | --- | --- | --- |
-| 7. Public entry points | Move `Dataset`, `Scene` and convenience functions into `api/`. Keep root exports and explicit recipe imports. Check for remaining reverse imports and stale paths. | Runtime help, namespace completion, type inference, both import prefixes and generated reference pages |
 | 8. Repository assets | Move executable examples to `examples/` and reusable typing checks and stubs to `tests/typing/`. Update paths in tests and build tooling. Leave historical design documents disposable. | Run a representative example, type checks and example downloads from a tree without `design/` |
 | 9. Verify the layout | Remove unused internal forwarding modules, verify packaging and reconcile generated references. Keep a short lasting contributor overview with the code. | Import inventory, extension registration, saved-scene smoke check and reference build without `design/` |
 

@@ -2,8 +2,8 @@ import platform
 
 import bpy
 
-from ..models import SceneModel
-from ..models.types import ImportScale
+from .models import SceneModel
+from .models.types import ImportScale
 
 
 class Scene:
@@ -40,7 +40,7 @@ class Scene:
         )
 
     def _resolve_auto_import_scale(self, dataset_model):
-        from ..models.units import AUTO_IMPORT_SCALE, import_scale_for_extent
+        from .models.units import AUTO_IMPORT_SCALE, import_scale_for_extent
 
         if self.scene.MiN_import_scale != AUTO_IMPORT_SCALE:
             return

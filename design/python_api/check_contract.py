@@ -32,11 +32,11 @@ def check_adapters():
         return [signature(fn) for fn in cls.body if isinstance(fn, ast.FunctionDef)
                 and fn.name == "__init__" and fn.decorator_list]
 
-    constructors = dataset_signatures(EXT / "blender_state/dataset.py")
+    constructors = dataset_signatures(EXT / "dataset.py")
     assert constructors and constructors == dataset_signatures(STUBS / "scene.pyi")
     public = parse(STUBS / "__init__.pyi")
     model = member(parse(STUBS / "models.pyi"), "DatasetModel")
-    runtime = parse(EXT / "api/api.py")
+    runtime = parse(EXT / "api.py")
     dataset = member(parse(EXT / "models/dataset.py"), "DatasetModel")
     source = member(parse(EXT / "models/source.py"), "SourceModel")
     source_stub = member(parse(STUBS / "models.pyi"), "SourceModel")
@@ -70,7 +70,7 @@ def check_graph_api():
     names = next(stmt.value.elts for stmt in root.body if isinstance(stmt, ast.Assign)
                  and isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id == "__all__")
     assert ast.unparse(names[0]) == "*api.__all__"
-    expected = public_names(parse(EXT / "api/__init__.py")) | {ast.literal_eval(n) for n in names[1:]}
+    expected = public_names(parse(EXT / "api.py")) | {ast.literal_eval(n) for n in names[1:]}
     assert exports == expected, exports ^ expected
 
     def variants(owner, name):

@@ -3,7 +3,7 @@ os.environ["MIN_TEST"] = "1"
 import bpy
 
 import microscopynodes
-from microscopynodes.blender_state import Dataset
+from microscopynodes import Dataset
 from microscopynodes.importing.pipeline import build_request, run_import
 from microscopynodes.ui.preferences import addon_preferences
 from microscopynodes.ui.settings import parse_blender_ui

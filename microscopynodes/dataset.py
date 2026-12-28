@@ -9,21 +9,21 @@ import bpy
 from cmap import Colormap
 from pydantic_core import core_schema
 
-from ..importing import recipes, reload
-from ..objects.factories import MinObjectFactory
-from ..objects.holder import Holder
-from ..objects.multichannel import MultiChannelObject, local_name, modifier_name
-from ..objects.axes import Axes
-from ..objects.slice_cube import SliceCubeObject
-from ..models import ChannelModel, DatasetModel, SourceModel
-from ..models.types import Affine, CacheOption, ColormapLike, Contrast, FilePath, Image, PixelSize, Resolution
-from ..blender.keyframes import dataset_frame_bounds
-from ..blender.constants import min_keys
-from ..blender.modifiers import get_min_gn
-from ..nodes.geometry import affine, builders as geometry
-from ..nodes.geometry.utilities._import_access import is_bound, is_ram
+from .importing import recipes, reload
+from .objects.factories import MinObjectFactory
+from .objects.holder import Holder
+from .objects.multichannel import MultiChannelObject, local_name, modifier_name
+from .objects.axes import Axes
+from .objects.slice_cube import SliceCubeObject
+from .models import ChannelModel, DatasetModel, SourceModel
+from .models.types import Affine, CacheOption, ColormapLike, Contrast, FilePath, Image, PixelSize, Resolution
+from .blender.keyframes import dataset_frame_bounds
+from .blender.constants import min_keys
+from .blender.modifiers import get_min_gn
+from .nodes.geometry import affine, builders as geometry
+from .nodes.geometry.utilities._import_access import is_bound, is_ram
 from .scene import Scene
-from ..objects.sources import ImportGroup, is_stream_input, graph_key
+from .objects.sources import ImportGroup, is_stream_input, graph_key
 
 
 class _Objects(Mapping[str, MultiChannelObject]):
@@ -140,7 +140,7 @@ class Dataset:
         opacity: float | Sequence[float | None] | None = None,
         **options: Any,
     ) -> None:
-        from ..importing.pipeline import build_request, run_import
+        from .importing.pipeline import build_request, run_import
 
         if data is not None and channels is not None:
             raise TypeError("Pass either data or channels")
@@ -195,7 +195,7 @@ class Dataset:
 
     def _create_empty(self, *, name: str, cache_option: CacheOption = "IN_RAM",
                       cache_path: FilePath | None = None, dynamic_scale: bool = False) -> None:
-        from ..importing.pipeline import _preserve_selection
+        from .importing.pipeline import _preserve_selection
 
         if dynamic_scale and cache_option != "IN_RAM":
             raise ValueError("Dynamic resolution requires IN_RAM storage")
@@ -225,7 +225,7 @@ class Dataset:
     @classmethod
     def _from_scene(cls, scene, holder=None):
         """Attach a holder or create one for an already prepared batch."""
-        from ..importing.reload import valid_reload_object
+        from .importing.reload import valid_reload_object
 
         if holder is not None and not valid_reload_object(holder, scene):
             raise ValueError("Expected a microscopy holder in the current scene")
@@ -285,7 +285,7 @@ class Dataset:
     @contextmanager
     def multichannel(self, name: str) -> Iterator[MultiChannelObject]:
         """Edit a named graph, creating it on first use. Grids and meshes can share one graph."""
-        from ..importing.pipeline import _preserve_selection
+        from .importing.pipeline import _preserve_selection
 
         modifier_name(name)
         obj = getattr(self, name) if name in recipes.DEFAULT_NAMES else self.objects.get(name)
@@ -324,7 +324,7 @@ class Dataset:
         self._expand_bounds(model, bounds, shift)
         self.holder.set_data(model, bounds=bounds)
         if any(shift):
-            from ..streaming.handlers import stream_for_holder
+            from .streaming.handlers import stream_for_holder
             stream = stream_for_holder(self.holder.object)
             if stream:
                 stream.dataset_origin = -bounds[0]
@@ -357,7 +357,7 @@ class Dataset:
 
     def update(self, model: DatasetModel, *, update_data: bool = True, update_settings: bool = True) -> None:
         """Refresh default recipes, preserving independent inputs and their graphs."""
-        from ..importing.pipeline import build_request, run_import
+        from .importing.pipeline import build_request, run_import
 
         request = build_request(model, holder=self.holder.object,
                                 update_data=update_data, update_settings=update_settings)
@@ -410,7 +410,7 @@ class Dataset:
             self._initialize_placement(dataset_model, update_settings)
 
         origin = -self.holder.dataset_intermediate_bbox[0]
-        from ..streaming import handlers
+        from .streaming import handlers
         previous = handlers.stream_for_holder(self.holder.object)
         # Keep the existing packing until the new sockets have been bound.
         saved_ram = stream is None and previous is None and any(

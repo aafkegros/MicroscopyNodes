@@ -2,7 +2,7 @@ import bpy
 import pytest
 
 import microscopynodes
-from microscopynodes.blender_state import Dataset
+from microscopynodes import Dataset
 
 from ..utils import (
     prep_load,

@@ -302,7 +302,7 @@ class StreamingDataset:
         self._recipes = recipes
         if holder is None or (append and Holder.DATASET_INPUT_SCALE not in holder):
             self.holder = None
-            from ..blender_state.scene import Scene
+            from ..scene import Scene
             scene = Scene(self.scene)
             scene._resolve_auto_import_scale(model)
             scale, offset = scene.scene_model.import_placement(
@@ -425,7 +425,7 @@ class StreamingDataset:
 
     def rebind(self):
         """Undo can replace every RNA reference, including the import nodes."""
-        from ..blender_state.dataset import Dataset
+        from ..dataset import Dataset
 
         scene = next((s for s in bpy.data.scenes if s.session_uid == self.scene_uid), None)
         if scene is None:
@@ -447,7 +447,7 @@ class StreamingDataset:
         return True
 
     def offline_nodes(self):
-        from ..blender_state.dataset import Dataset
+        from ..dataset import Dataset
         from ..objects.sources import binding_id
         for node in Dataset._from_scene(self.scene, self.holder)._ram_imports():
             if binding_id(node) in self.unavailable:
@@ -498,7 +498,7 @@ class StreamingDataset:
         ch = channel.channel
         ch.products["grid"].metadata = meta
         from ..importing import recipes
-        from ..blender_state.dataset import Dataset
+        from ..dataset import Dataset
         for obj in Dataset._from_scene(self.scene, self.holder).objects.values():
             recipes.refresh_histogram(obj, ch, channel.nodes)
 

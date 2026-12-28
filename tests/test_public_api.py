@@ -97,7 +97,8 @@ def test_unlisted_imports_remain_accessible():
     from microscopynodes.nodes.geometry import builders
 
     assert addon_preferences is micn.addon_preferences
-    assert api.Dataset is micn.Dataset
+    for name in api.__all__:
+        assert getattr(api, name) is getattr(micn, name), name
     assert node_group is micn.nodes.node_group
     assert builders is micn.nodes.geometry.builders
 
