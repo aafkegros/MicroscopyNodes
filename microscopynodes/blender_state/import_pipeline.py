@@ -14,9 +14,8 @@ from typing import TYPE_CHECKING
 import bpy
 
 from ..blender_objects import recipes
-from ..data_model import (
-    ChannelVizModel, DatasetModel, ImportBatch, SourceImport, SourceModel,
-)
+from ..importing.preparation import ImportBatch, SourceImport
+from ..models import ChannelVizModel, DatasetModel, SourceModel
 from ..io.artifacts import file_revision
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..io import generate

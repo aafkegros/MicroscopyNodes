@@ -5,14 +5,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from microscopynodes.data_model import (
-    SourceImport,
-    SourceModel,
-    ChannelVizModel,
-    ImportBatch,
-    FORBIDDEN_CHANNEL_NAME_CHARACTERS,
-    sanitize_channel_name,
-)
+from microscopynodes import SourceModel, ChannelVizModel
+from microscopynodes.importing.preparation import SourceImport, ImportBatch
+from microscopynodes.models.names import FORBIDDEN_CHANNEL_NAME_CHARACTERS, sanitize_channel_name
 from microscopynodes.io.artifacts import ChannelImportModel, write_mask
 from microscopynodes.handle_blender_structs.progress_handling import set_progress_path
 from microscopynodes.io.local_file_process import LocalFileProcess

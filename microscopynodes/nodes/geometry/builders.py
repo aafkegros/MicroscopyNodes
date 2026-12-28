@@ -3,7 +3,7 @@ import bpy
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
-from ...data_model import SourceImport
+from ...importing.preparation import SourceImport
 from .import_node import ImportGroup, MicroscopyVolumeNode
 from . import affine
 from . import ImportMicroscopyMeshes, ImportMicroscopyVolume, JoinMicroscopyGridsAndMeshes, MaskGrid, MaskMesh

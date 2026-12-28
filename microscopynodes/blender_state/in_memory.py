@@ -318,7 +318,8 @@ def _pack_samples(holder, channels, offline):
 
 def recover_channels(nodes, previous, *, retry=False):
     """Retain live deliveries and reopen each other applied RAM binding independently."""
-    from ..data_model import SourceModel, SourceImport
+    from ..importing.preparation import SourceImport
+    from ..models import SourceModel
     from .sources import binding_id, graph_key
 
     bindings = {binding_id(node): node for node in nodes}

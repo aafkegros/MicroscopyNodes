@@ -85,7 +85,7 @@ def auto_import_scale_for_scene(scene):
 def update_import_scale(self, context):
     # This is essentially a placeholder for a more developed Scene Object that actually knows of its data
     from ..blender_objects.factories import MinObjectFactory
-    from ..data_model import SceneModel
+    from ..models import SceneModel
     from .min_keys import min_keys
 
     if self.MiN_import_scale == AUTO_IMPORT_SCALE:

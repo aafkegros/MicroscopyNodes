@@ -16,7 +16,7 @@ Implemented. Run `python tests/test_import_boundaries.py` from the repository ro
 
 The inventory includes imports inside functions. It skips `TYPE_CHECKING` branches and does not infer transitive dependencies, dynamically assembled import names or registration side effects. An edge in both directions can be a pair of deferred imports. Check the call sites before changing initialization order.
 
-### Current dependencies and intended ownership
+### Dependencies at the start of pass 1 and intended ownership
 
 | Current code | Dependencies that affect a move | Destination |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ microscopynodes/
     __init__.py          public exports and Blender registration
     recipes.py           public recipe entry points
     api/                 dataset, scene, convenience
-    models/              source, channel, dataset, scene, shader, types
+    models/              source, channel, dataset, scene, shader, names, types
     objects/             holder, multichannel, channels, inputs, sources, editing, axes, slice_cube
     materials/           branches, editing, colormap
     importing/           pipeline, preparation, node_updates, recipes, reload
@@ -66,15 +66,22 @@ Keep the public recipe module at the package root so that both attribute access 
 ### Path-sensitive entry points
 
 - `io/reader_process.py` finds `reader_worker.py` beside itself. The worker starts under isolated Python, adds `io` and `file_to_array` to its search path and imports `multiscale` and `sources` directly. Move the worker bootstrap with its targets. Avoid a top-level `import io` for the new package because Python already provides `io`.
-- `io/local_file_process.py` locates `local_file_worker.py` by filename. The worker resolves `data_model.ImportBatch`, `io.generate`, `io.artifacts` and `handle_blender_structs.progress_handling` under the supplied package prefix. `blender_state/import_pipeline.py` computes that prefix. Change the dynamic imports alongside each move.
+- `io/local_file_process.py` locates `local_file_worker.py` by filename. The worker resolves `importing.preparation.ImportBatch`, `io.generate`, `io.artifacts` and `handle_blender_structs.progress_handling` under the supplied package prefix. `blender_state/import_pipeline.py` computes that prefix. Change the dynamic imports alongside each move.
 - `ui/preferences.py` derives the extension key from `__package__`. The package initializer registers file selection properties, UI classes and the custom volume node. Check unregister and re-register after any ownership change.
 - `docs_reference.py` reads exported objects through Griffe and looks for `_import_access.py` beside import groups. `docs_fields.py` handles model fields. The typing contract checker currently opens source paths directly. Check these consumers whenever moving their inputs.
+
+## 2. Models and shared types
+
+Implemented. The [models package](../../microscopynodes/models/) owns the public source, channel, dataset, scene and shader configurations. Shared type aliases live in `models/types.py` and channel naming rules in `models/names.py`. Public imports remain available at the package root. The internal `data_model.py` module was removed.
+
+[Preparation](../../microscopynodes/importing/preparation.py) owns `SourceImport` and `ImportBatch`. The generic dataset base shares physical bounds and validation between configurations and jobs through their `data` property. It has no import dependency on job types. The local file worker resolves preparation through its supplied extension prefix.
+
+Compared validation and serialization schemas for the five public Pydantic models and two preparation models before and after the move. Checked GUI and Python parity, settings-only updates, lazy calibration, import defaults, file-worker JSON, the extension prefix, public types and generated reference fields.
 
 ## Remaining passes
 
 | Pass | Scope | Targeted verification |
 | --- | --- | --- |
-| 2. Models | Separate public configuration, type aliases and shader settings. Keep temporary `SourceImport` and `ImportBatch` with preparation. Preserve validators, serialized fields and lazy arrays. | Model constructors, array calibration, worker JSON round trips, type contracts and field descriptions |
 | 3. Readers and cache | Consolidate loaders, metadata and array helpers in `io/`. Move file products and generation into `io/cache/`. Move file selection callbacks and property registration to `ui/` in lockstep. | Reader metadata, cache paths, label and volume export, worker startup, GUI file selection |
 | 4. Streaming | Move requests, reader process, planning, packing and lifecycle into `streaming/`. Keep projection sharing, reader reuse and packing behavior. Split large files only after the move works. | Request collection, budget sharing, saved samples, offline reopen and explicit restart |
 | 5. Objects and materials | Move live wrappers and source lookup to `objects/`, shader branches and edits to `materials/`, and shared Blender operations to `blender/`. | Live mappings, replaced channels, modifier animation, mixed geometry and branch edits |

@@ -11,7 +11,7 @@ from nodebpy.types import InputFloat
 from ...handle_blender_structs.min_keys import MESH_ATTRIBUTE
 from ...handle_blender_structs.node_handling import expand_node_ui, insert_slicing, slicing_node
 from ...blender_objects.colormap import configure_label_colors
-from ...data_model import MeshShader, VolumeShader
+from ...models import MeshShader, VolumeShader
 from . import AddShaders, FilterGeometryByAttribute, RemapObjectID, mesh_shader, volume_shader
 from .histogram import draw_histogram
 

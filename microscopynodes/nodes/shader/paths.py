@@ -8,7 +8,8 @@ from nodebpy.builder import ShaderSocket
 from nodebpy.types import InputFloat
 
 from ...blender_objects.colormap import apply_colormap
-from ...data_model import AlphaMode, ColormapLike, Contrast, contrast_stops
+from ...models.shader import contrast_stops
+from ...models.types import AlphaMode, ColormapLike, Contrast
 from ...handle_blender_structs.node_handling import expand_node_ui
 from .microscopy_shading import MicroscopyShading
 from .volume_alpha import VolumeAlpha

@@ -5,11 +5,11 @@ from typing import Literal, NamedTuple, Self, TYPE_CHECKING, overload
 import bpy
 import numpy as np
 
-from ....data_model import Affine, CacheOption, FilePath, Image, PixelSize, Resolution
+from ....models.types import Affine, CacheOption, FilePath, Image, PixelSize, Resolution
 if TYPE_CHECKING:
     from microscopynodes import SourceModel
 else:
-    from ....data_model import SourceModel
+    from ....models import SourceModel
 
 
 class ImportSettings(NamedTuple):

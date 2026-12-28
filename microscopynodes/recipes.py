@@ -20,9 +20,10 @@ from cmap import Colormap
 from .blender_objects.channels import MeshChannel, VolumeChannel
 from .blender_objects.multichannel import MultiChannelObject
 from .blender_objects.recipes import build_channel, initialize_channel
-from .data_model import (
-    Affine, CacheOption, ColormapLike, FileCacheOption, FilePath, Image, MeshShader, PixelSize,
-    Resolution, SourceModel, VolumeShader, unique_channel_name,
+from .models import MeshShader, SourceModel, VolumeShader
+from .models.names import unique_channel_name
+from .models.types import (
+    Affine, CacheOption, ColormapLike, FileCacheOption, FilePath, Image, PixelSize, Resolution,
 )
 
 __all__ = ["volume", "surface", "labelmask"]

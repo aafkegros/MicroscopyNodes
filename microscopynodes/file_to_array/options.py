@@ -1,7 +1,8 @@
 """File selection and calibration shared by scripts and the import panel."""
 from pathlib import Path
 
-from ..data_model import DatasetModel, apply_pixel_sizes
+from ..models import DatasetModel
+from ..models.source import apply_pixel_sizes
 from .rescaling import with_default_rescalings
 from .sources import get_loader
 

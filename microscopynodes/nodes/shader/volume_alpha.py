@@ -6,7 +6,7 @@ from nodebpy.builder import (
 )
 from nodebpy.types import InputFloat
 
-from ...data_model import AlphaMode
+from ...models.types import AlphaMode
 from .._menus import MenuLink
 from ._compat import compatible_name
 

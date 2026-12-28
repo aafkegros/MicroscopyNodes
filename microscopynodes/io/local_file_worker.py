@@ -24,14 +24,14 @@ def write_atomic(path, contents):
 def main():
     arguments = worker_arguments()
     job_dir = Path(arguments.job_dir)
-    data_model = importlib.import_module(f"{arguments.package}.data_model")
+    preparation = importlib.import_module(f"{arguments.package}.importing.preparation")
     generator = importlib.import_module(f"{arguments.package}.io.generate")
     progress = importlib.import_module(
         f"{arguments.package}.handle_blender_structs.progress_handling"
     )
     progress.set_progress_path(job_dir / "progress.txt")
 
-    dataset = data_model.ImportBatch.model_validate_json(
+    dataset = preparation.ImportBatch.model_validate_json(
         (job_dir / "request.json").read_text(encoding="utf-8")
     )
     artifacts = importlib.import_module(f"{arguments.package}.io.artifacts")

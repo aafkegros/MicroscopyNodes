@@ -22,7 +22,7 @@ class ModelFields(Extension):
                 attr.docstring = Docstring(ast.literal_eval(args["description"]), parent=attr)
             if call is node.value:
                 attr.value = ast.unparse(args["default"]) if "default" in args else None
-            elif attr.path == "microscopynodes.data_model._Dataset.channels":
+            elif attr.path == "microscopynodes.models.dataset._Dataset.channels":
                 # The public DatasetModel specializes _Dataset[ChannelModel].
                 attr.annotation = "list[ChannelModel]"
             break

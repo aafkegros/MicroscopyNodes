@@ -46,6 +46,16 @@ def test_extension_imports_are_relocatable():
     assert not [(src, dst) for src, dst in imports() if dst.split(".")[0] in forbidden]
 
 
+def test_configuration_models_are_independent_of_preparation():
+    # GUI defaults still come from preferences in the file factories.
+    forbidden = {"bpy", "nodebpy", "databpy", ".importing", ".blender_state", ".blender_objects", ".nodes", ".io.artifacts"}
+    assert not [
+        (src, dst) for src, dst in imports()
+        if src == "models" or src.startswith("models.")
+        if any(dst == name or dst.startswith(name + ".") for name in forbidden)
+    ]
+
+
 def test_data_modules_do_not_import_blender_or_the_gui():
     modules = {
         "file_to_array.arrays", "file_to_array.options", "file_to_array.rescaling", "file_to_array.sources",

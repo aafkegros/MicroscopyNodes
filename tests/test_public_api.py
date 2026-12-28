@@ -169,7 +169,7 @@ def test_runtime_type_hints():
 
 def test_storage_and_placement_choices():
     import bpy
-    from microscopynodes.data_model import CacheOption, FileCacheOption, ImportLocation
+    from microscopynodes.models.types import CacheOption, FileCacheOption, ImportLocation
 
     properties = bpy.types.Scene.bl_rna.properties
     storage = set(properties["MiN_cache_option"].enum_items.keys())

@@ -13,10 +13,10 @@ from databpy.addon import get_uuid
 from databpy.errors import LinkedObjectError
 
 from ..blender_state.sources import Import, ImportGroup, Sources, _wrap_volume, is_managed_import
-from ..data_model import (
-    Affine, CacheOption, FileCacheOption, FilePath, Image, MeshShader, PixelSize, Resolution, SourceModel, VolumeShader,
-    default_colormap, unique_channel_name, validate_channel_name,
-)
+from ..models import MeshShader, SourceModel, VolumeShader
+from ..models.names import unique_channel_name, validate_channel_name
+from ..models.shader import default_colormap
+from ..models.types import Affine, CacheOption, FileCacheOption, FilePath, Image, PixelSize, Resolution
 from ..handle_blender_structs.node_handling import (
     channel_frame,
     get_min_gn,

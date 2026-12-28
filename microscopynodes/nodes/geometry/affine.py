@@ -3,7 +3,7 @@ import bpy
 import numpy as np
 from nodebpy import geometry as g
 
-from ...data_model import SourceModel
+from ...models import SourceModel
 
 
 MATRIX = "Channel Affine Matrix"

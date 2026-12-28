@@ -1,19 +1,9 @@
 import platform
-from typing import Literal
 
 import bpy
 
-from ..data_model import SceneModel
-
-
-ImportScale = Literal[
-    "AUTO_SCALE", "NANOMETER_SCALE", "NANOMETER_DECIMETER_SCALE",
-    "NANOMETER_CENTIMETER_SCALE", "MICROMETER_SCALE",
-    "MICROMETER_DECIMETER_SCALE", "MICROMETER_CENTIMETER_SCALE",
-    "MILLIMETER_SCALE", "MILLIMETER_DECIMETER_SCALE",
-    "MILLIMETER_CENTIMETER_SCALE", "METER_SCALE",
-    "METER_DECIMETER_SCALE", "METER_CENTIMETER_SCALE",
-]
+from ..models import SceneModel
+from ..models.types import ImportScale
 
 
 class Scene:

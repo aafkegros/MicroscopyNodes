@@ -6,10 +6,8 @@ from os import PathLike
 import numpy as np
 from cmap import Colormap
 
-from ..data_model import (
-    Affine, ChannelVizModel, ColormapLike, Contrast, DatasetModel, FilePath, Image, PixelSize,
-    Resolution, SourceModel,
-)
+from ..models import ChannelVizModel, DatasetModel, SourceModel
+from ..models.types import Affine, ColormapLike, Contrast, FilePath, Image, PixelSize, Resolution
 
 
 def source_model(

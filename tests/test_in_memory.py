@@ -112,7 +112,7 @@ def test_ram_import(monkeypatch, volume, surface):
 
 
 def test_channel_time_axis_order_and_level_translation():
-    from microscopynodes.data_model import SourceModel
+    from microscopynodes import SourceModel
     data = SourceModel(dataset_resolution=0, ix=1, axes_order="zyx",
                             source_axes_order="zcyx", source="image.zarr", unit=1.)
     raw = np.zeros((3, 2, 4, 5), dtype=np.uint16)
@@ -490,7 +490,7 @@ def test_reader_concurrency_is_shared_across_channels(channels):
 def test_single_channel_zarr_without_channel_axis(tmp_path):
     import time
     import zarr
-    from microscopynodes.data_model import SourceModel
+    from microscopynodes import SourceModel
     from microscopynodes.io.reader_process import ReaderProcess
 
     path = tmp_path / "single.zarr"
@@ -626,7 +626,7 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
     import time
     import tifffile
     import zarr
-    from microscopynodes.data_model import SourceModel
+    from microscopynodes import SourceModel
     from microscopynodes.io.multiscale import plan_dynamic
     from microscopynodes.io.reader_process import ReaderProcess
 

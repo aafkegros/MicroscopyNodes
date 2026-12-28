@@ -15,7 +15,7 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         while len(prefs.channels)-1 < prefs.n_default_channels:
             ch = len(prefs.channels)
             channel = prefs.channels.add()
-            from ..data_model import ChannelVizModel
+            from ..models import ChannelVizModel
             from .channel_list import surf_resolution_value
 
             viz = ChannelVizModel(
@@ -145,7 +145,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
 
 
 def default_channel(ix=0):
-    from ..data_model import ChannelVizModel
+    from ..models import ChannelVizModel
     viz = ChannelVizModel(ix=ix)
     return SimpleNamespace(
         ix=ix,

@@ -15,10 +15,8 @@ from ..blender_objects.holder import Holder
 from ..blender_objects.multichannel import MultiChannelObject, local_name, modifier_name
 from ..blender_objects.axes import Axes
 from ..blender_objects.slice_cube import SliceCubeObject
-from ..data_model import (
-    Affine, CacheOption, ChannelModel, ColormapLike, Contrast, DatasetModel,
-    FilePath, Image, PixelSize, Resolution, SourceModel,
-)
+from ..models import ChannelModel, DatasetModel, SourceModel
+from ..models.types import Affine, CacheOption, ColormapLike, Contrast, FilePath, Image, PixelSize, Resolution
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
 from ..handle_blender_structs.min_keys import min_keys
 from ..handle_blender_structs.node_handling import get_min_gn

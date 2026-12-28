@@ -77,7 +77,7 @@ def test_hdf5_levels_and_reopen(tmp_path, suffix):
         np.testing.assert_allclose(data.affine_matrix.diagonal(), [2*(index+1), 3*(index+1), 4, 1])
         if suffix == ".ims":
             np.testing.assert_allclose(data.affine_matrix[:3, 3], [1 + index, 2.5 + 1.5 * index, 4])
-            from microscopynodes.data_model import DatasetModel
+            from microscopynodes import DatasetModel
             bounds = DatasetModel(channels=model.sources).intermediate_bbox
             np.testing.assert_allclose(bounds[0], [0, 1, 2])
             np.testing.assert_allclose(bounds[1], [16, 19, 18])

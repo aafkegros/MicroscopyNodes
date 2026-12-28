@@ -17,7 +17,7 @@ from nodebpy.types import (
 )
 
 from ..._menus import MenuLink
-from ....data_model import CacheOption, FilePath, Resolution
+from ....models.types import CacheOption, FilePath, Resolution
 from .. import affine
 from ._import_access import ImportSettings, _ImportAccess, applied_settings, is_ram
 from .packed_volume import PackedVolume

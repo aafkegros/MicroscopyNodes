@@ -232,7 +232,7 @@ def test_visible_reload_only_for_file_cache(reload_scene, monkeypatch):
 
 def test_storage_follows_reload_holder(reload_scene, tmp_path):
     from microscopynodes.file_to_array import rescale_dataset
-    from microscopynodes.data_model import DatasetModel
+    from microscopynodes import DatasetModel
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
     scene, prefs = reload_scene
@@ -275,7 +275,7 @@ def test_storage_follows_reload_holder(reload_scene, tmp_path):
 
 @pytest.mark.parametrize("scale, expected", [("DYNAMIC", "s0"), ("1", "s1")])
 def test_dataset_builds_reader_from_model(reload_scene, monkeypatch, scale, expected):
-    from microscopynodes.data_model import DatasetModel
+    from microscopynodes import DatasetModel
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
     scene, _ = reload_scene

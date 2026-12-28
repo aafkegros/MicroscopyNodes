@@ -6,7 +6,8 @@ import dask.array as da
 import numpy as np
 from pydantic import BaseModel
 
-from ..data_model import Affine, FilePath, Image, PixelSize, SourceModel
+from ..models import SourceModel
+from ..models.types import Affine, FilePath, Image, PixelSize
 
 
 def array_axes(data: Image, axes_order: str | None, channel_axis: int | None = None) -> str:

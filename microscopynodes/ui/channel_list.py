@@ -40,7 +40,7 @@ def update_ix(self, context):
 
 
 def update_channel_name(self, context):
-    from ..data_model import sanitize_channel_name, unique_channel_name
+    from ..models.names import sanitize_channel_name, unique_channel_name
 
     used = {ch.name for ch in context.scene.MiN_channelList if ch != self}
     sanitized_name = unique_channel_name(sanitize_channel_name(self.name), used)
@@ -80,7 +80,7 @@ class ChannelDescriptor(bpy.types.PropertyGroup):
     single_color : bpy.props.FloatVectorProperty(subtype="COLOR_GAMMA", min=0, max=1, update= update_func)
 
     def to_channelviz(self):
-        from ..data_model import ChannelVizModel
+        from ..models import ChannelVizModel
         from ..blender_objects.colormap import get_colormap
         return ChannelVizModel(
             ix=self.ix,
@@ -152,7 +152,7 @@ class SCENE_UL_Channels(UIList):
         row = split.row(align=True)
         control = row.row(align=True)
         control.enabled = settings_enabled
-        from ..data_model import channel_name_error
+        from ..models.names import channel_name_error
         name_error = channel_name_error(channel.name)
         control.alert = name_error is not None
         control.prop(channel, "name", text="", emboss=True)
@@ -191,7 +191,7 @@ class SCENE_UL_Channels(UIList):
 
 def set_channels(self, context):
     from .preferences import addon_preferences
-    from ..data_model import ChannelVizModel
+    from ..models import ChannelVizModel
 
     bpy.context.scene.MiN_channelList.clear()
     preferences = addon_preferences(bpy.context)

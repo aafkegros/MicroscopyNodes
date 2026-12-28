@@ -2,12 +2,7 @@ import os
 
 os.environ["MIN_TEST"] = "1"
 
-from microscopynodes.data_model import (
-    ChannelModel,
-    SourceModel,
-    ChannelVizModel,
-    DatasetModel,
-)
+from microscopynodes import ChannelModel, SourceModel, ChannelVizModel, DatasetModel
 from microscopynodes.ui import preferences
 
 

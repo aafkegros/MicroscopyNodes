@@ -7,7 +7,7 @@ from cmap import Colormap
 import microscopynodes
 from databpy import named_attribute
 from microscopynodes.blender_state import Dataset, Scene
-from microscopynodes.data_model import ChannelModel, DatasetModel
+from microscopynodes import ChannelModel, DatasetModel
 from microscopynodes.handle_blender_structs.node_handling import get_modifier_input_socket
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 

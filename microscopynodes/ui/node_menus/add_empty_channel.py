@@ -16,7 +16,7 @@ class MIN_OT_Add_Empty_Channel(Operator):
     )
 
     def execute(self, context):
-        from ...data_model import MeshShader, VolumeShader
+        from ...models import MeshShader, VolumeShader
         from ...blender_objects.multichannel import MultiChannelObject, local_name
 
         obj = context.object

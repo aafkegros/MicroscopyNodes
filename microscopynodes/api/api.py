@@ -3,9 +3,8 @@ from collections.abc import Sequence
 
 from cmap import Colormap
 
-from ..data_model import (
-    ColormapLike, Contrast, DatasetModel, FileCacheOption, FilePath, Image,
-)
+from ..models import DatasetModel
+from ..models.types import ColormapLike, Contrast, FileCacheOption, FilePath, Image
 from ..blender_state import Dataset
 
 

@@ -2,7 +2,7 @@ import bpy
 import numpy as np
 from nodebpy import TreeBuilder
 
-from ..data_model import ChannelModel
+from ..models import ChannelModel
 from ..file_to_array import dataset_options, selected_dataset_model
 from ..file_to_array.arrayoptions import DYNAMIC, selected_index
 from ..file_to_array.options import file_model, select_channel

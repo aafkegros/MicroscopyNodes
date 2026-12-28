@@ -5,7 +5,10 @@ from os import PathLike
 import bpy
 
 from ..blender_objects.channel_inputs import is_animated
-from ..data_model import Affine, SourceImport, SourceModel, unique_channel_name, validate_channel_name
+from ..importing.preparation import SourceImport
+from ..models import SourceModel
+from ..models.names import unique_channel_name, validate_channel_name
+from ..models.types import Affine
 from ..nodes.geometry.import_node import MicroscopyVolumeNode
 from ..nodes.geometry.utilities._import_access import ImportSettings, applied_settings, is_bound, reference_level
 from ..nodes.geometry import affine as calibration

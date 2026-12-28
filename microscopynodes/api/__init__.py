@@ -4,9 +4,8 @@ Use `DatasetModel` and `SourceModel` for configuration, `Dataset` for live
 Blender access and `add_image` or `add_labels` for array-axis calibration.
 """
 from .api import add_image, add_labels
-from ..data_model import (
-    ChannelModel, ChannelVizModel, Contrast, DatasetModel, MeshShader, SceneModel, SourceModel,
-    VolumeShader,
+from ..models import (
+    ChannelModel, ChannelVizModel, Contrast, DatasetModel, MeshShader, SceneModel, SourceModel, VolumeShader,
 )
 from ..blender_state import Dataset, Scene
 from ..blender_objects.multichannel import MultiChannelObject

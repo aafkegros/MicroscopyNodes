@@ -7,7 +7,10 @@ from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid
 
 from ..blender_state.sources import graph_key
-from ..data_model import CacheOption, FilePath, Resolution, SourceImport, SourceModel, unique_channel_name, validate_channel_name
+from ..importing.preparation import SourceImport
+from ..models import SourceModel
+from ..models.names import unique_channel_name, validate_channel_name
+from ..models.types import CacheOption, FilePath, Resolution
 from ..nodes.geometry.utilities._import_access import is_bound
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel

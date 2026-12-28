@@ -1,7 +1,7 @@
 import bpy
 from cmap import Color, Colormap
 
-from ..data_model import ColormapLike
+from ..models.types import ColormapLike
 
 
 def colormap_to_lut(colormap, max_values=32):

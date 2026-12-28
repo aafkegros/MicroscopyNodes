@@ -2,7 +2,8 @@ import time
 
 import bpy
 from bpy.types import Operator
-from ..data_model import ImportBatch, channel_name_error
+from ..importing.preparation import ImportBatch
+from ..models.names import channel_name_error
 from ..file_to_array.gui_adapter import load_error_message
 from ..blender_state.import_pipeline import apply_import, build_request, prepare_data, run_import
 from .gui_to_data_model import parse_blender_ui
