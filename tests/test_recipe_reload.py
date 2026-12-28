@@ -114,19 +114,19 @@ def test_matching_scripted_inputs_share_recipe_budget(sources, monkeypatch):
 
 
 def test_reload_cannot_overwrite_a_new_binding(sources):
-    from microscopynodes.blender_state import import_pipeline
+    from microscopynodes.importing import pipeline
 
     model = micn.DatasetModel.from_file(sources[0])
     ds = micn.Dataset(model)
     with ds.volume() as volume:
         extra = volume.import_grid(sources[1], name="Independent")
     holder = ds.holder.object
-    job = import_pipeline.prepare_data(import_pipeline.build_request(model, holder=holder))
+    job = pipeline.prepare_data(pipeline.build_request(model, holder=holder))
     try:
         extra.update_source(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Changed"))
         live = handlers.stream_for_holder(holder)
         with pytest.raises(ValueError, match="changed during preparation"):
-            import_pipeline.apply_import(job)
+            pipeline.apply_import(job)
         assert handlers.stream_for_holder(holder) is live
         assert extra.path.startswith("array://")
     finally:

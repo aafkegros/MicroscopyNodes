@@ -1,3 +1,4 @@
+"""Report per-source progress to the active scene or the background job file."""
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar

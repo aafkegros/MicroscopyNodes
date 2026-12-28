@@ -10,7 +10,7 @@ def draw_groups(layout, groups):
 
 
 def _object_parent_holder(context):
-    from ...handle_blender_structs.dependent_props import poll_holder
+    from ...importing.reload import poll_holder
 
     obj = getattr(context, "object", None) or getattr(
         context.view_layer.objects, "active", None
@@ -36,11 +36,11 @@ def _set_holder_input(context, holder_input):
 def _initialize_import(node):
     """Reserve a pending slot only inside a managed holder's own tree."""
     from ...blender_state.dataset import Dataset
-    from ...blender_state.import_pipeline import _reserved_slots
+    from ...importing.pipeline import _reserved_slots
     from ...nodes.geometry.builders import _show_import_controls
 
     from ...objects.multichannel import local_name
-    from ...handle_blender_structs.dependent_props import poll_holder
+    from ...importing.reload import poll_holder
     from ...blender.modifiers import get_min_gn
 
     scene = bpy.context.scene

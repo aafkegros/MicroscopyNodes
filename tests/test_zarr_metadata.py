@@ -5,7 +5,7 @@ import zarr
 from mathutils import Vector
 
 from microscopynodes.blender_state import Dataset
-from microscopynodes.ui.gui_to_data_model import parse_channellist
+from microscopynodes.ui.settings import parse_channellist
 from microscopynodes.ui.preferences import addon_preferences
 
 from .utils import do_load, prep_load

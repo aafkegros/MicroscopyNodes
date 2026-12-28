@@ -5,8 +5,8 @@ import numpy as np
 
 import microscopynodes
 from microscopynodes.blender_state import Dataset
-from microscopynodes.blender_state.import_pipeline import build_request, run_import
-from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+from microscopynodes.importing.pipeline import build_request, run_import
+from microscopynodes.ui.settings import parse_blender_ui
 
 from ..utils import prep_load, do_load
 
@@ -170,7 +170,7 @@ def test_volume_infer_visibility_returns_boolean_mask():
 
     do_load()
     dataset = _dataset_from_reload()
-    from microscopynodes.ui.gui_to_data_model import infer_visibility
+    from microscopynodes.ui.settings import infer_visibility
     mask = infer_visibility(dataset.volume)
 
     assert mask.dtype == bool

@@ -79,7 +79,7 @@ def test_ram_import(monkeypatch, volume, surface):
     def no_export(*args, **kwargs):
         pytest.fail("In RAM should bypass local file generation")
 
-    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", no_export)
+    monkeypatch.setattr("microscopynodes.importing.pipeline.LocalFileProcess", no_export)
     monkeypatch.setattr("microscopynodes.io.cache.volume.VolumeIO.export_ch", no_export)
     scene.MiN_cache_option = "IN_RAM"
     prefs.ram_view = "NONE"
@@ -176,7 +176,7 @@ def test_switch_grid_source(tmp_path):
 def test_async_reader_replaces_pending_reads(monkeypatch):
     import time
     from microscopynodes.streaming.dataset import StreamingDataset
-    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+    from microscopynodes.ui.settings import parse_blender_ui
 
     scene = bpy.context.scene
     scene.MiN_input_file = str(Path(__file__).parent / "test_data/5D_5cube.zarr")
@@ -184,7 +184,7 @@ def test_async_reader_replaces_pending_reads(monkeypatch):
         ch.volume = ch.surface = ch.ix == 1
         ch.labelmask = False
     model = parse_blender_ui()
-    from microscopynodes.blender_state.import_pipeline import build_request
+    from microscopynodes.importing.pipeline import build_request
     stream = StreamingDataset(bpy.context, build_request(model).model)
     channel, = stream.channels
     from microscopynodes.objects.holder import Holder

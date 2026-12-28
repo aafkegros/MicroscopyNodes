@@ -11,7 +11,7 @@ from cmap import Colormap
 from nodebpy import geometry as g
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline
+from microscopynodes.importing import pipeline
 from microscopynodes.streaming import handlers
 from microscopynodes.ui.preferences import addon_preferences
 from .test_dataset_state import sources
@@ -190,8 +190,8 @@ def test_empty_label_frame_is_cached(sources, tmp_path):
     data = np.zeros((2, 8, 8), dtype=bool)
     data[1, 2:6, 2:6] = True
     model = micn.DatasetModel.from_labels(data, axes_order="tyx", cache_option="PATH", cache_path=tmp_path)
-    from microscopynodes.blender_state import import_pipeline
-    job = import_pipeline.prepare_data(import_pipeline.build_request(model))
+    from microscopynodes.importing import pipeline
+    job = pipeline.prepare_data(pipeline.build_request(model))
     try:
         artifact = job.model.channels[0].products["label_mesh"]
     finally:
@@ -273,8 +273,8 @@ def test_array_cache_switch_and_cancellation(sources, tmp_path):
     ds = micn.Dataset(model)
     holder = ds.holder.object
     previous = handlers.stream_for_holder(holder)
-    request = import_pipeline.build_request(model, holder=holder)
-    job = import_pipeline.prepare_data(request, modal=True)
+    request = pipeline.build_request(model, holder=holder)
+    job = pipeline.prepare_data(request, modal=True)
     job.close()
     assert handlers.stream_for_holder(holder) is previous
     model = model.model_copy(update={"cache_option": "PATH", "cache_path": str(tmp_path)})
@@ -404,18 +404,18 @@ def test_anonymous_export_stays_local_in_mixed_job(sources, monkeypatch, tmp_pat
         channels=[micn.SourceModel.from_array(np.ones((4, 4, 4)), name="Computed"), micn.SourceModel.from_file(sources[0], name="Raw")],
         cache_option="PATH", cache_path=str(tmp_path),
     )
-    request = import_pipeline.build_request(model)
+    request = pipeline.build_request(model)
     sent = []
 
     def worker(files, **kwargs):
         sent.extend(ch.data.source for ch in files.channels)
         return SimpleNamespace(
             poll=lambda: 0, close=lambda: None,
-            result=lambda: import_pipeline.generate_local_files(files),
+            result=lambda: pipeline.generate_local_files(files),
         )
 
-    monkeypatch.setattr(import_pipeline, "LocalFileProcess", worker)
-    job = import_pipeline.prepare_data(request, modal=True)
+    monkeypatch.setattr(pipeline, "LocalFileProcess", worker)
+    job = pipeline.prepare_data(request, modal=True)
     try:
         assert sent == [str(sources[0])]
         assert job.poll(bpy.context) and all(ch.files_ready for ch in job.model.channels)

@@ -42,7 +42,6 @@ from . import ui
 
 
 from .ui.preferences import addon_preferences
-from .handle_blender_structs import dependent_props, props
 
 from . import nodes
 from .nodes.geometry.import_node import MicroscopyVolumeNode as _VolumeNode
@@ -87,9 +86,7 @@ def register() -> None:
         except Exception as e:
             # print(op, e)
             pass
-    props.register_scene_props()
-    dependent_props.register_scene_props()
-    ui.register_collections()
+    ui.properties.register_scene_props()
     ui.node_menus.register()
     prefs = addon_preferences(bpy.context)
     try: 
@@ -110,9 +107,7 @@ def unregister() -> None:
     from .streaming.handlers import stop_streams
     stop_streams()
     ui.node_menus.unregister()
-    ui.unregister_collections()
-    dependent_props.unregister_scene_props()
-    props.unregister_scene_props()
+    ui.properties.unregister_scene_props()
     for op in all_classes:
         try:
             bpy.utils.unregister_class(op)

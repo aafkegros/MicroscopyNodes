@@ -13,17 +13,16 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ..importing import recipes
-from ..importing.preparation import ImportBatch, SourceImport
+from . import reload
+from .preparation import ImportBatch, SourceImport
 from ..models import ChannelVizModel, DatasetModel, SourceModel
 from ..io.cache.artifacts import file_revision
-from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..io.cache import generate
 from ..io.cache.generate import channel_cache_path, generate_local_files
 from ..io.cache.process import LocalFileProcess
 from ..nodes.geometry.utilities._import_access import is_bound
-from .dataset import Dataset
-from .scene import set_background_color, set_render_settings
+from ..blender_state.dataset import Dataset
+from ..blender_state.scene import set_background_color, set_render_settings
 from ..objects.sources import binding_id, graph_key
 
 if TYPE_CHECKING:
@@ -65,7 +64,7 @@ class ImportRequest:
     def validate_target(self, context):
         if context.scene != self.scene:
             raise ValueError("The import scene is no longer active")
-        if self.holder is not None and not valid_reload_object(self.holder, self.scene):
+        if self.holder is not None and not reload.valid_reload_object(self.holder, self.scene):
             raise ValueError("The reload holder is no longer available")
 
 
@@ -91,7 +90,7 @@ def build_request(
     recipe_slots: dict[int, set[int]] = {}
     if holder is not None:
         ds = Dataset.from_holder(holder)
-        used, recipe_slots, independent = recipes.reload_layout(ds)
+        used, recipe_slots, independent = reload.reload_layout(ds)
         if independent and update_data:
             check_units(ds, config.channels[0].source)
     imports = []
@@ -157,7 +156,7 @@ def check_units(dataset: Dataset, source: SourceModel):
 
 def retry_import(obj, pending, source, name, *, mesh):
     """Reuse an interrupted binding, leaving disabled recipe channels alone."""
-    managed = set(recipes.imports(obj))
+    managed = set(reload.imports(obj))
     return next((node for node in obj._import_nodes()
                  if node not in pending and node not in managed and node.get("_MiN_unloaded")
                  and node.label == name and ("Grid" in node.outputs) != mesh
@@ -258,7 +257,7 @@ def _prepare_ram(job, context, *, modal):
         node: ch.binding_id for node, ch in zip(request.targets, model.channels) if ch.in_ram
     }
     if request.holder is not None and not request.append:
-        pending.update((node, None) for node in recipes.dataset_imports(dataset))
+        pending.update((node, None) for node in reload.dataset_imports(dataset))
     planned = tuple((ch.binding_id, kind)
                     for ch, viz in zip(model.channels, request.visualization)
                     if ch.in_ram
@@ -375,7 +374,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         raise ValueError("Applying a data batch requires explicit import nodes")
     if dataset is not None and not request.append and request.update_data:
         current = {n for n in dataset._imports() if is_bound(n)}
-        current.difference_update(recipes.dataset_imports(dataset))
+        current.difference_update(reload.dataset_imports(dataset))
         if current != set(request.independent) or dataset.holder.object.get("_MiN_stream_id") != request.registration:
             raise ValueError("The dataset changed during preparation. Retry the reload.")
     if request.targets:

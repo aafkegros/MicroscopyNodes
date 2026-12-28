@@ -1,3 +1,4 @@
+"""Blender operators for dataset imports, file selection and RAM reader restart."""
 import time
 
 import bpy
@@ -5,9 +6,9 @@ from bpy.types import Operator
 from ..importing.preparation import ImportBatch
 from ..models.names import channel_name_error
 from .file_selection import load_error_message
-from ..blender_state.import_pipeline import apply_import, build_request, prepare_data, run_import
-from .gui_to_data_model import parse_blender_ui
-from ..handle_blender_structs.progress_handling import clear_progress
+from ..importing.pipeline import apply_import, build_request, prepare_data, run_import
+from .settings import parse_blender_ui
+from ..importing.progress import clear_progress
 
 
 def report_load_error(operator, context, error):

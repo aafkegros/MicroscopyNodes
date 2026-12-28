@@ -27,7 +27,7 @@ def main():
     preparation = importlib.import_module(f"{arguments.package}.importing.preparation")
     generator = importlib.import_module(f"{arguments.package}.io.cache.generate")
     progress = importlib.import_module(
-        f"{arguments.package}.handle_blender_structs.progress_handling"
+        f"{arguments.package}.importing.progress"
     )
     progress.set_progress_path(job_dir / "progress.txt")
 

@@ -4,9 +4,9 @@ import bpy
 
 import microscopynodes
 from microscopynodes.blender_state import Dataset
-from microscopynodes.blender_state.import_pipeline import build_request, run_import
+from microscopynodes.importing.pipeline import build_request, run_import
 from microscopynodes.ui.preferences import addon_preferences
-from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+from microscopynodes.ui.settings import parse_blender_ui
 
 import numpy as np
 import pytest

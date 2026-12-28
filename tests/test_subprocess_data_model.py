@@ -9,7 +9,7 @@ from microscopynodes import SourceModel, ChannelVizModel
 from microscopynodes.importing.preparation import SourceImport, ImportBatch
 from microscopynodes.models.names import FORBIDDEN_CHANNEL_NAME_CHARACTERS, sanitize_channel_name
 from microscopynodes.io.cache.artifacts import ChannelImportModel, write_mask
-from microscopynodes.handle_blender_structs.progress_handling import set_progress_path
+from microscopynodes.importing.progress import set_progress_path
 from microscopynodes.io.cache.process import LocalFileProcess
 from microscopynodes.io.cache.worker import main as run_local_file_worker
 

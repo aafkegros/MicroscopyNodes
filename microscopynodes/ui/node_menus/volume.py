@@ -4,14 +4,14 @@ from time import monotonic
 import bpy
 from bpy.app.handlers import persistent
 
-from ...blender_state import node_updates
+from ...importing import node_updates
 from ...streaming import handlers
-from ...blender_state.import_pipeline import apply_import
+from ...importing.pipeline import apply_import
 from ...objects.sources import binding_id
 from ...blender.constants import CACHE_OPTIONS
 from ...nodes.geometry.import_node import MicroscopyVolumeNode
 from ...nodes.geometry.utilities._import_access import is_bound, is_ram
-from ..ops import ImportOperator
+from ..operators import ImportOperator
 from ..preferences import addon_preferences
 
 

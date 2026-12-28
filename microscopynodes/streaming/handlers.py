@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import bpy
 
 from ..ui.file_selection import load_error_message
-from ..handle_blender_structs.progress_handling import source_lines
+from ..importing.progress import source_lines
 from .reader_process import ReaderPool
 from ..ui.preferences import addon_preferences
 
@@ -74,7 +74,7 @@ def _ensure_timer():
 def _saved_holders(scene):
     """Discover suspended holders without opening any source or changing Blender."""
     from ..objects.holder import Holder
-    from ..handle_blender_structs.dependent_props import valid_reload_object
+    from ..importing.reload import valid_reload_object
 
     for holder in scene.objects:
         if holder.get(Holder.PACKED) and valid_reload_object(holder, scene):

@@ -1,7 +1,7 @@
 from pathlib import Path
 import tempfile
 
-from ...handle_blender_structs.progress_handling import source_progress
+from ...importing.progress import source_progress
 from .factories import DataIOFactory
 
 

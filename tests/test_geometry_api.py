@@ -51,12 +51,12 @@ def test_empty_and_mask(sources, storage):
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
 def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch):
-    from microscopynodes.blender_state import import_pipeline
+    from microscopynodes.importing import pipeline
     from microscopynodes.streaming.dataset import StreamingDataset
 
     ds = micn.Dataset(cache_option=storage, cache_path=sources[0].parent)
     jobs, attachments = [], []
-    apply = import_pipeline.apply_import
+    apply = pipeline.apply_import
     attach = StreamingDataset.attach
 
     def track_apply(job, **kwargs):
@@ -67,7 +67,7 @@ def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch
         attachments.append(dataset)
         return attach(stream, dataset)
 
-    monkeypatch.setattr(import_pipeline, "apply_import", track_apply)
+    monkeypatch.setattr(pipeline, "apply_import", track_apply)
     monkeypatch.setattr(StreamingDataset, "attach", track_attach)
     with ds.multichannel("Custom") as volume:
         dna = micn.SourceModel.from_file(sources[0], name="DNA")
@@ -100,13 +100,13 @@ def test_editor_binds_only_queued_nodes_in_one_job(sources, storage, monkeypatch
 
 
 def test_changed_target_cancels_staged_editor_read(sources, monkeypatch):
-    from microscopynodes.blender_state import import_pipeline
+    from microscopynodes.importing import pipeline
 
     ds = micn.Dataset(sources[0])
     holder = ds.holder.object
     previous = handlers.stream_for_holder(holder)
     original = list(ds.volume.sources)
-    apply = import_pipeline.apply_import
+    apply = pipeline.apply_import
     jobs = []
 
     def remove_target(job, **kwargs):
@@ -115,7 +115,7 @@ def test_changed_target_cancels_staged_editor_read(sources, monkeypatch):
         node.id_data.nodes.remove(node)
         return apply(job, **kwargs)
 
-    monkeypatch.setattr(import_pipeline, "apply_import", remove_target)
+    monkeypatch.setattr(pipeline, "apply_import", remove_target)
     with pytest.raises(ValueError, match="target import node"):
         with ds.volume() as volume:
             volume.import_grid(sources[1], name="Interrupted")
@@ -284,7 +284,7 @@ def test_independent_grid_imports(sources, storage):
 
 
 def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
-    from microscopynodes.blender_state import import_pipeline
+    from microscopynodes.importing import pipeline
 
     ds = micn.Dataset(sources[0])
     original = next(iter(ds.volume.channels.values()))
@@ -297,8 +297,8 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("Unavailable source")
 
-    prepare = import_pipeline.prepare_data
-    monkeypatch.setattr(import_pipeline, "prepare_data", fail)
+    prepare = pipeline.prepare_data
+    monkeypatch.setattr(pipeline, "prepare_data", fail)
     source = micn.SourceModel.from_file(sources[1], name="New")
     with pytest.raises(RuntimeError, match="Unavailable source"):
         with ds.volume() as volume:
@@ -311,7 +311,7 @@ def test_failed_preparation_keeps_graph_and_can_retry(sources, monkeypatch):
     assert handlers.stream_for_holder(ds.holder.object) is stream
     assert note.label == "My notes" and tuple(note.location) == (500, 300)
 
-    monkeypatch.setattr(import_pipeline, "prepare_data", prepare)
+    monkeypatch.setattr(pipeline, "prepare_data", prepare)
     with ds.volume() as volume:
         assert ds.volume.sources["New"].node == new.node
         assert volume.import_grid(source).node == new.node

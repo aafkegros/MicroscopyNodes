@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline
+from microscopynodes.importing import pipeline
 from microscopynodes.streaming import handlers
 from .test_dataset_state import sources
 
@@ -14,13 +14,13 @@ def test_mixed_recipes_one_job(sources, monkeypatch):
     labels[1:4, 1:4, 1:4] = 1
     labels[5:7, 5:7, 5:7] = 2
     jobs = []
-    prepare = import_pipeline.prepare_data
+    prepare = pipeline.prepare_data
 
     def track(request, **kwargs):
         jobs.append(request)
         return prepare(request, **kwargs)
 
-    monkeypatch.setattr(import_pipeline, "prepare_data", track)
+    monkeypatch.setattr(pipeline, "prepare_data", track)
     with ds.multichannel("Cells") as cells:
         signal = micn.recipes.volume(cells, sources[0], name="Signal", colormap="magma")
         outline = micn.recipes.surface(cells, sources[0], name="Outline", iso_threshold=.35)
@@ -93,7 +93,7 @@ def test_recipe_retry_keeps_channel(sources, monkeypatch):
         raise RuntimeError("Unavailable source")
 
     with monkeypatch.context() as patch:
-        patch.setattr(import_pipeline, "prepare_data", fail)
+        patch.setattr(pipeline, "prepare_data", fail)
         with pytest.raises(RuntimeError, match="Unavailable source"):
             with ds.volume() as obj:
                 first = micn.recipes.volume(obj, sources[0], name="Retry")

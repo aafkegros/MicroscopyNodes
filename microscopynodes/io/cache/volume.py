@@ -9,7 +9,7 @@ from .artifacts import file_revision
 from .base import DataIO
 from ..arrays import len_axis, to_xyz
 from ..histogram import NR_HIST_BINS, volume_histogram, volume_metadata
-from ...handle_blender_structs.progress_handling import log
+from ...importing.progress import log
 
 
 MIN_MASKED_CHUNK_SIZE_XYZ = (256, 256, 128)

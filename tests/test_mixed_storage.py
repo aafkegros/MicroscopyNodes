@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline, node_updates
+from microscopynodes.importing import pipeline, node_updates
 from microscopynodes.streaming import handlers
 from microscopynodes.ui.node_menus.volume import MIN_OT_Apply_Import, draw_import
 from .test_dataset_state import sources
@@ -109,10 +109,10 @@ def test_cancel_node_export(sources, tmp_path, monkeypatch):
     node.resolution = "0"
     closed = []
     worker = SimpleNamespace(close=lambda: closed.append(True))
-    monkeypatch.setattr(import_pipeline, "LocalFileProcess", lambda *a, **k: worker)
+    monkeypatch.setattr(pipeline, "LocalFileProcess", lambda *a, **k: worker)
     context = bpy.context
     wm = context.window_manager
-    job = import_pipeline.prepare_data(node_updates.settings_request(node), modal=True)
+    job = pipeline.prepare_data(node_updates.settings_request(node), modal=True)
     ops = []
     layout = SimpleNamespace(context_pointer_set=lambda *args: None, row=lambda **kw: layout,
                              label=lambda **kw: None, prop=lambda *args, **kw: None,
@@ -137,13 +137,13 @@ def test_late_export_preserves_newer_binding(sources, tmp_path):
     node = raw.node
     node.cache_option = "PATH"
     node.cache_path = str(tmp_path)
-    job = import_pipeline.prepare_data(node_updates.settings_request(node))
+    job = pipeline.prepare_data(node_updates.settings_request(node))
     try:
         newer = tmp_path / "newer"
         newer.mkdir()
         raw.update_storage(cache_option="PATH", cache_path=newer)
         with pytest.raises(ValueError, match="changed during preparation"):
-            import_pipeline.apply_import(job)
+            pipeline.apply_import(job)
         assert raw.cache_path == str(newer)
     finally:
         job.close()
@@ -155,12 +155,12 @@ def test_replaced_file_gets_new_cache(sources, tmp_path):
     raw = next(iter(ds.volume.sources.values()))
     original = set(tmp_path.rglob("*.vdb"))
     assert len(original) == 2
-    job = import_pipeline.prepare_data(node_updates.settings_request(raw.node))
+    job = pipeline.prepare_data(node_updates.settings_request(raw.node))
     try:
         stamp = sources[0].stat().st_mtime_ns + 2_000_000_000
         os.utime(sources[0], ns=(stamp, stamp))
         with pytest.raises(ValueError, match="changed during preparation"):
-            import_pipeline.apply_import(job)
+            pipeline.apply_import(job)
     finally:
         job.close()
     raw.update_storage()
@@ -184,7 +184,7 @@ def test_recipe_sibling_keeps_shared_ram_grid(sources):
 
 
 def test_panel_reads_applied_recipe_settings(source, tmp_path):
-    from microscopynodes.ui.gui_to_data_model import reload_selection
+    from microscopynodes.ui.settings import reload_selection
 
     ds = micn.Dataset(source)
     holder = ds.holder.object
@@ -210,8 +210,8 @@ def test_panel_reads_applied_recipe_settings(source, tmp_path):
 
 @pytest.mark.parametrize("mixed", ["scale", "storage"])
 def test_mixed_panel_settings_preserve_bindings(source, tmp_path, mixed):
-    from microscopynodes.ui.ops import gui_request
-    from microscopynodes.ui.gui_to_data_model import reload_selection
+    from microscopynodes.ui.operators import gui_request
+    from microscopynodes.ui.settings import reload_selection
 
     ds = micn.Dataset(source, surface=True, resolution=0)
     surface, = ds.surface.sources.values()
@@ -229,7 +229,7 @@ def test_mixed_panel_settings_preserve_bindings(source, tmp_path, mixed):
     before = [(n["_MiN_binding_id"], n.inputs["scale"].default_value) for n in ds._imports()]
     scene.MiN_update_data = False
     try:
-        import_pipeline.run_import(gui_request(bpy.context))
+        pipeline.run_import(gui_request(bpy.context))
     finally:
         scene.MiN_update_data = True
     assert before == [(n["_MiN_binding_id"], n.inputs["scale"].default_value) for n in ds._imports()]
@@ -237,7 +237,7 @@ def test_mixed_panel_settings_preserve_bindings(source, tmp_path, mixed):
 
 
 def test_open_and_inspect_without_reader_io(sources, tmp_path, monkeypatch):
-    from microscopynodes.ui.gui_to_data_model import reload_selection
+    from microscopynodes.ui.settings import reload_selection
 
     ds = micn.Dataset(sources[0])
     holder = ds.holder.object.name

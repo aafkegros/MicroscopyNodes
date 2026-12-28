@@ -5,7 +5,7 @@ import numpy as np
 from mathutils import Matrix
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline
+from microscopynodes.importing import pipeline
 from microscopynodes.streaming import handlers, viewport
 from microscopynodes.ui.preferences import addon_preferences
 from .test_dataset_state import sources
@@ -19,7 +19,7 @@ def paired_model(size=8):
 
 
 def test_stage_recipes_then_resolve_instances(sources):
-    job = import_pipeline.prepare_data(import_pipeline.build_request(paired_model()))
+    job = pipeline.prepare_data(pipeline.build_request(paired_model()))
     try:
         stream = job.stream
         channel, = stream.channels
@@ -27,7 +27,7 @@ def test_stage_recipes_then_resolve_instances(sources):
         assert all(r.node is None for r in channel.requests)
         assert not channel.nodes
         staged = channel.key
-        ds = import_pipeline.apply_import(job)
+        ds = pipeline.apply_import(job)
         assert {r.node for r in channel.requests} == {
             ds.volume.sources["DNA"].node, ds.surface.sources["DNA"].node,
         }
@@ -39,7 +39,7 @@ def test_stage_recipes_then_resolve_instances(sources):
 
 def test_staged_editor_uses_exact_node_and_prospective_affine(sources, monkeypatch):
     staged = []
-    apply = import_pipeline.apply_import
+    apply = pipeline.apply_import
 
     def inspect(job, **kwargs):
         channel, = job.stream.channels
@@ -47,7 +47,7 @@ def test_staged_editor_uses_exact_node_and_prospective_affine(sources, monkeypat
         staged.extend(channel.requests)
         return apply(job, **kwargs)
 
-    monkeypatch.setattr(import_pipeline, "apply_import", inspect)
+    monkeypatch.setattr(pipeline, "apply_import", inspect)
     with micn.Dataset(dynamic_scale=True).volume() as volume:
         raw = volume.import_grid(np.ones((4, 4, 4)), scale=(3, 2, 1))
         assert raw.node.inputs["Scale Mode"].default_value == "Multiscale"

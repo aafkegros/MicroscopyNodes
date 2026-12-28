@@ -1,12 +1,13 @@
+"""Read dataset settings from the panel and restore them from a selected holder."""
 import bpy
 import numpy as np
 from nodebpy import TreeBuilder
 
 from ..models import ChannelModel
 from .file_selection import dataset_options, selected_dataset_model
-from .array_options import DYNAMIC, selected_index
+from .array_options import DYNAMIC, get_array_options, selected_index
 from ..io.metadata import file_model, select_channel
-from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
+from ..importing.reload import valid_reload_object
 from ..io.cache.artifacts import write_mask
 from ..io.cache.generate import channel_cache_path
 from ..nodes.geometry import ActiveGridPositions
@@ -20,7 +21,7 @@ MIXED_SETTINGS = "Imports use different scales or storage. Turn off Update Data 
 def reload_selection(holder):
     """Read the panel's common file and applied data settings without opening any source."""
     from ..objects.multichannel import local_name
-    from ..importing.recipes import tree_imports
+    from ..importing.reload import tree_imports
     from ..blender.modifiers import get_min_gn
 
     # Panel drawing must not instantiate wrappers that may assign object UUIDs.
@@ -49,6 +50,47 @@ def reload_selection(holder):
         return path, None
     common, = settings
     return path, common if common[0] is not None else None
+
+
+def ensure_valid_reload_object(scene=None):
+    scene = scene or bpy.context.scene
+    try:
+        reload_object = scene.MiN_reload
+    except ReferenceError:
+        scene.MiN_reload = None
+        return None
+    if reload_object is not None and not valid_reload_object(reload_object, scene=scene):
+        scene.MiN_reload = None
+        return None
+    return reload_object
+
+
+def update_reload(self, context):
+    holder = ensure_valid_reload_object(self)
+    if holder is None:
+        return
+    try:
+        source, settings = reload_selection(holder)
+    except ValueError:
+        # Keep the target selected so the panel can explain the ambiguity.
+        return
+    if not source:
+        return
+    if source != self.MiN_input_file:
+        self.MiN_input_file = source
+    if settings is None:
+        return
+    option, root, resolution = settings
+    if option == "PATH" and root:
+        self.MiN_cache_path = root
+    # Reassigning the enum would also reset the selected scale.
+    if self.MiN_cache_option != option:
+        self.MiN_cache_option = option
+    if self.MiN_array_options:
+        scale = "DYNAMIC" if resolution == "dynamic" else str(resolution)
+        if (scale != self.MiN_selected_array_option
+                and any(item[0] == scale for item in get_array_options(self, context))):
+            self.MiN_selected_array_option = scale
 
 
 def parse_blender_ui():

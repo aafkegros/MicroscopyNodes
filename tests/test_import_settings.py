@@ -8,7 +8,7 @@ import pytest
 import tifffile
 
 import microscopynodes as micn
-from microscopynodes.blender_state import import_pipeline, node_updates
+from microscopynodes.importing import pipeline, node_updates
 from microscopynodes.streaming import handlers
 from microscopynodes.nodes.geometry.import_node import _channels, _scales
 from .test_dataset_state import sources
@@ -109,8 +109,8 @@ def test_cancel_and_invalid_edits(sources, tmp_path, monkeypatch):
     n.cache_path = str(tmp_path)
     closed = []
     worker = SimpleNamespace(close=lambda: closed.append(True))
-    monkeypatch.setattr(import_pipeline, "LocalFileProcess", lambda *a, **k: worker)
-    job = import_pipeline.prepare_data(node_updates.settings_request(n, reload=True), modal=True)
+    monkeypatch.setattr(pipeline, "LocalFileProcess", lambda *a, **k: worker)
+    job = pipeline.prepare_data(node_updates.settings_request(n, reload=True), modal=True)
     assert not job.ready
     staging = Path(job.model.channels[0].cache_path)
     assert staging.is_dir()

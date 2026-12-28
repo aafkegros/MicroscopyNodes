@@ -1,10 +1,10 @@
 import textwrap
 
 import bpy
-from ..handle_blender_structs.dependent_props import valid_reload_object
+from ..importing.reload import valid_reload_object
 from .array_options import selected_array_option
 from .file_selection import EXPERIMENTAL_NOTICE, ISSUE_URL
-from .gui_to_data_model import MIXED_SETTINGS, get_cache_dir, reload_selection
+from .settings import MIXED_SETTINGS, get_cache_dir, reload_selection
 from .preferences import addon_preferences
 
 def wrapped(text, width, ui_scale):

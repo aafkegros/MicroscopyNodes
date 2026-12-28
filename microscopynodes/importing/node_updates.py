@@ -5,7 +5,7 @@ from os import PathLike
 import bpy
 
 from ..objects.inputs import is_animated
-from ..importing.preparation import SourceImport
+from .preparation import SourceImport
 from ..models import SourceModel
 from ..models.names import unique_channel_name, validate_channel_name
 from ..models.types import Affine
@@ -13,8 +13,8 @@ from ..nodes.geometry.import_node import MicroscopyVolumeNode
 from ..nodes.geometry.utilities._import_access import ImportSettings, applied_settings, is_bound, reference_level
 from ..nodes.geometry import affine as calibration
 from ..streaming import handlers
-from .dataset import Dataset
-from .import_pipeline import check_units, node_request, run_import
+from ..blender_state.dataset import Dataset
+from .pipeline import check_units, node_request, run_import
 from ..objects.sources import graph_key, is_managed_import
 
 

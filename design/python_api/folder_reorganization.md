@@ -41,7 +41,7 @@ microscopynodes/
     models/              source, channel, dataset, scene, shader, names, types, units
     objects/             holder, multichannel, channels, inputs, sources, editing, axes, slice_cube
     materials/           branches, editing, colormap, slicing
-    importing/           pipeline, preparation, node_updates, recipes, reload
+    importing/           pipeline, preparation, node_updates, recipes, reload, progress
     io/                  arrays, metadata, rescaling, histogram
         readers/         format loaders and chunk helpers
         cache/           artifacts, volume, labelmask, generation, process and worker
@@ -50,7 +50,7 @@ microscopynodes/
         geometry/
         shader/
     blender/             collections, keyframes, modifiers, layout, constants, scene_scale
-    ui/                  panel, properties, preferences, operators, channels, file selection, node menus
+    ui/                  panel, properties, settings, preferences, operators, channels, array_options, file_selection, node_menus
 ```
 
 Keep the public recipe module at the package root so that both attribute access and explicit submodule imports work. The names above describe ownership. Small related functions can stay together.
@@ -66,8 +66,8 @@ Keep the public recipe module at the package root so that both attribute access 
 ### Path-sensitive entry points
 
 - `streaming/reader_process.py` finds `reader_worker.py` beside itself. The worker starts under isolated Python, adds its `streaming/` directory and the adjacent `io/` directory to its search path and imports `multiscale` and `readers` directly. Move the worker bootstrap with its targets. Avoid a top-level `import io` for the new package because Python already provides `io`.
-- `io/cache/process.py` locates `worker.py` by filename. The worker resolves `importing.preparation.ImportBatch`, `io.cache.generate`, `io.cache.artifacts` and `handle_blender_structs.progress_handling` under the supplied package prefix. `blender_state/import_pipeline.py` computes that prefix. Change the dynamic imports alongside each move.
-- `ui/preferences.py` derives the extension key from `__package__`. The package initializer delegates the scene collections to `ui.register_collections()` after registering the UI classes and custom volume node. Check unregister and re-register after any ownership change.
+- `io/cache/process.py` locates `worker.py` by filename. The worker resolves `importing.preparation.ImportBatch`, `io.cache.generate`, `io.cache.artifacts` and `importing.progress` under the supplied package prefix. `importing/pipeline.py` computes that prefix. Change the dynamic imports alongside each move.
+- `ui/preferences.py` derives the extension key from `__package__`. The package initializer delegates scene and window manager properties to `ui.properties.register_scene_props()` after registering the UI classes and custom volume node. Check unregister and re-register after any ownership change.
 - `docs_reference.py` reads exported objects through Griffe and looks for `_import_access.py` beside import groups. `docs_fields.py` handles model fields. The typing contract checker currently opens source paths directly. Check these consumers whenever moving their inputs.
 
 ## 2. Models and shared types
@@ -82,7 +82,7 @@ Compared validation and serialization schemas for the five public Pydantic model
 
 Implemented. [Readers](../../microscopynodes/io/readers/) handle format detection and file access. `io/metadata.py`, `io/arrays.py` and `io/rescaling.py` handle source options, lazy arrays, frame indexing and rescaling. [Cache generation](../../microscopynodes/io/cache/) owns file products, volume and label export, and the background Blender worker. Pass 4 relocates the standalone RAM worker.
 
-`ui/file_selection.py` owns file callbacks and `ui/array_options.py` owns the array selector and its property group. `ui/__init__.py` registers both scene collections in their original order. Removed `file_to_array/` and `handle_blender_structs/array_handling.py`.
+`ui/file_selection.py` owns file callbacks and `ui/array_options.py` owns the array selector and its property group. Pass 6 consolidates both scene collections in `ui/properties.py` in their original order. Removed `file_to_array/` and `handle_blender_structs/array_handling.py`.
 
 Checked metadata, GUI selection and reload, Python parity, cache paths and exports, cancellation, both worker entry points, public signatures and namespace listings. Verified a JSON cache job and two registration cycles under Blender's extension prefix.
 
@@ -98,15 +98,22 @@ Checked request visibility, shared projection and budgets, cross-holder reads, d
 
 Implemented. [Objects](../../microscopynodes/objects/) owns live wrappers and source lookup. [Materials](../../microscopynodes/materials/) owns shader branches, editing, colormaps and slice shader links. [Blender helpers](../../microscopynodes/blender/) cover collection access, keyframes, modifiers, node layout, constants and scene scale updates. Numeric conversions and scale choices live in `models/units.py`.
 
-Moved the internal recipe module intact to `importing/recipes.py`. Pass 6 still separates reload associations from recipe construction. Public `microscopynodes.recipes` and the root wrapper exports keep their existing paths.
+Moved the internal recipe module intact to `importing/recipes.py`. Pass 6 separates reload associations from recipe construction. Public `microscopynodes.recipes` and the root wrapper exports keep their existing paths.
 
 Checked live mappings, stale references, modifier animation, mixed channels, shader edits, reloads, GUI parity, runtime annotations and the Blender extension prefix. Generated reference assertions passed using a temporary non-strict build. A missing `python_geometry.md` link in the handwritten guide blocks strict builds.
+
+## 6. Importing and GUI
+
+Implemented. [Importing](../../microscopynodes/importing/) owns dataset jobs, single-node updates, data preparation and progress reporting. `reload.py` validates holders and follows live bundle connections to distinguish default recipe channels from independent imports. `recipes.py` builds and updates default graphs. Both GUI and Python imports use `pipeline.py`.
+
+[UI](../../microscopynodes/ui/) owns panel settings, callbacks, channel controls and operators. `settings.py` reads the selected holder and translates panel input into models. `properties.py` registers scene and window manager properties in their original order. `operators.py` runs the modal and background workflows. Removed the last `handle_blender_structs/` modules.
+
+Verified GUI and direct import parity, settings-only updates, independent graphs, cancellation, progress reporting and the extension-prefixed worker. Compared all 31 property definitions and their order, and exercised two registration cycles.
 
 ## Remaining passes
 
 | Pass | Scope | Targeted verification |
 | --- | --- | --- |
-| 6. Importing and GUI | Move job execution and node updates to `importing/`. Separate reload associations from recipe construction there. Finish distributing scene properties, callbacks, progress and operators. Retire the old helper directory when empty. | GUI and Python parity, settings-only reload, cancellation, independent graphs and registration |
 | 7. Public entry points | Move `Dataset`, `Scene` and convenience functions into `api/`. Keep root exports and explicit recipe imports. Check for remaining reverse imports and stale paths. | Runtime help, namespace completion, type inference, both import prefixes and generated reference pages |
 | 8. Repository assets | Move executable examples to `examples/` and reusable typing checks and stubs to `tests/typing/`. Update paths in tests and build tooling. Leave historical design documents disposable. | Run a representative example, type checks and example downloads from a tree without `design/` |
 | 9. Verify the layout | Remove unused internal forwarding modules, verify packaging and reconcile generated references. Keep a short lasting contributor overview with the code. | Import inventory, extension registration, saved-scene smoke check and reference build without `design/` |

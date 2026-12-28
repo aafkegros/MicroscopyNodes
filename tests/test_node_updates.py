@@ -125,7 +125,7 @@ def test_affine_culling_and_no_unnecessary_reads(sources, monkeypatch):
 
 
 def test_reject_invalid_updates_before_writing(sources, monkeypatch):
-    from microscopynodes.blender_state import import_pipeline
+    from microscopynodes.importing import pipeline
 
     ds = shared(sources, "IN_RAM")
     stream = handlers.stream_for_holder(ds.holder.object)
@@ -140,7 +140,7 @@ def test_reject_invalid_updates_before_writing(sources, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("Read failed")
 
-    monkeypatch.setattr(import_pipeline, "prepare_data", fail)
+    monkeypatch.setattr(pipeline, "prepare_data", fail)
     with pytest.raises(RuntimeError, match="Read failed"):
         imported.update_source(micn.SourceModel.from_file(sources[1]))
     assert ds.volume.channels["DNA"].import_node.path == ds.surface.channels["DNA"].import_node.path

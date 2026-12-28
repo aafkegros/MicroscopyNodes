@@ -9,7 +9,7 @@ import bpy
 from cmap import Colormap
 from pydantic_core import core_schema
 
-from ..importing import recipes
+from ..importing import recipes, reload
 from ..objects.factories import MinObjectFactory
 from ..objects.holder import Holder
 from ..objects.multichannel import MultiChannelObject, local_name, modifier_name
@@ -140,7 +140,7 @@ class Dataset:
         opacity: float | Sequence[float | None] | None = None,
         **options: Any,
     ) -> None:
-        from .import_pipeline import build_request, run_import
+        from ..importing.pipeline import build_request, run_import
 
         if data is not None and channels is not None:
             raise TypeError("Pass either data or channels")
@@ -195,7 +195,7 @@ class Dataset:
 
     def _create_empty(self, *, name: str, cache_option: CacheOption = "IN_RAM",
                       cache_path: FilePath | None = None, dynamic_scale: bool = False) -> None:
-        from .import_pipeline import _preserve_selection
+        from ..importing.pipeline import _preserve_selection
 
         if dynamic_scale and cache_option != "IN_RAM":
             raise ValueError("Dynamic resolution requires IN_RAM storage")
@@ -225,7 +225,7 @@ class Dataset:
     @classmethod
     def _from_scene(cls, scene, holder=None):
         """Attach a holder or create one for an already prepared batch."""
-        from ..handle_blender_structs.dependent_props import valid_reload_object
+        from ..importing.reload import valid_reload_object
 
         if holder is not None and not valid_reload_object(holder, scene):
             raise ValueError("Expected a microscopy holder in the current scene")
@@ -285,7 +285,7 @@ class Dataset:
     @contextmanager
     def multichannel(self, name: str) -> Iterator[MultiChannelObject]:
         """Edit a named graph, creating it on first use. Grids and meshes can share one graph."""
-        from .import_pipeline import _preserve_selection
+        from ..importing.pipeline import _preserve_selection
 
         modifier_name(name)
         obj = getattr(self, name) if name in recipes.DEFAULT_NAMES else self.objects.get(name)
@@ -357,7 +357,7 @@ class Dataset:
 
     def update(self, model: DatasetModel, *, update_data: bool = True, update_settings: bool = True) -> None:
         """Refresh default recipes, preserving independent inputs and their graphs."""
-        from .import_pipeline import build_request, run_import
+        from ..importing.pipeline import build_request, run_import
 
         request = build_request(model, holder=self.holder.object,
                                 update_data=update_data, update_settings=update_settings)
@@ -398,7 +398,7 @@ class Dataset:
                 affine.check_writable(node)
         elif not append:
             sources = {item.identifier: item for item in dataset_model.channels}
-            for node in recipes.dataset_imports(self):
+            for node in reload.dataset_imports(self):
                 source = sources.get(graph_key(node))
                 if source is not None and geometry.prepared_product(node, source):
                     affine.check_writable(node)
@@ -455,7 +455,7 @@ class Dataset:
         if not append:
             for name, obj in self.objects.items():
                 if name not in recipes.DEFAULT_NAMES:
-                    recipes.refresh_imports(obj, dataset_model, self.holder, origin)
+                    reload.refresh_imports(obj, dataset_model, self.holder, origin)
 
     def _expand_bounds(self, model, bounds, shift):
         """Keep existing voxels fixed when a new source extends the holder bounds."""

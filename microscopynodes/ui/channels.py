@@ -143,7 +143,7 @@ class SCENE_UL_Channels(UIList):
             reload_object = scene.MiN_reload
         except ReferenceError:
             reload_object = None
-        from ..handle_blender_structs.dependent_props import valid_reload_object
+        from ..importing.reload import valid_reload_object
         is_reload = valid_reload_object(reload_object, scene=scene)
         settings_enabled = not is_reload or scene.MiN_update_settings
 

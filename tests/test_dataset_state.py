@@ -96,7 +96,7 @@ def test_live_views(sources, storage):
 
 
 def test_single_file_panel_cannot_replace_mixed_graph(sources):
-    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+    from microscopynodes.ui.settings import parse_blender_ui
 
     ds = mixed(sources)
     bpy.context.scene.MiN_reload = ds.holder.object
@@ -182,7 +182,7 @@ def test_ram_progress_and_errors_per_source(sources, monkeypatch):
 
 
 def test_file_progress_per_source(sources):
-    from microscopynodes.handle_blender_structs.progress_handling import log
+    from microscopynodes.importing.progress import log
     mixed(sources)
     lines = bpy.context.scene.MiN_progress_str.splitlines()
     assert len(lines) == 2

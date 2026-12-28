@@ -1,0 +1,273 @@
+"""Scene and window manager properties used by the dataset panel and import operators."""
+
+from pathlib import Path
+
+import bpy
+from bpy.props import (
+    BoolProperty,
+    CollectionProperty,
+    EnumProperty,
+    FloatProperty,
+    IntProperty,
+    PointerProperty,
+    StringProperty,
+)
+
+from ..blender.constants import CACHE_OPTIONS
+from ..blender.scene_scale import register_import_scale_property, update_import_scale
+from ..importing.reload import poll_holder
+from .array_options import ArrayOption, default_scale, get_array_options
+from .channels import ChannelDescriptor, set_channels
+from .file_selection import change_array_option, change_channel_ax, change_path
+from .settings import update_reload
+
+
+def update_load_with_mask(scene, context):
+    if scene.MiN_load_with_mask:
+        scene.MiN_update_settings = False
+
+
+def get_ui_xy_size(scene):
+    return scene.MiN_x_size
+
+
+def set_ui_xy_size(scene, value):
+    scene.MiN_x_size = value
+    scene.MiN_y_size = value
+
+
+def change_storage(scene, context):
+    if scene.MiN_array_options:
+        scene.MiN_selected_array_option = default_scale(scene)
+
+
+def register_scene_props():
+    bpy.types.Scene.MiN_remake = BoolProperty(
+        name="MiN_remake", description="Force remaking vdb files", default=False
+    )
+
+    register_import_scale_property(bpy.types.Scene)
+    bpy.types.Scene.MiN_import_loc = EnumProperty(
+        name="Import location",
+        items=[
+            (
+                "XY_CENTER",
+                "XY Center",
+                "Center the transformed bounds in XY and place the bottom at Z = 0",
+                "",
+                0,
+            ),
+            ("XYZ_CENTER", "XYZ Center", "Center volume in XYZ", "", 1),
+            ("ZERO", "Origin", "Preserve source coordinates relative to the world origin", "", 2),
+        ],
+        description="Defines the coordinate translation after import",
+        default="ZERO",
+        update=update_import_scale,
+    )
+
+    bpy.types.Scene.MiN_load_start_frame = IntProperty(
+        name="",
+        description="First timeframe to be loaded",
+        default=0,
+        min=0,
+        soft_max=10000,
+    )
+
+    bpy.types.Scene.MiN_load_end_frame = IntProperty(
+        name="",
+        description="Last timeframe to be loaded.",
+        default=0,
+        soft_max=10000,
+        min=0,
+    )
+
+    bpy.types.Scene.MiN_overwrite_background_color = BoolProperty(
+        name="On load: overwrite background color",
+        description="Sets background to white if any non-emissive channels are loaded - sets to black if only emissive channels are loaded",
+        default=True,
+    )
+
+    bpy.types.Scene.MiN_overwrite_render_settings = BoolProperty(
+        name="On load: overwrite render settings",
+        description="Sets render settings to Microscopy Nodes defaults, to ensure relatively responsive large volume rendering.",
+        default=True,
+    )
+
+    bpy.types.Scene.MiN_x_size = FloatProperty(
+        name="", description="Physical pixel size along X", default=1.0
+    )
+
+    bpy.types.Scene.MiN_y_size = FloatProperty(
+        name="", description="Physical pixel size along Y", default=1.0
+    )
+
+    bpy.types.Scene.MiN_ui_xy_size = FloatProperty(
+        name="",
+        description="Physical pixel size along both X and Y",
+        options={"SKIP_SAVE"},
+        get=get_ui_xy_size,
+        set=set_ui_xy_size,
+    )
+
+    bpy.types.Scene.MiN_z_size = FloatProperty(
+        name="",
+        description="z physical pixel size in micrometer (only 2 digits may show up, but it is accurate to 6 digits)",
+        default=1.0,
+    )
+
+    bpy.types.Scene.MiN_unit = EnumProperty(
+        name="",
+        items=[
+            ("ANGSTROM", "Å", "Ångström, 0.1 nanometer", "", 0),
+            ("NANOMETER", "nm", "Nanometer", "", 1),
+            ("MICROMETER", "µm", "Micrometer", "", 2),
+            ("MILLIMETER", "mm", "Millimeter", "", 3),
+            ("METER", "m", "Meter", "", 4),
+        ],
+        description="Unit of pixel sizes",
+        default="MICROMETER",
+    )
+
+    bpy.types.Scene.MiN_ch_names = StringProperty(  # | separated list of channel names from file
+        name="",
+    )
+
+    # necessary to make uilist work
+    bpy.types.Scene.MiN_ch_index = IntProperty(
+        name="",
+    )
+
+    bpy.types.Scene.MiN_enable_ui = BoolProperty(
+        name="",
+        default=False,
+    )
+
+    bpy.types.WindowManager.MiN_load_running = BoolProperty(
+        name="",
+        default=False,
+        options={"HIDDEN", "SKIP_SAVE"},
+    )
+
+    bpy.types.WindowManager.MiN_cancel_load_requested = BoolProperty(
+        name="",
+        default=False,
+        options={"HIDDEN", "SKIP_SAVE"},
+    )
+
+    bpy.types.Scene.MiN_update_data = BoolProperty(
+        name="",
+        description="Replace data, resolution and storage on this holder, including RAM streams",
+        default=True,
+    )
+
+    bpy.types.Scene.MiN_update_settings = BoolProperty(
+        name="",
+        description="Update microscopy nodes channel settings, reapplies import transforms, so will move your data.",
+        default=True,
+    )
+
+    bpy.types.Scene.MiN_load_with_mask = BoolProperty(
+        name="",
+        description="Reload only volume voxels remaining after spatial masking, such as the slice cube. Useful for loading a selected region of datasets larger than RAM. Shader visibility is ignored; label masks and surfaces are not yet supported",
+        default=False,
+        update=update_load_with_mask,
+    )
+
+    bpy.types.Scene.MiN_ram_status = StringProperty(options={"SKIP_SAVE"})
+    bpy.types.Scene.MiN_progress_str = StringProperty(
+        name="",
+        description="current process in load",
+        default="",
+    )
+
+    bpy.types.Scene.MiN_cache_path = StringProperty(
+        name="Cache directory",
+        default=str(Path.home() / ".microscopynodes"),
+        subtype="DIR_PATH",
+    )
+    bpy.types.Scene.MiN_cache_option = EnumProperty(
+        name="Data storage",
+        items=CACHE_OPTIONS,
+        description="Choose file storage or session-only RAM streaming",
+        default="IN_RAM",
+        update=change_storage,
+    )
+
+    bpy.types.Scene.MiN_input_file = StringProperty(
+        name="",
+        description="image path, either to tif file, zarr root folder or zarr URL",
+        update=change_path,
+        options={"TEXTEDIT_UPDATE"},
+        default="",
+        maxlen=1024,
+    )
+    bpy.types.Scene.MiN_axes_order = StringProperty(
+        name="",
+        description="axes order (out of tzcyx)",
+        default="",
+        update=change_channel_ax,
+        maxlen=6,
+    )
+    bpy.types.Scene.MiN_selected_array_option = EnumProperty(
+        name="",
+        description="Select the imported array or transform",
+        items=get_array_options,
+        update=change_array_option,
+    )
+    bpy.types.Scene.MiN_channel_nr = IntProperty(
+        name="",
+        default=0,
+        update=set_channels,
+    )
+    bpy.types.Scene.MiN_reload = PointerProperty(
+        name="",
+        description="Reload data of Microscopy Nodes object.\nCan be used to replace deleted (temp) files, change resolution, or channel settings.\nUsage: Point to previously loaded microscopy data.",
+        type=bpy.types.Object,
+        poll=poll_holder,
+        update=update_reload,
+    )
+    bpy.types.Scene.MiN_array_options = CollectionProperty(type=ArrayOption)
+    bpy.types.Scene.MiN_channelList = CollectionProperty(type=ChannelDescriptor)
+
+
+def unregister_scene_props():
+    for prop in (
+        "MiN_array_options",
+        "MiN_channelList",
+        "MiN_cache_option",
+        "MiN_cache_path",
+        "MiN_input_file",
+        "MiN_axes_order",
+        "MiN_selected_array_option",
+        "MiN_channel_nr",
+        "MiN_reload",
+        "MiN_remake",
+        "MiN_import_scale",
+        "MiN_import_loc",
+        "MiN_load_start_frame",
+        "MiN_load_end_frame",
+        "MiN_overwrite_background_color",
+        "MiN_overwrite_render_settings",
+        "MiN_x_size",
+        "MiN_y_size",
+        "MiN_ui_xy_size",
+        "MiN_z_size",
+        "MiN_unit",
+        "MiN_ch_names",
+        "MiN_ch_index",
+        "MiN_enable_ui",
+        "MiN_update_data",
+        "MiN_update_settings",
+        "MiN_load_with_mask",
+        "MiN_progress_str",
+        "MiN_ram_status",
+    ):
+        try:
+            delattr(bpy.types.Scene, prop)
+        except AttributeError:
+            pass
+    for prop in ("MiN_load_running", "MiN_cancel_load_requested"):
+        try:
+            delattr(bpy.types.WindowManager, prop)
+        except AttributeError:
+            pass

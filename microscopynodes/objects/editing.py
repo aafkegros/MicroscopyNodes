@@ -64,7 +64,7 @@ class _EditSession:
         return entry
 
     def _commit_imports(self):
-        from ..blender_state.import_pipeline import bind_pending_imports
+        from ..importing.pipeline import bind_pending_imports
 
         # A user may have deleted or copied a node within the block. Only
         # submit the actual nodes queued here, never a lookalike with its ID.
@@ -79,11 +79,11 @@ class _EditSession:
 
     def queue_import(self, source: SourceModel, name: str | None, resolution: Resolution | None,
                      cache_option: CacheOption | None, cache_path: FilePath | None, *, mesh_resolution=None):
-        from ..blender_state.import_pipeline import _reserved_slots, allocate_slot, check_units, retry_import
+        from ..importing.pipeline import _reserved_slots, allocate_slot, check_units, retry_import
 
         ds = self.dataset
         holder = ds.holder.object
-        from ..blender_state.node_updates import validate_storage
+        from ..importing.node_updates import validate_storage
 
         mesh = mesh_resolution is not None
         option = holder.get("_MiN_cache_option", "IN_RAM") if cache_option is None else cache_option
@@ -128,7 +128,7 @@ class _EditSession:
 @contextmanager
 def _edit_representation(obj):
     """Activate the existing tree without clearing, arranging or splitting inputs."""
-    from ..blender_state.import_pipeline import _preserve_selection
+    from ..importing.pipeline import _preserve_selection
 
     if obj._session is not None:
         raise RuntimeError("This representation is already being edited")

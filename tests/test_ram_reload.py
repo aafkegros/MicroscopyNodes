@@ -4,7 +4,7 @@ import bpy
 import numpy as np
 import pytest
 
-from microscopynodes.importing import recipes
+from microscopynodes.importing import reload
 from microscopynodes.blender_state import Dataset
 from microscopynodes.streaming.handlers import _streams, stop_streams
 from microscopynodes.ui.preferences import addon_preferences
@@ -112,10 +112,10 @@ def test_settings_only_keeps_data(reload_scene, monkeypatch, start):
     def unexpected(*args, **kwargs):
         pytest.fail("A settings reload must not request or generate new data")
 
-    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", unexpected)
-    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files", unexpected)
+    monkeypatch.setattr("microscopynodes.importing.pipeline.LocalFileProcess", unexpected)
+    monkeypatch.setattr("microscopynodes.importing.pipeline.generate_local_files", unexpected)
     monkeypatch.setattr("microscopynodes.streaming.dataset.StreamingDataset.__init__", unexpected)
-    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.channel_cache_path", unexpected)
+    monkeypatch.setattr("microscopynodes.importing.pipeline.channel_cache_path", unexpected)
     scene.MiN_update_data = False
     scene.MiN_cache_option = "WITH_PROJECT" if start == "IN_RAM" else "IN_RAM"
     scene.MiN_selected_array_option = "0" if start == "IN_RAM" else "DYNAMIC"
@@ -205,8 +205,8 @@ def test_reload_new_path_and_new_representation(reload_scene, tmp_path):
 
 
 def test_visible_reload_only_for_file_cache(reload_scene, monkeypatch):
-    from microscopynodes.ui import gui_to_data_model
-    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+    from microscopynodes.ui import settings
+    from microscopynodes.ui.settings import parse_blender_ui
 
     scene, prefs = reload_scene
     scene.MiN_cache_option = "PATH"
@@ -221,7 +221,7 @@ def test_visible_reload_only_for_file_cache(reload_scene, monkeypatch):
         # A checked file-cache option can remain set while hidden in RAM mode.
         scene.MiN_cache_option = "IN_RAM"
         scene.MiN_selected_array_option = "DYNAMIC"
-        monkeypatch.setattr(gui_to_data_model, "infer_visibility",
+        monkeypatch.setattr(settings, "infer_visibility",
                             lambda self: pytest.fail("RAM reload requested a mask"))
         assert bpy.ops.microscopynodes.load() == {"FINISHED"}
         current, = _streams
@@ -233,7 +233,7 @@ def test_visible_reload_only_for_file_cache(reload_scene, monkeypatch):
 def test_storage_follows_reload_holder(reload_scene, tmp_path):
     from microscopynodes.io.rescaling import rescale_dataset
     from microscopynodes import DatasetModel
-    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+    from microscopynodes.ui.settings import parse_blender_ui
 
     scene, prefs = reload_scene
     assert not hasattr(prefs, "cache_option") and not hasattr(prefs, "cache_path")
@@ -244,7 +244,7 @@ def test_storage_follows_reload_holder(reload_scene, tmp_path):
     scene.MiN_cache_path = str(tmp_path)
     model = DatasetModel.model_validate_json(parse_blender_ui().model_dump_json())
     assert model.cache_option == "PATH" and model.cache_path == str(tmp_path)
-    from microscopynodes.blender_state.import_pipeline import build_request
+    from microscopynodes.importing.pipeline import build_request
     batch = build_request(model).model
     batch.channels[0].products["grid"].constructors = [{"template_str": "old.vdb"}]
     resized = rescale_dataset(model, (2, 2, 1))
@@ -276,7 +276,7 @@ def test_storage_follows_reload_holder(reload_scene, tmp_path):
 @pytest.mark.parametrize("scale, expected", [("DYNAMIC", "s0"), ("1", "s1")])
 def test_dataset_builds_reader_from_model(reload_scene, monkeypatch, scale, expected):
     from microscopynodes import DatasetModel
-    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+    from microscopynodes.ui.settings import parse_blender_ui
 
     scene, _ = reload_scene
     scene.MiN_selected_array_option = scale
@@ -284,7 +284,7 @@ def test_dataset_builds_reader_from_model(reload_scene, monkeypatch, scale, expe
     # A caller can apply a saved model after the panel has moved on.
     scene.MiN_cache_option = "TEMPORARY"
     scene.MiN_input_file = ""
-    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.generate_local_files",
+    monkeypatch.setattr("microscopynodes.importing.pipeline.generate_local_files",
                         lambda model: pytest.fail("RAM model requested file generation"))
     dataset = Dataset(model)
     assert not hasattr(model.channels[0], "generated")
@@ -316,7 +316,7 @@ def test_reselect_holder_fills_source_and_static_scale(reload_scene, tmp_path):
 
 def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
     from microscopynodes.io.cache.generate import generate_local_files
-    from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+    from microscopynodes.ui.settings import parse_blender_ui
 
     scene, _ = reload_scene
     scene.MiN_cache_option = "PATH"
@@ -325,10 +325,10 @@ def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("A complete cache should not launch an export or scan intensities")
 
-    monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", unexpected)
+    monkeypatch.setattr("microscopynodes.importing.pipeline.LocalFileProcess", unexpected)
     monkeypatch.setattr("microscopynodes.io.cache.volume.VolumeIO.get_data_range", unexpected)
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
-    from microscopynodes.blender_state.import_pipeline import build_request
+    from microscopynodes.importing.pipeline import build_request
     model = build_request(parse_blender_ui()).model
     model.channels[0].force_remaking_files = True
     assert generate_local_files(model, cached_only=True) is None
@@ -339,8 +339,8 @@ def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
 
 def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
     import time
-    from microscopynodes.blender_state.import_pipeline import apply_import, prepare_data
-    from microscopynodes.ui.ops import gui_request
+    from microscopynodes.importing.pipeline import apply_import, prepare_data
+    from microscopynodes.ui.operators import gui_request
 
     scene, _ = reload_scene
     scene.frame_set(0)
@@ -368,9 +368,9 @@ def test_first_read_is_staged_until_attachment(reload_scene, monkeypatch):
 
 
 def test_cancel_pending_ram_load(reload_scene):
-    from microscopynodes.blender_state.import_pipeline import prepare_data
+    from microscopynodes.importing.pipeline import prepare_data
     from microscopynodes.streaming.handlers import pool
-    from microscopynodes.ui.ops import gui_request
+    from microscopynodes.ui.operators import gui_request
 
     scene, _ = reload_scene
     job = prepare_data(gui_request(bpy.context), modal=True)
@@ -606,7 +606,7 @@ def test_gn_switches_share_reads_and_budget(reload_scene, monkeypatch):
     assert stream.last_budget == 32 << 20
 
     def switch(obj, channel, enabled):
-        obj.channels[recipes.bundle_input(obj, channel.channel).name].inputs["Include"].value = enabled
+        obj.channels[reload.bundle_input(obj, channel.channel).name].inputs["Include"].value = enabled
         obj.object.update_tag()
         _refresh_scene(scene)
 

@@ -110,7 +110,7 @@ class _Channel:
     @property
     def _raw_import(self) -> bpy.types.Node | None:
         """Managed source node, if this output has one."""
-        from ..importing.recipes import associated_input
+        from ..importing.reload import associated_input
 
         socket = self._input
         bundle = socket.node

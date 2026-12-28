@@ -65,8 +65,8 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
 
         Returns this wrapper. Unchanged settings leave the current binding in place.
         """
-        from ....blender_state.import_pipeline import run_import
-        from ....blender_state.node_updates import settings_request
+        from ....importing.pipeline import run_import
+        from ....importing.node_updates import settings_request
 
         if self.requested_settings != self.applied_settings:
             run_import(settings_request(self.node))
@@ -82,7 +82,7 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
         sampling. Moving a dynamic import to files uses its reference level unless
         a specific level is supplied. PATH needs an existing cache directory.
         """
-        from ....blender_state.node_updates import update_storage
+        from ....importing.node_updates import update_storage
         update_storage(self.node, cache_option, cache_path, resolution)
         return self
 

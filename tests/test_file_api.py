@@ -9,7 +9,7 @@ import microscopynodes as min
 from microscopynodes.streaming import handlers
 from microscopynodes.models.units import import_scale_for_extent
 from microscopynodes.io.cache.generate import hash_path
-from microscopynodes.ui.gui_to_data_model import parse_blender_ui
+from microscopynodes.ui.settings import parse_blender_ui
 from microscopynodes.ui.preferences import addon_preferences
 from .test_zarr_metadata import ZYX_AXES, level, write_multiscale
 

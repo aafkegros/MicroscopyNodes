@@ -155,7 +155,7 @@ class _ImportAccess:
         new file. Arrays use level 0 and models use their configured level. In RAM, `None` and
         `"dynamic"` request adaptive sampling. File caches and label meshes require fixed levels.
         """
-        from ....blender_state.node_updates import update_source
+        from ....importing.node_updates import update_source
         update_source(self.node, source, channel=channel, name=name, axes_order=axes_order,
                       resolution=resolution, pixel_size=pixel_size, affine=affine,
                       scale=scale, translate=translate, unit=unit)
@@ -163,5 +163,5 @@ class _ImportAccess:
 
     def update_affine(self, affine: Affine) -> None:
         """Set the absolute 4×4 XYZ voxel transform in dataset units, keeping holder bounds fixed."""
-        from ....blender_state.node_updates import update_affine
+        from ....importing.node_updates import update_affine
         update_affine(self.node, affine)

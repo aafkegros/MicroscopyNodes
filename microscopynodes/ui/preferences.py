@@ -7,7 +7,7 @@ ADDON_PACKAGE = __package__.rsplit(".", 1)[0]
 
 
 class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
-    from .channel_list import ChannelDescriptor
+    from .channels import ChannelDescriptor
     bl_idname = ADDON_PACKAGE
 
     def set_channels(self, context):
@@ -16,7 +16,7 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
             ch = len(prefs.channels)
             channel = prefs.channels.add()
             from ..models import ChannelVizModel
-            from .channel_list import surf_resolution_value
+            from .channels import surf_resolution_value
 
             viz = ChannelVizModel(
                 ix=ch,

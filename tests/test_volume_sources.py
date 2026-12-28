@@ -224,7 +224,7 @@ def test_ims_lz4_partial_chunks_without_hdf5_plugin(tmp_path, monkeypatch, shuff
 
 def test_load_error_can_be_copied_after_report():
     from types import SimpleNamespace
-    from microscopynodes.ui.ops import CopyLoadMessageOperator, report_load_error
+    from microscopynodes.ui.operators import CopyLoadMessageOperator, report_load_error
 
     reports = []
     operator = SimpleNamespace(report=lambda flags, message: reports.append(message))
@@ -314,7 +314,7 @@ def test_stable_and_unknown_formats_keep_original_error(path):
 
 def test_experimental_error_uses_active_import_and_copies_notice():
     from types import SimpleNamespace
-    from microscopynodes.ui.ops import CopyLoadMessageOperator, report_load_error
+    from microscopynodes.ui.operators import CopyLoadMessageOperator, report_load_error
 
     reports = []
     channel = SimpleNamespace(data=SimpleNamespace(source="sample.ims"))

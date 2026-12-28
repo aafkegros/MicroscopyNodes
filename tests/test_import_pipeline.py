@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 import tifffile
 
-from microscopynodes.importing import recipes
-from microscopynodes.blender_state import Dataset, import_pipeline as pipeline
+from microscopynodes.blender_state import Dataset
+from microscopynodes.importing import pipeline, reload
 from microscopynodes.streaming import handlers
 from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
 from microscopynodes.nodes.geometry.utilities._import_access import applied_settings
-from microscopynodes.ui import ops
+from microscopynodes.ui import operators
 from microscopynodes.ui.preferences import addon_preferences
 
 
@@ -60,13 +60,13 @@ def signature(dataset, model):
         assert node.inputs["Holder"].default_value == holder
         assert all(getattr(item, "default_attribute_name", "") != f"[{ch.identifier}_SWITCH_]"
                    for item in group.interface.items_tree)
-        channel = obj.channels[recipes.bundle_input(obj, ch).name]
+        channel = obj.channels[reload.bundle_input(obj, ch).name]
         include = channel.inputs["Include"]
         link, = node.inputs["Include"].links
         assert link.from_node.type == "GROUP_INPUT"
         assert link.from_socket.identifier == include.identifier
         assert include.value and channel.included
-        assert recipes.bundle_input(obj, ch).is_linked
+        assert reload.bundle_input(obj, ch).is_linked
         evaluated = obj.object.evaluated_get(deps)
         mat = obj.object.data.materials[0]
         shader = mat.node_tree.nodes["Add Shaders"].inputs[channel.shader_slot]
@@ -82,7 +82,7 @@ def signature(dataset, model):
 
 
 def test_gui_background_and_direct_parity(scene):
-    request = ops.gui_request(bpy.context)
+    request = operators.gui_request(bpy.context)
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
     expected = signature(Dataset.from_holder(scene.MiN_reload), request.model)
     assert expected[0] == (0, 1)
@@ -122,7 +122,7 @@ def test_gui_background_and_direct_parity(scene):
 
 def test_cache_hit_and_panel_changes(scene, monkeypatch):
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    request = ops.gui_request(bpy.context)
+    request = operators.gui_request(bpy.context)
     job = pipeline.prepare_data(request, modal=True)
     assert job.ready and job.worker is None
     scene.MiN_reload = None
@@ -132,7 +132,7 @@ def test_cache_hit_and_panel_changes(scene, monkeypatch):
     try:
         result = pipeline.apply_import(job)
         assert result.holder.object == request.holder
-        assert recipes.bundle_input(result.volume, request.model.channels[0]).name != "Later"
+        assert reload.bundle_input(result.volume, request.model.channels[0]).name != "Later"
         assert scene.MiN_reload is None
     finally:
         job.close()
@@ -141,14 +141,14 @@ def test_cache_hit_and_panel_changes(scene, monkeypatch):
 def test_no_updates_skip_gui_parsing(scene, monkeypatch):
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
     scene.MiN_update_data = scene.MiN_update_settings = False
-    monkeypatch.setattr(ops, "parse_blender_ui", lambda: pytest.fail("Read a disabled import"))
+    monkeypatch.setattr(operators, "parse_blender_ui", lambda: pytest.fail("Read a disabled import"))
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
 
 
 def test_deleted_target_before_apply(scene):
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    request = ops.gui_request(bpy.context)
+    request = operators.gui_request(bpy.context)
     job = pipeline.prepare_data(request, modal=True)
     bpy.data.objects.remove(request.holder, do_unlink=True)
     try:
@@ -174,15 +174,15 @@ def test_modal_worker_cleanup_preserves_ram_holder(scene, monkeypatch, cancel):
     worker = SimpleNamespace(poll=lambda: 1, result=fail, progress=lambda: None,
                              close=lambda: closed.append(True))
     monkeypatch.setattr(pipeline, "LocalFileProcess", lambda *a, **k: worker)
-    job = pipeline.prepare_data(ops.gui_request(bpy.context), modal=True)
+    job = pipeline.prepare_data(operators.gui_request(bpy.context), modal=True)
     assert job.worker is worker
     errors = []
     operator = SimpleNamespace(job=job, _timer=None, dataset_model=job.model,
                                report=lambda level, message: errors.append(message))
     for name in ("_cleanup", "_failed", "_remove_timer"):
-        setattr(operator, name, getattr(ops.TifLoadOperator, name).__get__(operator))
+        setattr(operator, name, getattr(operators.TifLoadOperator, name).__get__(operator))
     event = SimpleNamespace(type="ESC" if cancel else "TIMER")
-    assert ops.TifLoadOperator.modal(operator, bpy.context, event) == {"CANCELLED"}
+    assert operators.TifLoadOperator.modal(operator, bpy.context, event) == {"CANCELLED"}
     assert closed == [True]
     assert errors == ([] if cancel else ["export failed"])
     assert scene.MiN_reload == holder and holder["_MiN_cache_option"] == "IN_RAM"
@@ -208,12 +208,12 @@ def test_modal_worker_only_exports_missing_channels(scene, monkeypatch):
     import json
     import sys
     from microscopynodes.io.cache.worker import main
-    from microscopynodes.handle_blender_structs.progress_handling import set_progress_path
+    from microscopynodes.importing.progress import set_progress_path
 
     # Cache only the volume. The second request also needs the label mesh.
-    first = ops.gui_request(bpy.context)
+    first = operators.gui_request(bpy.context)
     pipeline.generate_local_files(first.model.model_copy(update={"channels": first.model.channels[:1]}))
-    request = ops.gui_request(bpy.context)
+    request = operators.gui_request(bpy.context)
     grid, mesh = request.model.channels
     original = mesh.data
 
@@ -246,7 +246,7 @@ def test_modal_worker_only_exports_missing_channels(scene, monkeypatch):
 
 
 def test_modal_worker_result_consumed_once(scene, monkeypatch):
-    request = ops.gui_request(bpy.context)
+    request = operators.gui_request(bpy.context)
     export = pipeline.generate_local_files
     calls = []
 
@@ -280,7 +280,7 @@ def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypat
     applied = volume.applied_settings
     binding = volume.node["_MiN_binding_id"]
     scene.MiN_selected_array_option = "0"
-    job = pipeline.prepare_data(ops.gui_request(bpy.context))
+    job = pipeline.prepare_data(operators.gui_request(bpy.context))
 
     def fail():
         raise RuntimeError("timer unavailable")
@@ -303,7 +303,7 @@ def test_recipe_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
 
     scene.MiN_cache_option = storage
     scene.MiN_selected_array_option = "0"
-    model = ops.parse_blender_ui()
+    model = operators.parse_blender_ui()
     model.channels = model.channels[:1]
     dataset = pipeline.run_import(pipeline.build_request(model))
     holder = dataset.holder.object
@@ -325,7 +325,7 @@ def test_recipe_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
     scene.MiN_channelList[0].name = "Second"
     scene.MiN_channelList[0].volume = True
     scene.MiN_channelList[0].surface = scene.MiN_channelList[0].labelmask = False
-    source = ops.parse_blender_ui().channels[0]
+    source = operators.parse_blender_ui().channels[0]
     source.source.affine[0][3] -= 2
     old_location = holder.location.x
     old_translation = tree.nodes["IMPORT_ch_id0"].inputs["Affine XT"].default_value
@@ -379,10 +379,10 @@ def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
     from microscopynodes.io.cache.generate import generate_local_files
 
     scene.MiN_channelList[1].labelmask = False
-    dataset = pipeline.run_import(ops.gui_request(bpy.context))
+    dataset = pipeline.run_import(operators.gui_request(bpy.context))
     first = dataset.volume.node_group.nodes["IMPORT_ch_id0"]
     scene.MiN_channelList[1].labelmask = True
-    request = pipeline.build_request(ops.parse_blender_ui(), holder=dataset.holder.object)
+    request = pipeline.build_request(operators.parse_blender_ui(), holder=dataset.holder.object)
 
     def start_worker(model, **kwargs):
         assert [ch.data.ix for ch in model.channels] == [1]
@@ -403,19 +403,19 @@ def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
 
 
 def test_duplicate_gui_names(scene):
-    from microscopynodes.ui.channel_list import update_channel_name
+    from microscopynodes.ui.channels import update_channel_name
 
     first, second = scene.MiN_channelList
     first.name = second.name = "DNA"
     update_channel_name(second, bpy.context)
     assert second.name == "DNA_001"
-    assert [ch.name for ch in ops.gui_request(bpy.context).visualization] == ["DNA", "DNA_001"]
+    assert [ch.name for ch in operators.gui_request(bpy.context).visualization] == ["DNA", "DNA_001"]
 
 
 def test_data_products_shared_by_default_builders(scene, monkeypatch):
     from microscopynodes.io.cache.volume import VolumeIO
 
-    request = ops.gui_request(bpy.context)
+    request = operators.gui_request(bpy.context)
     grid, labels = request.model.channels
     assert set(grid.products) == {"grid"}
     assert set(labels.products) == {"label_mesh"}
@@ -440,7 +440,7 @@ def test_data_products_shared_by_default_builders(scene, monkeypatch):
 
 
 def test_surface_and_volume_request_same_grid(scene):
-    model = ops.parse_blender_ui()
+    model = operators.parse_blender_ui()
     channel = model.channels[0]
     channel.viz.surface, channel.viz.volume = True, False
     surface = pipeline.build_request(model)
