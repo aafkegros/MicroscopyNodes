@@ -425,6 +425,15 @@ MYPYPATH=stubs:../.. python3 -m mypy --python-version 3.13 --follow-imports=sile
     --warn-unused-ignores stubs examples check_contract.py check_types.py
 ```
 
+Run Pyright against the package and then the design stubs with the same Python environment. Both configurations check `check_types.py` and the example scripts. They flag unused ignores so an invalid call that starts passing fails the check.
+
+```sh
+pyright --project pyright.json --pythonpath "$(command -v python3)"
+pyright --project pyright-stubs.json --pythonpath "$(command -v python3)"
+```
+
+The scripts use the existing `bl_ext` type alias without a corresponding Python source module. Pyright checks their default NumPy path with `USE_SKIMAGE=False`. Only the examples use the [minimal Blender declarations](pyright_support/) for dynamic `bpy` and `mathutils` names and allow standalone nodebpy `>>` links. The [inference contracts](check_types.py) use the environment’s own dependency hints. See [the recorded limits](typing_discoverability.md#5-check-inference-with-pyright) for raw Blender types.
+
 The [installed check](check_installed.py) runs the complete scripts with no sibling imports or design stubs, checks public exports and renders the masking and projection examples. In a disposable Blender profile with the extension enabled in `user_default`, run `blender --background --python-exit-code 1 --python check_installed.py` from this directory. The [targeted example tests](../../tests/test_api_examples.py) also check evaluated Blender geometry.
 
 ### Acceptance scenarios

@@ -7,7 +7,7 @@ from cmap import Colormap, ColormapLike
 from bpy.types import NodesModifier, Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
-from .nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
+from microscopynodes.nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 from .models import Contrast, Affine, Image, PixelSize, Resolution, Cache, FileCacheOption, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 

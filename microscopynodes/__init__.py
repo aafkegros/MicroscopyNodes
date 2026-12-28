@@ -52,6 +52,11 @@ from .api import *  # Re-export the same typed API in either Blender namespace.
 
 __all__ = [*api.__all__, "nodes", "recipes", "register", "unregister"]
 
+
+def __dir__() -> list[str]:
+    return sorted(__all__)
+
+
 # print('getting classes')
 all_classes = (
     ui.CLASSES +

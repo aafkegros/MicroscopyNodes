@@ -1,0 +1,16 @@
+{
+    "include": ["check_types.py", "examples"],
+    "extraPaths": ["../.."],
+    "executionEnvironments": [
+        {
+            "root": "examples",
+            "extraPaths": [".", "../..", "pyright_support"],
+            "reportUnusedExpression": "none"
+        }
+    ],
+    "defineConstant": {"USE_SKIMAGE": false},
+    "reportMissingModuleSource": "none",
+    "pythonVersion": "3.13",
+    "typeCheckingMode": "standard",
+    "reportUnnecessaryTypeIgnoreComment": "error"
+}

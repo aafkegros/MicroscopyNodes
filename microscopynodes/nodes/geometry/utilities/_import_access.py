@@ -7,7 +7,7 @@ import numpy as np
 
 from ....data_model import Affine, CacheOption, FilePath, Image, PixelSize, Resolution
 if TYPE_CHECKING:
-    from .... import SourceModel
+    from microscopynodes import SourceModel
 else:
     from ....data_model import SourceModel
 

@@ -63,7 +63,7 @@ def public_names(module):
 
 def check_graph_api():
     public = parse(STUBS / "__init__.pyi")
-    exports = {item.asname for stmt in public.body if isinstance(stmt, ast.ImportFrom)
+    exports = {item.asname for stmt in public.body if isinstance(stmt, (ast.Import, ast.ImportFrom))
                for item in stmt.names if item.asname}
     exports.update(stmt.name for stmt in public.body if isinstance(stmt, ast.FunctionDef))
     root = parse(EXT / "__init__.py")

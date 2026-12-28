@@ -41,9 +41,11 @@ assert ds.volume.exists
 assert inside.shader_slot != outside.shader_slot
 
 # Replace the link without changing the branch or its animation.
+cube = ds.slicecube
+assert cube is not None
 with ds.volume() as volume:
     clipped = mg.MaskGrid(
-        grid=volume.channels["Inside"].grid, with_="Box",
-        object=ds.slicecube.object, holder=ds.holder.object,
+        grid=inside.grid, with_="Box",
+        object=cube.object, holder=ds.holder.object,
     )
     volume.replace_channel("Inside", grid=clipped.o.inside_mask)

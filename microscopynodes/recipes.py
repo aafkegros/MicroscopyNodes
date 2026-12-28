@@ -28,6 +28,10 @@ from .data_model import (
 __all__ = ["volume", "surface", "labelmask"]
 
 
+def __dir__() -> list[str]:
+    return sorted(__all__)
+
+
 def _recipe(obj, source, kind, name, shader, colormap, *, threshold=None, **options):
     session = obj._editing
     expected = VolumeShader if kind == "volume" else MeshShader

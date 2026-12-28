@@ -79,6 +79,29 @@ def check_hints(func):
         assert set(signature(variant).parameters) - {"self", "cls"} <= hints.keys(), variant
 
 
+@pytest.mark.parametrize("namespace", [
+    micn, micn.api, micn.recipes, micn.nodes, micn.nodes.geometry, micn.nodes.shader,
+])
+def test_interactive_exports(namespace):
+    from rlcompleter import Completer
+
+    assert dir(namespace) == sorted(namespace.__all__)
+    completer = Completer({"module": namespace})
+    matches = set(completer.attr_matches("module."))
+    assert {name.removeprefix("module.").rstrip("()") for name in matches} == set(namespace.__all__)
+
+
+def test_unlisted_imports_remain_accessible():
+    from microscopynodes import addon_preferences, api
+    from microscopynodes.nodes import node_group
+    from microscopynodes.nodes.geometry import builders
+
+    assert addon_preferences is micn.addon_preferences
+    assert api.Dataset is micn.Dataset
+    assert node_group is micn.nodes.node_group
+    assert builders is micn.nodes.geometry.builders
+
+
 def test_public_help():
     from microscopynodes.blender_objects.shader_edit import ShaderEdit, VolumeShaderEdit
 

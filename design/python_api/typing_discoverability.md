@@ -36,11 +36,17 @@ The contract checks compare the overloads with the design stubs. The type checks
 
 ## 5. Check inference with Pyright
 
-Compare Pyright with the existing mypy checks on the same small scripts. Cover context managers, chained socket access, shader branches and narrowing after live mapping lookups. Record where missing dependency hints cause unknown types. Keep installation work separate.
+Implemented. [Pyright](pyright.json) and [Pyright with the design stubs](pyright-stubs.json) check the same [inference contracts](check_types.py) and examples as mypy. Both configurations resolve the native node classes. See the [validation commands](README.md#validation).
+
+Pyright 1.1.407 and mypy 2.5.0 agree on the graph edit context, chained nodebpy sockets, shader edits and narrowing of channel and source lookups. A grid import gives `ImportMicroscopyVolume` and `.o.grid` gives `FloatSocketGrid`. A channel lookup keeps both possible branch types until the script checks the channel class.
+
+With the tested bpy 5.2 package, Pyright reports `Unknown` and mypy reports `Any` for `ds.holder.object`, `obj.node_tree`, `raw.node` and `raw.o.grid.socket`. The wrapper and typed socket remain discoverable up to that boundary. `ChannelInput.value` is explicitly `Any` because the Blender interface socket determines its type. These checks cover static inference, not interactive IDE suggestions.
 
 ## 7. Review interactive namespace listings
 
-Compare `dir()` and `__all__` in the public namespaces. Consider a module-level `__dir__` only where it improves interactive completion while preserving existing imports and Blender registration. Check runtime discovery separately from static completion.
+Implemented. `dir()` lists the sorted `__all__` exports at the package root and in `api`, `recipes`, `nodes`, `nodes.geometry` and `nodes.shader`. For example, `dir(micn.recipes)` lists `labelmask`, `surface` and `volume`. Explicit imports and direct attribute access still work for unlisted names. Use `vars(module)` to inspect the full namespace.
+
+Checked all six listings with Blender 5.2’s console completion function. The [runtime tests](../../tests/test_public_api.py) check `dir()`, Python completion and explicit access separately from the step 5 static checks. IDEs that read source directly may display additional names.
 
 ## 8. Generate a Markdown API reference
 

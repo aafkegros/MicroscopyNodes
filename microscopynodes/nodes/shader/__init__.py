@@ -33,3 +33,7 @@ __all__ = [
     "mesh_shader",
     "volume_shader",
 ]
+
+
+def __dir__() -> list[str]:
+    return sorted(__all__)

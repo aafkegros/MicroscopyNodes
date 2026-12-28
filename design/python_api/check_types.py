@@ -1,9 +1,10 @@
-"""Run mypy with --warn-unused-ignores to verify these calls stay invalid."""
+"""Shared mypy and Pyright contracts. Both checks reject unused ignores on invalid calls."""
 from typing import TYPE_CHECKING, assert_type
 
 if TYPE_CHECKING:
     import numpy as np
     from cmap import ColorLike, Colormap, ColormapLike
+    import bl_ext.blender_org.microscopynodes as extension
     import microscopynodes as micn
     from microscopynodes.nodes import geometry as mg
     from microscopynodes.nodes import shader as ms
@@ -49,6 +50,12 @@ if TYPE_CHECKING:
     ms.set_histogram(ms.draw_histogram([0, 1, 0]), [1, 2, 1])
 
     ds = micn.Dataset("example.zarr", emission=False, resolution="dynamic")
+    with extension.Dataset().multichannel("Cells") as cells:
+        assert_type(cells, micn.MultiChannelObject)
+        signal = cells.import_grid("image.tif")
+        assert_type(signal.o.grid, FloatSocketGrid)
+        assert_type(extension.nodes.geometry.MaskGrid(grid=signal.o.grid).o.inside_mask, FloatSocketGrid)
+        assert_type(extension.recipes.surface(cells, "image.tif").shader, micn.MeshBranch)
     image = np.zeros((2, 4, 4, 4))
     assert_type(micn.add_image(image, channel_axis=0, emission=[None, False]), micn.Dataset)
     assert_type(micn.add_labels(image.astype("uint16"), channel_axis=0, emission=False), micn.Dataset)
@@ -130,12 +137,23 @@ if TYPE_CHECKING:
         target.update_affine(model.sources["DNA"].affine)
     source = ds.volume.sources["DNA"]
     assert_type(source, mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes)
+    if isinstance(source, mg.ImportMicroscopyVolume):
+        assert_type(source.o.grid, FloatSocketGrid)
+        assert_type(source.update_storage(resolution=None), mg.ImportMicroscopyVolume)
+    else:
+        assert_type(source.o.geometry, GeometrySocket)
+        source.update_storage(resolution=None)  # type: ignore[attr-defined]
     assert_type(source.path, str)
     assert_type(source.affine, np.ndarray)
     assert_type(source.i.affine_xt, FloatSocket)
     assert_type(ds.volume.bundle_socket, BundleSocket)
     output = ds.volume.channels["DNA"]
     assert_type(output, micn.VolumeChannel | micn.MeshChannel)
+    assert_type(output.shader, micn.VolumeBranch | micn.MeshBranch)
+    if isinstance(output, micn.MeshChannel):
+        assert_type(output.mesh, GeometrySocket)
+        with output.shader.edit() as mesh_branch:
+            assert_type(mesh_branch.output, ShaderSocket)
     assert isinstance(output, micn.VolumeChannel)
     assert_type(output.shader, micn.VolumeBranch)
     gradient: ColormapLike = [(0., "blue"), (.25, "white"), (1., "red")]
@@ -154,6 +172,7 @@ if TYPE_CHECKING:
     assert_type(ds.labelmask.channels["Labels"], micn.VolumeChannel | micn.MeshChannel)
     with output.shader.edit() as branch:
         assert_type(branch.intensity, FloatSocket)
+        assert_type(branch.contrast_input, FloatSocket)
         assert_type(branch.output, ShaderSocket)
 
     with ds.volume.edit() as volume:

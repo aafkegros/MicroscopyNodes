@@ -11,6 +11,10 @@ from . import geometry, shader
 __all__ = ["geometry", "shader"]
 
 
+def __dir__() -> list[str]:
+    return sorted(__all__)
+
+
 # Include helper groups for lookup by Blender name, independently of menu visibility.
 GEOMETRY_GROUPS = {
     cls._name: cls

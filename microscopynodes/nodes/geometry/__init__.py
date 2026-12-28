@@ -75,3 +75,7 @@ __all__ = [
     "SumOfGrids",
     "TimeAnnotation",
 ]
+
+
+def __dir__() -> list[str]:
+    return sorted(__all__)
