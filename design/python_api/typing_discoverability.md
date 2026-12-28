@@ -22,7 +22,9 @@ Check module help, exported names and the rendered namespace pages.
 
 ## 3. Audit finite choices
 
-Compare public string arguments with their supported Blender settings and node modes. Reuse existing `Literal` aliases where the set is closed. Keep names, paths, custom palettes and other open inputs unrestricted. Check valid and invalid calls against the runtime annotations and design stubs.
+Implemented. The 13 menu inputs on exported groups accept their Blender labels or a link. Shader math operations follow Blender’s Math node. Label-only imports offer file storage, while grid imports also offer RAM. Scene placement accepts the Blender presets or an XYZ tuple. Paths, names, data units and custom palettes stay open.
+
+Check the live Blender menus and scene enums alongside the positive and negative calls in [check_types.py](check_types.py). The generated reference includes named menu choices alongside the group signatures.
 
 ## 4. Improve recipe overloads
 

@@ -1,6 +1,6 @@
 """Public microscopy groups share Blender definitions and native nodebpy accessors."""
 from types import SimpleNamespace
-from typing import get_type_hints
+from typing import Literal, get_args, get_origin, get_type_hints
 
 import bpy
 import pytest
@@ -48,6 +48,22 @@ def test_native_socket_interfaces(namespace, builder, base):
                     value = getattr(accessor, attr)
                     assert isinstance(value, expected), (name, attr, type(value))
                     assert value.socket == accessor[index].socket == sockets[index], (name, attr)
+                    if value.socket.type == "MENU" and hints is group._Inputs:
+                        annotation = group.__init__.__annotations__[attr]
+                        choices = [choice for arg in get_args(annotation)
+                                   if get_origin(arg) is Literal for choice in get_args(arg)]
+                        assert choices and str not in get_args(annotation), (name, attr)
+                        original = value.socket.default_value
+                        for choice in choices:
+                            value.socket.default_value = choice
+                            assert value.socket.default_value == choice
+                        value.socket.default_value = original
+
+
+def test_math_operations_match_blender():
+    choices = set(bpy.types.ShaderNodeMath.bl_rna.properties["operation"].enum_items.keys())
+    for method in (ms.ElementWiseCompare.__init__, ms.ElementWiseCompare.create_group):
+        assert set(get_args(method.__annotations__["operation"])) == choices
 
 
 def test_native_group_reuse():

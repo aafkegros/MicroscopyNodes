@@ -1,12 +1,13 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
     CustomGeometryGroup, FloatSocket, GeometrySocket, IntegerSocket, MenuSocket, ObjectSocket,
     SocketAccessor,
 )
-from nodebpy.types import InputFloat, InputInteger, InputMenu, InputObject
+from nodebpy.types import InputFloat, InputInteger, InputObject
 
+from ..._menus import MenuLink
 from ..utilities.holder_bundle_inputs import HolderBundleInputs
 
 
@@ -39,7 +40,7 @@ class ScaleBarRigid(CustomGeometryGroup):
     def __init__(
         self,
         holder: InputObject = None,
-        unit: InputMenu = None,
+        unit: Literal["Å", "nm", "µm", "mm", "cm", "dm", "m", "Scene Unit"] | MenuLink = None,
         length: InputFloat = 0.0,
         size: InputFloat = 0.0,
         decimals: InputInteger = 0,

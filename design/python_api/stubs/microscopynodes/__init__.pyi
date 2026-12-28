@@ -5,7 +5,7 @@ from . import nodes as nodes, recipes as recipes
 from .models import (
     ChannelModel as ChannelModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,
-    SceneModel as SceneModel, Contrast as Contrast, Cache, Image, Path,
+    SceneModel as SceneModel, Contrast as Contrast, FileCacheOption, Image, Path,
 )
 from .scene import (
     ChannelInput as ChannelInput, Scene as Scene, Dataset as Dataset, MultiChannelObject as MultiChannelObject,
@@ -40,7 +40,7 @@ def add_labels(
     translate: Sequence[float] | None = None, unit: str | float = "µm",
     emission: bool | Sequence[bool | None] | None = None,
     colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
-    cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
+    cache_option: FileCacheOption = "TEMPORARY", cache_path: Path | None = None,
 ) -> Dataset:
     """Load DatasetModel.from_labels(data, ...)."""
     ...

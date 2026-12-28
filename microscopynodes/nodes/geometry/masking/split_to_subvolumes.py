@@ -4,8 +4,9 @@ from nodebpy import geometry as g
 from nodebpy.builder import (
     CustomGeometryGroup, FloatSocket, FloatSocketGrid, GeometrySocket, MenuSocket, ObjectSocket, SocketAccessor,
 )
-from nodebpy.types import InputFloat, InputFloatGrid, InputGeometry, InputMenu, InputObject
+from nodebpy.types import InputFloat, InputFloatGrid, InputGeometry, InputObject
 
+from ..._menus import MenuLink, Sampling
 from ..utilities.holder_bundle_inputs import HolderBundleInputs
 
 
@@ -37,7 +38,7 @@ class SplitToSubvolumes(CustomGeometryGroup):
         grid: InputFloat | InputFloatGrid = 0.0,
         holder: InputObject = None,
         voxel_size: InputFloat = 0.3,
-        sampling: InputMenu = "Nearest Neighbor",
+        sampling: Sampling | MenuLink = "Nearest Neighbor",
     ):
         super().__init__(
             **{

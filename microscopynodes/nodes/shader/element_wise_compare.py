@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import bpy
 from nodebpy import shader as s
@@ -6,6 +6,16 @@ from nodebpy.builder import (
     CustomShaderGroup, FloatSocket, SocketAccessor, VectorSocket,
 )
 from nodebpy.types import InputFloat, InputVector
+
+
+MathOperation = Literal[
+    "ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "MULTIPLY_ADD", "POWER", "LOGARITHM",
+    "SQRT", "INVERSE_SQRT", "ABSOLUTE", "EXPONENT", "MINIMUM", "MAXIMUM", "LESS_THAN",
+    "GREATER_THAN", "SIGN", "COMPARE", "SMOOTH_MIN", "SMOOTH_MAX", "ROUND", "FLOOR",
+    "CEIL", "TRUNC", "FRACT", "MODULO", "FLOORED_MODULO", "WRAP", "SNAP", "PINGPONG",
+    "SINE", "COSINE", "TANGENT", "ARCSINE", "ARCCOSINE", "ARCTANGENT", "ARCTAN2",
+    "SINH", "COSH", "TANH", "RADIANS", "DEGREES",
+]
 
 
 class ElementWiseCompare(CustomShaderGroup):
@@ -29,7 +39,7 @@ class ElementWiseCompare(CustomShaderGroup):
 
     def __init__(
         self,
-        operation: str = "LESS_THAN",
+        operation: MathOperation = "LESS_THAN",
         vector: InputVector = (0.0, 0.0, 0.0),
         value: InputFloat = 0.0,
     ):
@@ -45,7 +55,7 @@ class ElementWiseCompare(CustomShaderGroup):
         return f"{self._name} {self.operation}"
 
     @classmethod
-    def create_group(cls, operation: str = "LESS_THAN") -> bpy.types.ShaderNodeTree:
+    def create_group(cls, operation: MathOperation = "LESS_THAN") -> bpy.types.ShaderNodeTree:
         """Build the same variant without inserting a shader node."""
         group = cls.__new__(cls)
         group.operation = operation

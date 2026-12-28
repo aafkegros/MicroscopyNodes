@@ -1,15 +1,17 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
     CustomGeometryGroup, FloatSocket, GeometrySocket, IntegerSocket, MenuSocket, ObjectSocket,
     SocketAccessor,
 )
-from nodebpy.types import InputFloat, InputInteger, InputMenu, InputObject
+from nodebpy.types import InputFloat, InputInteger, InputObject
 
+from ..._menus import MenuLink
 from ..utilities.holder_bundle_inputs import HolderBundleInputs
 
 
+TimeUnit = Literal["frame", "ns", "µs", "ms", "s", "min", "hour", "day", "month"]
 TIME_UNITS = ("frame", "ns", "µs", "ms", "s", "min", "hour", "day", "month")
 SECONDS_PER_UNIT = (1.0, 1e-9, 1e-6, 0.001, 1.0, 60.0, 3600.0, 86400.0, 2629800.0)
 
@@ -41,8 +43,8 @@ class TimeAnnotation(CustomGeometryGroup):
         self,
         holder: InputObject = None,
         frame_period: InputFloat = 1.0,
-        input_unit: InputMenu = "frame",
-        output_unit: InputMenu = "frame",
+        input_unit: TimeUnit | MenuLink = "frame",
+        output_unit: TimeUnit | MenuLink = "frame",
         decimals: InputInteger = 0,
         size: InputFloat = 1.0,
     ):

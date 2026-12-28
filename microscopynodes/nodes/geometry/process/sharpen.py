@@ -1,11 +1,13 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
     CustomGeometryGroup, FloatSocket, FloatSocketGrid, IntegerSocket, MenuSocket,
     SocketAccessor,
 )
-from nodebpy.types import InputFloat, InputFloatGrid, InputInteger, InputMenu
+from nodebpy.types import InputFloat, InputFloatGrid, InputInteger
+
+from ..._menus import MenuLink
 
 
 class Sharpen(CustomGeometryGroup):
@@ -33,7 +35,7 @@ class Sharpen(CustomGeometryGroup):
     def __init__(
         self,
         grid: InputFloat | InputFloatGrid = 0.0,
-        mode: InputMenu = "LoBB",
+        mode: Literal["LoBB", "Unsharp Mask"] | MenuLink = "LoBB",
         strength: InputFloat = 1.0,
         width: InputInteger = 1,
         iterations: InputInteger = 1,

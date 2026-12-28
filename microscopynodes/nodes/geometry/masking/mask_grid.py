@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
@@ -10,10 +10,10 @@ from nodebpy.types import (
     InputFloat,
     InputFloatGrid,
     InputGeometry,
-    InputMenu,
     InputObject,
 )
 
+from ..._menus import MenuLink
 from ..utilities.holder_bundle_inputs import HolderBundleInputs
 from .clip_field_to_box import ClipFieldToBox
 
@@ -47,7 +47,7 @@ class MaskGrid(CustomGeometryGroup):
     def __init__(
         self,
         grid: InputFloat | InputFloatGrid = 0.5,
-        with_: InputMenu = "Object",
+        with_: Literal["Object", "Collection", "Mesh", "Grid", "Box"] | MenuLink = "Object",
         object: InputObject = None,
         collection: InputCollection = None,
         mesh: InputGeometry = None,

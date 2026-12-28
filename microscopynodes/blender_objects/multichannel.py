@@ -14,7 +14,7 @@ from databpy.errors import LinkedObjectError
 
 from ..blender_state.sources import Import, ImportGroup, Sources, _wrap_volume, is_managed_import
 from ..data_model import (
-    Affine, CacheOption, FilePath, Image, MeshShader, PixelSize, Resolution, SourceModel, VolumeShader,
+    Affine, CacheOption, FileCacheOption, FilePath, Image, MeshShader, PixelSize, Resolution, SourceModel, VolumeShader,
     default_colormap, unique_channel_name, validate_channel_name,
 )
 from ..handle_blender_structs.node_handling import (
@@ -300,7 +300,7 @@ class MultiChannelObject(MiNObject):
     def import_mesh(
         self, source: SourceModel | FilePath | Image, *, channel: int | None = None,
         name: str | None = None, axes_order: str | None = None, resolution: int | None = None,
-        cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
+        cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
         unit: str | float | None = None, mesh_resolution: int = 0,

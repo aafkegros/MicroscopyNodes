@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
@@ -8,10 +8,10 @@ from nodebpy.builder import (
 from nodebpy.types import (
     InputCollection,
     InputGeometry,
-    InputMenu,
     InputObject,
 )
 
+from ..._menus import MenuLink
 from .clip_field_to_box import ClipFieldToBox
 
 
@@ -41,7 +41,7 @@ class MaskMesh(CustomGeometryGroup):
     def __init__(
         self,
         mesh: InputGeometry = None,
-        with_: InputMenu = "Object",
+        with_: Literal["Object", "Collection", "Mesh", "Box"] | MenuLink = "Object",
         object: InputObject = None,
         collection: InputCollection = None,
         mask: InputGeometry = None,

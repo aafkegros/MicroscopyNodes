@@ -15,7 +15,7 @@ from .blender_objects.channels import MeshChannel, VolumeChannel
 from .blender_objects.multichannel import MultiChannelObject
 from .blender_objects.recipes import build_channel, initialize_channel
 from .data_model import (
-    Affine, CacheOption, ColormapLike, FilePath, Image, MeshShader, PixelSize,
+    Affine, CacheOption, ColormapLike, FileCacheOption, FilePath, Image, MeshShader, PixelSize,
     Resolution, SourceModel, VolumeShader, unique_channel_name,
 )
 
@@ -104,7 +104,7 @@ def labelmask(
     obj: MultiChannelObject, source: SourceModel | FilePath | Image, *,
     name: str | None = None, channel: int | None = None, axes_order: str | None = None,
     resolution: int | None = None, mesh_resolution: int = 0,
-    cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
+    cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
     pixel_size: PixelSize | None = None, affine: Affine | None = None,
     scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
     unit: str | float | None = None, colormap: ColormapLike | Colormap | None = None,

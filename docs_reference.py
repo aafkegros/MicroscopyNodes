@@ -104,7 +104,11 @@ def _node_signature(alias, name, args, returns=None):
 
 def _node_reference(namespace, groups):
     """Render Blender names and typed sockets from the exported groups."""
-    sections = [f"# {namespace.path}", namespace.docstring.value]
+    sections = [
+        f"# {namespace.path}", namespace.docstring.value,
+        "Menu inputs accept a listed string or a `MenuLink` such as a nodebpy menu socket. "
+        "Pass `None` to use the group default.",
+    ]
     alias = namespace.path
     for item in groups:
         name = item.name
@@ -137,12 +141,23 @@ def _node_reference(namespace, groups):
                             if isinstance(stmt, ast.Assign) and stmt.targets[0].id == "_name")
         constants = {stmt.targets[0].id: stmt.value for stmt in module.body
                      if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name)}
+        constants.update({stmt.target.id: stmt.value for stmt in module.body
+                          if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value})
         args.defaults = [constants.get(arg.id, arg) if isinstance(arg, ast.Name) else arg
                          for arg in args.defaults]
         sections.extend([
             f"## {name}", f"**Blender group** `{display_name}`", ast.get_docstring(group) or "",
             _node_signature(alias, name, args),
         ])
+        # Named Literal aliases may live outside the public group namespace.
+        owner = item.final_target.parent
+        for key in sorted({node.id for node in ast.walk(args) if isinstance(node, ast.Name)}):
+            symbol = owner.members.get(key)
+            if symbol is None or not getattr(symbol, "target_path", owner.path).startswith("microscopynodes."):
+                continue
+            choices = str(getattr(symbol, "value", ""))
+            if choices.startswith("Literal["):
+                sections.append(f"`{key} = {choices}`")
         if any(ast.unparse(base) == "_ImportAccess" for base in group.bases):
             sections.append("**Managed import** available through `obj.sources[label]` or `channel.import_node`")
             access = ast.parse(path.with_name("_import_access.py").read_text(encoding="utf-8"))

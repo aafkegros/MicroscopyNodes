@@ -7,10 +7,30 @@ if TYPE_CHECKING:
     import microscopynodes as micn
     from microscopynodes.nodes import geometry as mg
     from microscopynodes.nodes import shader as ms
-    from nodebpy.builder import BooleanSocket, BundleSocket, FloatSocket, FloatSocketGrid, GeometrySocket, ShaderSocket
+    from nodebpy.builder import BooleanSocket, BundleSocket, FloatSocket, FloatSocketGrid, GeometrySocket, MenuSocket, ShaderSocket
+
+    def linked_menu(output: MenuSocket) -> None:
+        mg.ImportMicroscopyVolume(scale_mode=output)
 
     assert_type(mg.ScaleGrid().o.geometry, GeometrySocket)
     assert_type(mg.Crosshatch().i.size, FloatSocket)
+    mg.MaskGrid(with_="Grid")
+    mg.MaskMesh(with_="Grid")  # type: ignore[arg-type]
+    mg.ProjectGridToMesh(direction="Both")
+    mg.ProjectGridToMesh(direction="Inside")  # type: ignore[arg-type]
+    mg.ScaleBarRigid(unit="µm")
+    mg.ScaleBarRigid(unit="Scene Unit")
+    mg.ScaleBarRigid(unit="um")  # type: ignore[arg-type]
+    mg.TimeAnnotation(input_unit="frame", output_unit="s")
+    mg.TimeAnnotation(output_unit="seconds")  # type: ignore[arg-type]
+    mg.ImportMicroscopyVolume(source="In RAM", scale_mode="Multiscale")
+    mg.ImportMicroscopyVolume(source="IN_RAM")  # type: ignore[arg-type]
+    mg.SampleGridOnMesh(sampling="Triquadratic")
+    mg.SplitToSubvolumes(sampling="Linear")  # type: ignore[arg-type]
+    ms.ElementWiseCompare(operation="GREATER_THAN")
+    ms.ElementWiseCompare(operation="INVALID")  # type: ignore[arg-type]
+    ms.VolumeAlpha(alpha_mode="Constant Alpha")
+    ms.VolumeAlpha(alpha_mode="Constant")  # type: ignore[arg-type]
     alpha = ms.VolumeAlpha()
     assert_type(alpha.o.alpha, FloatSocket)
     shading = ms.MicroscopyShading(alpha=alpha.o.alpha)
@@ -45,6 +65,10 @@ if TYPE_CHECKING:
     assert_type(micn.Dataset(channels=recipe.channels, name="Cells"), micn.Dataset)
     micn.Dataset("example.zarr", "Cells")  # type: ignore[call-overload]
 
+    micn.SceneModel(output_scale="MICROMETER_SCALE", import_transform="XY_CENTER")
+    micn.SceneModel(output_scale=1., import_transform="CENTER")  # type: ignore[arg-type]
+    micn.add_labels(image, cache_option="IN_RAM")  # type: ignore[arg-type]
+    micn.DatasetModel.from_labels(image, cache_option="IN_RAM")  # type: ignore[arg-type]
     ds.scene.import_scale = "MICROMETER_SCALE"
     ds.scene.import_scale = "invalid"  # type: ignore[assignment]
     assert_type(ds.volume.exists, bool)
@@ -71,6 +95,8 @@ if TYPE_CHECKING:
         assert_type(micn.recipes.surface(volume, "signal.tif", iso_threshold=.4), micn.MeshChannel)
         assert_type(micn.recipes.labelmask(volume, np.ones((3, 4, 5))), micn.MeshChannel)
         assert_type(volume.import_mesh("labels.tif"), mg.ImportMicroscopyMeshes)
+        volume.import_mesh("labels.tif", cache_option="IN_RAM")  # type: ignore[arg-type]
+        micn.recipes.labelmask(volume, image, cache_option="IN_RAM")  # type: ignore[arg-type]
         volume.import_grid(model.sources["DNA"])
         volume.import_grid(model.channels[0])  # type: ignore[call-overload]
     assert_type(viz.volume_shader, micn.VolumeShader)
@@ -127,6 +153,8 @@ if TYPE_CHECKING:
         assert_type(imported.requested_settings.path, str)
         assert_type(imported.apply_settings(), mg.ImportMicroscopyVolume)
         cached = volume.import_grid("image.tif", cache_option="PATH", cache_path="/tmp", resolution=0)
+        cached.update_storage(cache_option="FILE")  # type: ignore[arg-type]
+        cached.update_storage(resolution="auto")  # type: ignore[arg-type]
         assert_type(cached.cache_path, str | None)
         assert_type(cached.update_storage(cache_option="IN_RAM", resolution=None), mg.ImportMicroscopyVolume)
         assert_type(imported.i.include, BooleanSocket)

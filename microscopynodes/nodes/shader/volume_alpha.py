@@ -1,16 +1,18 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from nodebpy import shader as s
 from nodebpy.builder import (
     CustomShaderGroup, FloatSocket, MenuSocket, SocketAccessor,
 )
-from nodebpy.types import InputFloat, InputMenu
+from nodebpy.types import InputFloat
 
+from ...data_model import AlphaMode
+from .._menus import MenuLink
 from ._compat import compatible_name
 
 GROUP_BUILDER = "nodebpy"
-ALPHA_MODE_LINEAR = "Linear Alpha"
-ALPHA_MODE_CONSTANT = "Constant Alpha"
+ALPHA_MODE_LINEAR: Final = "Linear Alpha"
+ALPHA_MODE_CONSTANT: Final = "Constant Alpha"
 
 
 class VolumeAlpha(CustomShaderGroup):
@@ -38,7 +40,7 @@ class VolumeAlpha(CustomShaderGroup):
         self,
         value: InputFloat = 0.0,
         alpha_multiplier: InputFloat = 1.0,
-        alpha_mode: InputMenu = ALPHA_MODE_LINEAR,
+        alpha_mode: AlphaMode | MenuLink = ALPHA_MODE_LINEAR,
     ):
         super().__init__(**{
             "Value": value,

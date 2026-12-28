@@ -17,7 +17,9 @@ Stop: TypeAlias = tuple[float, float]
 Contrast: TypeAlias = Limits | list[Stop]
 Resolution: TypeAlias = int | Literal["dynamic"]
 PixelSize: TypeAlias = float | tuple[float, float] | tuple[float, float, float]
-Cache: TypeAlias = Literal["IN_RAM", "TEMPORARY", "PATH", "WITH_PROJECT"]
+FileCacheOption: TypeAlias = Literal["TEMPORARY", "PATH", "WITH_PROJECT"]
+Cache: TypeAlias = Literal["IN_RAM", FileCacheOption]
+ImportLocation: TypeAlias = Literal["ZERO", "XY_CENTER", "XYZ_CENTER"]
 
 class SourceModel(BaseModel):
     """Source axes include c if present. The lazy channel view excludes c."""
@@ -200,7 +202,7 @@ class DatasetModel(BaseModel):
         translate: Sequence[float] | None = None, unit: str | float = "µm",
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
-        cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
+        cache_option: FileCacheOption = "TEMPORARY", cache_path: Path | None = None,
     ) -> DatasetModel:
         """Configure integer label data for labelmask meshes."""
         ...
@@ -212,4 +214,4 @@ class SceneModel(BaseModel):
     output_scale: float
     import_transform: tuple[float, float, float]
     def __init__(self, *, output_scale: float | str,
-                 import_transform: str | tuple[float, float, float] = ...) -> None: ...
+                 import_transform: ImportLocation | tuple[float, float, float] = ...) -> None: ...

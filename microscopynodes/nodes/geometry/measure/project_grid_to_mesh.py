@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
@@ -11,11 +11,11 @@ from nodebpy.types import (
     InputFloatGrid,
     InputGeometry,
     InputInteger,
-    InputMenu,
     InputObject,
     InputString,
 )
 
+from ..._menus import MenuLink
 from .transform import mesh_from_holder_space, mesh_in_holder_space
 
 
@@ -57,7 +57,7 @@ class ProjectGridToMesh(CustomGeometryGroup):
         mesh: InputGeometry = None,
         distance: InputFloat = 0.5,
         samples: InputInteger = 10,
-        direction: InputMenu = "Both",
+        direction: Literal["Outward", "Inward", "Both"] | MenuLink = "Both",
         name: InputString = "projected_val",
         mesh_parented_by_holder: InputBoolean = True,
         holder: InputObject = None,

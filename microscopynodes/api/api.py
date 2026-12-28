@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from cmap import Colormap
 
 from ..data_model import (
-    CacheOption, ColormapLike, Contrast, DatasetModel, FilePath, Image,
+    ColormapLike, Contrast, DatasetModel, FileCacheOption, FilePath, Image,
 )
 from ..blender_state import Dataset
 
@@ -44,7 +44,7 @@ def add_labels(
     translate: Sequence[float] | None = None, unit: str | float = "µm",
     emission: bool | Sequence[bool | None] | None = None,
     colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
-    cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
+    cache_option: FileCacheOption = "TEMPORARY", cache_path: FilePath | None = None,
 ) -> Dataset:
     """Create a new dataset with one label mesh channel per input channel.
 

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from os import PathLike
 from uuid import uuid4
 from dask import array as da
-from typing import Annotated, Tuple, List, Any, Generic, Literal, TypeVar
+from typing import TYPE_CHECKING, Annotated, Tuple, List, Any, Generic, Literal, TypeVar
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 import numpy as np
 import cmap
@@ -90,7 +90,8 @@ def _validate_axis_order(value, allowed, field_name):
     return value
 
 
-CacheOption = Literal["IN_RAM", "TEMPORARY", "PATH", "WITH_PROJECT"]
+FileCacheOption = Literal["TEMPORARY", "PATH", "WITH_PROJECT"]
+CacheOption = Literal["IN_RAM", FileCacheOption]
 Resolution = int | Literal["dynamic"]
 FilePath = str | PathLike[str]
 Image = np.ndarray | da.Array
@@ -766,7 +767,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         translate: Sequence[float] | None = None, unit: str | float = "µm",
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
-        cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
+        cache_option: FileCacheOption = "TEMPORARY", cache_path: FilePath | None = None,
     ) -> "DatasetModel":
         """Build integer labelmask meshes using temporary files by default."""
         if cache_option == "IN_RAM":
@@ -811,10 +812,19 @@ class DatasetModel(_Dataset[ChannelModel]):
             used.add(name)
         return channels
 
+
+ImportLocation = Literal["ZERO", "XY_CENTER", "XYZ_CENTER"]
+
+
 class SceneModel(BaseModel):
     """Scale and initial placement for imported datasets."""
     output_scale: float = Field(description="Meters represented by one Blender unit.")
     import_transform: Tuple[float, float, float] = Field(default=(0.0, 0.0, 0.0), description="Anchor fractions along XYZ for initial holder placement.")
+
+    if TYPE_CHECKING:
+        # The before validators also accept presets. The stored fields are numeric.
+        def __init__(self, *, output_scale: float | str,
+                     import_transform: ImportLocation | tuple[float, float, float] = ...) -> None: ...
 
     def import_placement(self, input_scale: float, bbox: tuple[np.ndarray, np.ndarray, np.ndarray]) -> tuple[float, np.ndarray]:
         """Scale and origin offset before any user edits to the holder."""
@@ -828,7 +838,7 @@ class SceneModel(BaseModel):
     def _parse_output_scale(cls, v):
         return cls.output_scale_value(v)
 
-    @field_validator("import_transform", mode="before")
+    @field_validator("import_transform", mode="before", json_schema_input_type=ImportLocation | tuple[float, float, float])
     def _parse_import_transform(cls, value):
         if isinstance(value, str):
             return {

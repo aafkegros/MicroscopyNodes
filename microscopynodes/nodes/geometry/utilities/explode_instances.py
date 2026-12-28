@@ -1,10 +1,12 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
     CustomGeometryGroup, FloatSocket, GeometrySocket, MenuSocket, ObjectSocket, SocketAccessor,
 )
-from nodebpy.types import InputFloat, InputGeometry, InputMenu, InputObject
+from nodebpy.types import InputFloat, InputGeometry, InputObject
+
+from ..._menus import MenuLink
 
 
 class ExplodeInstances(CustomGeometryGroup):
@@ -32,7 +34,7 @@ class ExplodeInstances(CustomGeometryGroup):
         self,
         instances: InputGeometry = None,
         amount: InputFloat = None,
-        origin: InputMenu = "Centroid",
+        origin: Literal["Centroid", "Object"] | MenuLink = "Centroid",
         origin_object: InputObject = None,
     ):
         super().__init__(

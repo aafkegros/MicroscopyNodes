@@ -11,12 +11,12 @@ from nodebpy.types import (
     InputFloat,
     InputInteger,
     InputMatrix,
-    InputMenu,
     InputVector,
     InputObject,
     InputString,
 )
 
+from ..._menus import MenuLink
 from ....data_model import CacheOption, FilePath, Resolution
 from .. import affine
 from ._import_access import ImportSettings, _ImportAccess, applied_settings, is_ram
@@ -154,8 +154,8 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
         channel_ix: InputInteger = 0,
         original_path: InputString = "",
         channel_affine_matrix: InputMatrix = None,
-        source: InputMenu = "VDB",
-        scale_mode: InputMenu = "Static Scale",
+        source: Literal["VDB", "In RAM"] | MenuLink = "VDB",
+        scale_mode: Literal["Static Scale", "Multiscale"] | MenuLink = "Static Scale",
         vertex_offset: InputInteger = 0,
         size_x: InputInteger = 1,
         size_y: InputInteger = 1,

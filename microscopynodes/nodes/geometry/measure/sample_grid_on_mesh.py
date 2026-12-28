@@ -10,11 +10,11 @@ from nodebpy.types import (
     InputFloat,
     InputFloatGrid,
     InputGeometry,
-    InputMenu,
     InputObject,
     InputString,
 )
 
+from ..._menus import MenuLink, Sampling
 from .transform import mesh_from_holder_space, mesh_in_holder_space
 
 
@@ -45,7 +45,7 @@ class SampleGridOnMesh(CustomGeometryGroup):
         self,
         grid: InputFloat | InputFloatGrid = 0.0,
         mesh: InputGeometry = None,
-        sampling: InputMenu = "Trilinear",
+        sampling: Sampling | MenuLink = "Trilinear",
         name: InputString = "projected_val",
         mesh_parented_by_holder: InputBoolean = True,
         holder: InputObject = None,

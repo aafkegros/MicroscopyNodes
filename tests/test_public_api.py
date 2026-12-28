@@ -132,6 +132,22 @@ def test_runtime_type_hints():
     )
 
 
+def test_storage_and_placement_choices():
+    import bpy
+    from microscopynodes.data_model import CacheOption, FileCacheOption, ImportLocation
+
+    properties = bpy.types.Scene.bl_rna.properties
+    storage = set(properties["MiN_cache_option"].enum_items.keys())
+    assert set(get_args(CacheOption)) == storage
+    assert set(get_args(FileCacheOption)) == storage - {"IN_RAM"}
+    assert set(get_args(ImportLocation)) == set(properties["MiN_import_loc"].enum_items.keys())
+    placement = micn.SceneModel.model_json_schema()["properties"]["import_transform"]
+    assert any(set(form.get("enum", ())) == set(get_args(ImportLocation)) for form in placement["anyOf"])
+    for location in get_args(ImportLocation):
+        scene = micn.SceneModel(output_scale=1., import_transform=location)
+        assert isinstance(scene.import_transform, tuple)
+
+
 def test_scene_scale_matches_blender_choices():
     from microscopynodes.handle_blender_structs.units import import_scale_items
 
@@ -211,6 +227,9 @@ def test_generated_reference(reference_pages):
     assert "Dataset(*,channels:Sequence[SourceModel|ChannelModel]" in compact
     assert "objects:Mapping[str,MultiChannelObject]" in compact
     assert "import_scale:ImportScale" in compact and "ImportScale=Literal[" in compact
+    assert "FileCacheOption=Literal[" in compact
+    assert "Sampling=Literal[" in compact and "Triquadratic" in compact
+    assert "TimeUnit=Literal[" in compact and "MathOperation=Literal[" in compact
     assert "contrast_input:FloatSocket" in compact
     assert "import_node:ImportMicroscopyVolume|ImportMicroscopyMeshes|None" in compact
     assert "update_source(node:" not in compact
