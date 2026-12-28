@@ -34,12 +34,10 @@ class Holder(MiNObject):
         self.object.name = self.min_type.name.lower()
         return self.object
 
-    def store_reload_settings(self, model):
-        data = model.channels[0].data
-        self.object["_MiN_cache_option"] = model.cache_option
-        self.object["_MiN_cache_path"] = model.cache_path
-        self.object["_MiN_source"] = data.source
-        self.object["_MiN_scale"] = "DYNAMIC" if model.dynamic_scale else str(data.dataset_resolution)
+    def set_storage_defaults(self, option, path):
+        """Defaults for future imports. Existing bindings own their applied settings."""
+        self.object["_MiN_cache_option"] = option
+        self.object["_MiN_cache_path"] = str(path or "")
 
     @staticmethod
     def pack_volume_data(holder, ranges: list[np.ndarray]) -> list[int]:

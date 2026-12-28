@@ -44,7 +44,6 @@ def register(stream):
     _streams.append(stream)
     try:
         _refresh_scene(stream.scene, budget_only=True)
-        _ensure_timer()
     except Exception:
         if stream in _streams:
             _streams.remove(stream)
@@ -121,8 +120,8 @@ def reader_stopped():
 def restart_reader(context=None):
     """Restart active reads and resume saved RAM imports in the current scene."""
     context = context or bpy.context
+    _ensure_timer()
     if _streams:
-        _ensure_timer()
         pool.clear()
         pool.reader.restart()
     for stream in _streams:

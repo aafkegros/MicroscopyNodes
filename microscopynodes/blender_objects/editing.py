@@ -83,13 +83,13 @@ class _EditSession:
         from ..blender_state.node_updates import validate_storage
 
         mesh = mesh_resolution is not None
-        option = holder["_MiN_cache_option"] if cache_option is None else cache_option
+        option = holder.get("_MiN_cache_option", "IN_RAM") if cache_option is None else cache_option
         if mesh and option == "IN_RAM":
             if cache_option is not None:
                 raise ValueError("Label meshes require file storage")
             option = "TEMPORARY"
         if cache_path is None and option == "PATH":
-            cache_path = holder["_MiN_cache_path"]
+            cache_path = holder.get("_MiN_cache_path", "")
         root = validate_storage(option, cache_path)
         in_ram = option == "IN_RAM"
         if resolution == "dynamic" and not in_ram:

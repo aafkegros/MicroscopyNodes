@@ -10,8 +10,45 @@ from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
 from ..io.artifacts import write_mask
 from ..io.generate import channel_cache_path
 from ..nodes.geometry import ActiveGridPositions
-from ..nodes.geometry.utilities._import_access import is_bound
+from ..nodes.geometry.utilities._import_access import applied_settings, is_bound
 from .preferences import addon_preferences
+
+
+MIXED_SETTINGS = "Imports use different scales or storage. Turn off Update Data or edit individual import nodes."
+
+
+def reload_selection(holder):
+    """Read the panel's common file and applied data settings without opening any source."""
+    from ..blender_objects.multichannel import local_name
+    from ..blender_objects.recipes import tree_imports
+    from ..handle_blender_structs.node_handling import get_min_gn
+
+    # Panel drawing must not instantiate wrappers that may assign object UUIDs.
+    paths = set()
+    settings = set()
+    for obj in holder.children:
+        if local_name(obj) is None:
+            continue
+        for node in tree_imports(get_min_gn(obj).node_group):
+            if not is_bound(node):
+                continue
+            try:
+                current = applied_settings(node)
+            except KeyError as exc:
+                raise ValueError(f"Missing import setting on {node.name}. Edit the import node directly.") from exc
+            paths.add(current.path)
+            settings.add((current.cache_option, current.cache_path, current.resolution))
+    if not paths:
+        return None, None
+    if len(paths) > 1:
+        raise ValueError("The reload panel supports one source file. Edit individual import nodes or use Python.")
+    path, = paths
+    if not path or path.startswith("array://"):
+        raise ValueError("This dataset has no reloadable file. Supply the array through Python.")
+    if len(settings) != 1:
+        return path, None
+    common, = settings
+    return path, common if common[0] is not None else None
 
 
 def parse_blender_ui():
@@ -20,17 +57,11 @@ def parse_blender_ui():
     dataset = None
     if scn.MiN_reload is not None:
         from ..blender_state import Dataset
-        from ..blender_objects import recipes
 
+        path, settings = reload_selection(scn.MiN_reload)
+        if path and settings is None and scn.MiN_update_data:
+            raise ValueError(MIXED_SETTINGS)
         dataset = Dataset.from_holder(scn.MiN_reload)
-        # The panel edits one file's recipes.
-        paths = {
-            node.inputs["original_path"].default_value
-            for node in recipes.dataset_imports(dataset)
-            if "original_path" in node.inputs and is_bound(node)
-        }
-        if len(paths) > 1:
-            raise ValueError("The reload panel supports one source file. Use Python to update this dataset.")
     else:
         scn.MiN_update_data = True
         scn.MiN_update_settings = True

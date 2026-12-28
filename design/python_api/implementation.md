@@ -51,6 +51,8 @@ The GUI and Python API use the same [Dataset](../../microscopynodes/blender_stat
 
 Do not serialize the model on the holder, maintain a Python registry of datasets, infer the original palette from a ramp or mirror the graph in Python. A copied style is an explicit user snapshot. User changes in Blender, bpy and nodebpy are equally authoritative. Leave unknown nodes and links alone. If a custom link controls a value that Python cannot evaluate, expose that link and report the limitation.
 
+The holder stores creation defaults for storage and the cache directory. The [reload panel](../../microscopynodes/ui/gui_to_data_model.py) reads the common file, storage and scale from applied recipe imports. Independent scripted imports are excluded. [Saved scene behavior](public_api_cleanup.md#saved-scenes) covers mixed bindings and older graph interfaces.
+
 Keep these three operations distinct.
 
 - `micn.recipes.volume(obj, source)` creates a wired, editable channel in an active graph. Surface and labelmask recipes work in the same graph.
@@ -98,7 +100,7 @@ The internal helpers work with Blender trees, frames and nodebpy sockets. Defaul
 
 ### One multichannel wrapper and default recipes
 
-[MultiChannelObject](../../microscopynodes/blender_objects/multichannel.py) wraps a holder child selected by its existing modifier name. The dataset keeps three lazy default handles. Each resolves the current Blender object on access. The live object type determines whether to accept grid or mesh channels. Python type hints distinguish `MultiChannelObject[VolumeChannel]` from `MultiChannelObject[MeshChannel]`.
+[MultiChannelObject](../../microscopynodes/blender_objects/multichannel.py) wraps a holder child selected by its existing modifier name. The dataset keeps three lazy default handles. Each resolves the current Blender object on access. A graph can contain both grids and meshes. The live bundle socket determines whether its wrapper is a `VolumeChannel` or a `MeshChannel`.
 
 All multichannel objects share `min_keys.MULTICHANNEL`. The [live mapping](../../microscopynodes/blender_state/dataset.py) reads the dataset-local name from each child’s modifier, for example `[Microscopy Nodes Annotations]`. The same key may occur under different holders. Duplicate keys under one holder raise an error.
 

@@ -44,7 +44,7 @@ def test_open_ram(source, resolution, monkeypatch):
     assert isinstance(ds, min.Dataset)
     assert ds.scene.scene == scene.scene
     assert ds.axes.object and ds.slicecube.object
-    assert (ds.holder.object["_MiN_scale"] == "DYNAMIC") == (resolution is None)
+    assert next(iter(ds.volume.sources.values())).resolution == ("dynamic" if resolution is None else resolution)
     data = streams.stream_for_holder(ds.holder.object).channels[0].channel.data
     assert data.dataset_resolution == (resolution or 0)
     stream = streams.stream_for_holder(ds.holder.object)
@@ -87,7 +87,7 @@ def test_cache_locations(source, tmp_path, storage, monkeypatch):
         original = bpy.path.abspath
         monkeypatch.setattr(bpy.path, "abspath", lambda path, **kw: str(root) if path == "//" else original(path, **kw))
     ds = min.Dataset(source, cache_option=storage, cache_path=root if storage == "PATH" else None)
-    assert ds.holder.object["_MiN_scale"] != "DYNAMIC"
+    assert next(iter(ds.volume.sources.values())).resolution != "dynamic"
     inputs = next(iter(ds.volume.sources.values())).node.inputs
     assert Path(inputs["cache_dir"].default_value) == root
     assert inputs["dataset_hash"].default_value == hash_path(str(source))

@@ -57,8 +57,8 @@ def _initialize_import(node):
     slot = max(_reserved_slots(dataset), default=-1) + 1
     node["_MiN_source_id"] = f"ch_id{slot}"
     node["_MiN_unloaded"] = True
-    node.cache_option = holder["_MiN_cache_option"]
-    node.cache_path = holder["_MiN_cache_path"]
+    node.cache_option = holder.get("_MiN_cache_option", "IN_RAM")
+    node.cache_path = holder.get("_MiN_cache_path", "")
     if node.cache_option != "IN_RAM":
         node["resolution"] = 0
     _show_import_controls(node)

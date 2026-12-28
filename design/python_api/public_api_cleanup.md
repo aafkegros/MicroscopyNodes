@@ -2,7 +2,7 @@
 
 Follow-up to the [import and RAM cleanup](cleanup.md). Blender owns objects, graph links, applied import settings, calibration, bundle entries and materials. Models describe requested work. Readers, requests and editing sessions can disappear without changing what the saved scene means.
 
-Implement and verify each pass independently. The examples below for passes 6–7 describe proposed behavior.
+Implement and verify each pass independently. Pass 7 describes the remaining checks.
 
 ## 1. Remove redundant entry points and dead code
 
@@ -83,7 +83,25 @@ The reader groups live requests by applied UUID within a holder. There is no Pyt
 
 ## 6. Reduce holder metadata and review older scenes
 
-Keep placement, timing, packed samples and useful creation defaults on the holder. Audit `_MiN_source` and `_MiN_scale` as GUI reload hints. Use applied import settings for existing bindings. Define what the panel should show for ambiguous multi-file graphs. Review older storage inference, affine helpers, name matching and modifier migrations individually. Full 3.x compatibility is outside scope.
+Implemented. The holder keeps placement, timing, packed samples, reader registration and the default storage location for new imports. New holders omit `_MiN_source` and `_MiN_scale`. Existing copies of these fields are ignored. Selecting a reload target uses the applied sockets and cache policy of bound GUI recipes. Independent scripted imports and pending node edits stay outside that selection.
+
+- One file and one storage/scale choice populate the panel. Selecting a different source can read its metadata.
+- Different files or in-memory arrays have no single file-panel target. Show the reason, keep the target clearable and direct edits to the nodes or Python.
+- A single file with mixed locations, directories or scales supports settings-only updates. Avoid replacing distinct data settings with one panel choice.
+- With no bound recipes, keep the current file selection available for creating recipes.
+
+### Saved scenes
+
+Opening a file and inspecting its graphs do not start a reader or fetch source data. Blender can display packed samples and existing file artifacts while the original source is unavailable. Restart RAM Reader attempts to reopen applied bindings and retains packed samples for offline sources. Rendering depends on the saved graph, its required node definitions and any external artifacts. Editing also needs a recognizable managed path.
+
+| Older scene feature | Editing behavior |
+| --- | --- |
+| Storage inferred from sockets | Keep the resolved cache directory. Use a holder hint only when it resolves to the same location. An ambiguous location needs an explicit choice. |
+| Linked affine helper | Read static managed matrices. On edit, migrate only the selected instance. Preserve shared definitions and reject custom or animated controls that would be overwritten. |
+| Name-based bundle links | Accept a recorded name that resolves to an existing socket. A settings update can assign the socket identifier. |
+| Modifier inputs and timing | Keep legacy threshold and inclusion controls in place. Migrate managed timing and group interfaces during explicit updates, preserving links and animation. |
+
+There is no general 3.x conversion on file open.
 
 **Check** that opening a saved scene requires no source I/O, mixed storage remains independent and missing sources retain saved samples. Distinguish rendering an older graph from editing it.
 

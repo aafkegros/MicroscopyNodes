@@ -12,8 +12,8 @@ def test_file_settings(source):
     ds = micn.Dataset(source, name="EM", resolution="dynamic", emission=False,
                       colormap="viridis", opacity=4)
     assert ds.holder.object.name == "EM"
-    assert ds.holder.object["_MiN_scale"] == "DYNAMIC"
     channel, = ds.volume.channels.values()
+    assert channel.import_node.resolution == "dynamic"
     assert not channel.shader.emission
     assert channel.shader.opacity == pytest.approx(4)
 

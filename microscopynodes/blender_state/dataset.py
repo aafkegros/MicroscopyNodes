@@ -206,9 +206,7 @@ class Dataset:
             self.holder = MinObjectFactory(min_keys.HOLDER)
             obj = self.holder.object
             obj.name = name
-            obj["_MiN_cache_option"] = cache_option
-            obj["_MiN_cache_path"] = str(cache_path or "")
-            obj["_MiN_scale"] = "DYNAMIC" if dynamic_scale else "0"
+            self.holder.set_storage_defaults(cache_option, cache_path)
             self.holder.ensure_gn()
             for kind in (min_keys.AXES, min_keys.SLICECUBE):
                 helper = MinObjectFactory(kind)
@@ -438,8 +436,8 @@ class Dataset:
         else:
             streams.reconcile_imports(self)
         # Commit only after the data update succeeds, including modal exports.
-        if not append or not extending:
-            self.holder.store_reload_settings(dataset_model)
+        if not targets:
+            self.holder.set_storage_defaults(dataset_model.cache_option, dataset_model.cache_path)
         self._extend_timeline(dataset_model)
 
     def _apply_recipes(self, dataset_model, visualization, slice_cube_mode, origin, *, append, update_settings):

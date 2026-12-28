@@ -79,15 +79,15 @@ def _replacement_request(ds, node, source, settings: ImportSettings | None, *, r
     names = {n.label for n in node.id_data.nodes if n != node and "_MiN_source_id" in n}
     slot = int(key.removeprefix("ch_id"))
     name = unique_channel_name(validate_channel_name(source.name), names)
-    holder = ds.holder.object
-    location = settings.cache_option if settings else node.get("_MiN_location", holder["_MiN_cache_option"])
+    storage = settings or applied_settings(node)
+    location = storage.cache_option
     if location is None:
         raise ValueError("Choose a cache_option with update_storage() before replacing this source")
     item = SourceImport.plan(
         source, slot=slot, name=name, grid=settings is not None,
         mesh_resolution=None if settings else node.inputs["resolution"].default_value,
         cache_option=location,
-        cache_root=(settings.cache_path or "") if settings else node.get("_MiN_cache_root", holder["_MiN_cache_path"]),
+        cache_root=storage.cache_path or "",
         force_remaking_files=reload,
     )
     return node_request(ds, {node: item}, dynamic_scale=bool(settings and settings.resolution == "dynamic"))

@@ -4,7 +4,7 @@ import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..file_to_array import selected_array_option
 from ..file_to_array.gui_adapter import EXPERIMENTAL_NOTICE, ISSUE_URL
-from .gui_to_data_model import get_cache_dir
+from .gui_to_data_model import MIXED_SETTINGS, get_cache_dir, reload_selection
 from .preferences import addon_preferences
 
 def wrapped(text, width, ui_scale):
@@ -29,7 +29,24 @@ class TIFLoadPanel(bpy.types.Panel):
         except ReferenceError:
             reload_object = None
         reload_object_is_valid = valid_reload_object(reload_object, scene=scn)
-        data_inputs_enabled = not reload_object_is_valid or scn.MiN_update_data
+        mixed = False
+        if reload_object_is_valid:
+            try:
+                path, settings = reload_selection(reload_object)
+            except ValueError as exc:
+                layout.prop(scn, "MiN_reload", icon="OUTLINER_OB_MESH")
+                for line in wrapped(str(exc), context.region.width, context.preferences.system.ui_scale):
+                    layout.label(text=line, icon="INFO")
+                if wm.MiN_load_running:
+                    layout.operator("microscopynodes.cancel_load", text="Cancel", icon="CANCEL")
+                else:
+                    layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
+                return
+            mixed = bool(path and settings is None)
+            if mixed:
+                for line in wrapped(MIXED_SETTINGS, context.region.width, context.preferences.system.ui_scale):
+                    layout.label(text=line, icon="INFO")
+        data_inputs_enabled = not reload_object_is_valid or (scn.MiN_update_data and not mixed)
         settings_inputs_enabled = not reload_object_is_valid or scn.MiN_update_settings
 
         source_col = layout.column(align=True)
@@ -40,8 +57,8 @@ class TIFLoadPanel(bpy.types.Panel):
 
         prefs = addon_preferences(context)
         option = selected_array_option()
-        storage = scn.MiN_cache_option if scn.MiN_enable_ui and option is not None else None
-        if option is not None:
+        storage = scn.MiN_cache_option if scn.MiN_enable_ui and option is not None and not mixed else None
+        if option is not None and not mixed:
             row = source_col.row(align=True)
             row.prop(scn, "MiN_selected_array_option", text="")
             if storage:
@@ -100,7 +117,7 @@ class TIFLoadPanel(bpy.types.Panel):
                 mask.prop(scn, 'MiN_load_with_mask', icon="HIDE_OFF")
             row.prop(bpy.context.scene, 'MiN_update_data', icon="FILE")
             row.prop(bpy.context.scene, 'MiN_update_settings', icon="MATERIAL_DATA")
-        row.enabled = scn.MiN_enable_ui
+        row.enabled = scn.MiN_enable_ui or reload_object_is_valid
 
         
         
@@ -115,7 +132,7 @@ class TIFLoadPanel(bpy.types.Panel):
             action.operator("microscopynodes.load", text="Load")
         else:
             action.operator("microscopynodes.load", text="Reload")
-        action.enabled = wm.MiN_load_running or scn.MiN_enable_ui
+        action.enabled = wm.MiN_load_running or (scn.MiN_enable_ui and not (mixed and scn.MiN_update_data))
 
         from ..blender_state import streams
         can_restart = streams.can_restart_reader(context)

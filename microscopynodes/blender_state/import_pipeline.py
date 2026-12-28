@@ -22,7 +22,7 @@ from ..handle_blender_structs.dependent_props import valid_reload_object
 from ..io import generate
 from ..io.generate import channel_cache_path, generate_local_files
 from ..io.local_file_process import LocalFileProcess
-from ..nodes.geometry.utilities._import_access import is_bound, scale_mode
+from ..nodes.geometry.utilities._import_access import is_bound
 from .dataset import Dataset
 from .scene import set_background_color, set_render_settings
 from .sources import binding_id, graph_key
@@ -150,11 +150,6 @@ def allocate_slot(source: SourceModel, used: set[int]) -> int:
     return slot
 
 
-def _storage(holder):
-    return dict(name=holder.name, cache_option=holder["_MiN_cache_option"],
-                cache_path=holder["_MiN_cache_path"], dynamic_scale=holder["_MiN_scale"] == "DYNAMIC")
-
-
 def check_units(dataset: Dataset, source: SourceModel):
     holder = dataset.holder
     if holder.DATASET_INPUT_SCALE in holder.object and source.unit != holder.object[holder.DATASET_INPUT_SCALE]:
@@ -172,13 +167,14 @@ def retry_import(obj, pending, source, name, *, mesh):
 
 
 def node_request(dataset: Dataset, pending: dict[bpy.types.Node, SourceImport], *,
-                 dynamic_scale: bool | None = None) -> ImportRequest:
+                 dynamic_scale: bool = False) -> ImportRequest:
     """Stage selected imports using their requested settings, without changing active sockets."""
     holder = dataset.holder.object
-    options = _storage(holder)
-    if dynamic_scale is not None:
-        options["dynamic_scale"] = dynamic_scale
-    model = ImportBatch(channels=list(pending.values()), **options)
+    # New grids carry their own mode on the queued node. A replacement
+    # supplies its prospective mode without touching the old sockets.
+    model = ImportBatch(channels=list(pending.values()), name=holder.name,
+                        cache_option=holder.get("_MiN_cache_option", "IN_RAM"),
+                        cache_path=holder.get("_MiN_cache_path", ""), dynamic_scale=dynamic_scale)
     return _request(model, context=bpy.context, holder=holder, targets=tuple(pending), append=True)
 
 
@@ -394,6 +390,10 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
                 raise ValueError("The target import node changed during preparation")
     if request.update_data and any(not ch.in_ram and not ch.files_ready for ch in job.model.channels):
         raise ValueError("Missing data for the target import node")
+    if job.stream is not None:
+        # Fail before touching applied settings, binding IDs or packed samples.
+        from . import streams
+        streams._ensure_timer()
     if request.update_settings:
         if request.overwrite_background_color:
             set_background_color(request.visualization)
@@ -406,15 +406,6 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         # Blender now owns the attached stream and any newly bound VDB paths.
         job.stream = None
         job.reload_cache = None
-        if len(request.targets) == 1:
-            item, = request.model.channels
-            holder = dataset.holder.object
-            if not any(binding_id(n) != item.binding_id and is_bound(n) for n in dataset._imports()):
-                holder["_MiN_source"] = item.data.source
-                node, = request.targets
-                dynamic = scale_mode(node) == "Multiscale"
-                holder["_MiN_scale"] = ("DYNAMIC" if dynamic and holder["_MiN_cache_option"] == "IN_RAM"
-                                        else str(item.data.dataset_resolution))
     job.close()
     return dataset
 

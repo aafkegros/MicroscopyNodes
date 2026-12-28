@@ -11,6 +11,7 @@ import tifffile
 from microscopynodes.blender_objects import recipes
 from microscopynodes.blender_state import Dataset, import_pipeline as pipeline, streams
 from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
+from microscopynodes.nodes.geometry.utilities._import_access import applied_settings
 from microscopynodes.ui import ops
 from microscopynodes.ui.preferences import addon_preferences
 
@@ -49,7 +50,7 @@ def signature(dataset, model):
     deps = bpy.context.evaluated_depsgraph_get()
     holder = dataset.holder.object
     result = [tuple(holder["_MiN_frame_range"]), tuple(holder["_MiN_dataset_intermediate_bbox"]),
-              tuple(np.asarray(holder.matrix_world).flat), holder["_MiN_scale"], holder["_MiN_cache_option"]]
+              tuple(np.asarray(holder.matrix_world).flat), holder["_MiN_cache_option"]]
     for obj, ch in [(dataset.volume, model.channels[0]), (dataset.surface, model.channels[0]),
                     (dataset.labelmask, model.channels[1])]:
         group = obj.node_group
@@ -74,7 +75,7 @@ def signature(dataset, model):
             tuple(item.name for item in group.nodes["Channel Bundle"].bundle_items),
             tuple(s.default_value for s in node.inputs if s.name.startswith("Affine ")),
             tuple(node.inputs[key].default_value for key in ("channel_ix", "scale", "original_path")),
-            shader.links[0].from_node.node_tree.name, channel.shader_slot,
+            shader.links[0].from_node.node_tree.name, channel.shader_slot, applied_settings(node),
         ))
     return result
 
@@ -274,7 +275,9 @@ def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypat
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
     previous, = streams._streams
     holder = scene.MiN_reload
-    scale = holder["_MiN_scale"]
+    volume = next(iter(Dataset.from_holder(holder).volume.sources.values()))
+    applied = volume.applied_settings
+    binding = volume.node["_MiN_binding_id"]
     scene.MiN_selected_array_option = "0"
     job = pipeline.prepare_data(ops.gui_request(bpy.context))
 
@@ -289,7 +292,8 @@ def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypat
         job.close()
     assert streams._streams == [previous]
     assert holder["_MiN_stream_id"] == previous.registration
-    assert holder["_MiN_scale"] == scale
+    assert volume.applied_settings == applied
+    assert volume.node["_MiN_binding_id"] == binding
 
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])

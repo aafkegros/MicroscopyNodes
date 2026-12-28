@@ -176,7 +176,85 @@ def test_recipe_sibling_keeps_shared_ram_grid(sources):
     reader = streams.stream_for_holder(ds.holder.object)
     raw.update_storage(cache_option="TEMPORARY")
     assert raw.cache_option == "TEMPORARY" and sibling.cache_option == "IN_RAM"
-    assert raw.node["_MiN_source_id"] != sibling.node["_MiN_source_id"]
+    assert raw.node["_MiN_binding_id"] != sibling.node["_MiN_binding_id"]
     assert raw.i.include.socket.is_linked and sibling.i.include.socket.is_linked
     assert streams.stream_for_holder(ds.holder.object) is reader
     assert reader.channels[0].nodes == [sibling.node]
+
+
+def test_panel_reads_applied_recipe_settings(source, tmp_path):
+    from microscopynodes.ui.gui_to_data_model import reload_selection
+
+    ds = micn.Dataset(source)
+    holder = ds.holder.object
+    assert "_MiN_source" not in holder and "_MiN_scale" not in holder
+    volume, = ds.volume.sources.values()
+    volume.update_storage(cache_option="PATH", cache_path=tmp_path, resolution=1)
+    # Pending controls and obsolete fields in an old .blend are not applied data.
+    volume.node["resolution"] = 0
+    holder["_MiN_source"] = "stale.tif"
+    holder["_MiN_scale"] = "DYNAMIC"
+    assert holder["_MiN_cache_option"] == "IN_RAM"
+    assert reload_selection(holder) == (str(source), ("PATH", str(tmp_path), 1))
+    scene = bpy.context.scene
+    scene.MiN_reload = holder
+    assert scene.MiN_input_file == str(source)
+    assert scene.MiN_cache_option == "PATH" and scene.MiN_cache_path == str(tmp_path)
+    assert scene.MiN_selected_array_option == "1"
+    with ds.multichannel("Independent") as obj:
+        extra = obj.import_grid(np.ones((4, 4, 4)))
+    assert extra.is_ram and extra.resolution == "dynamic"
+    assert reload_selection(holder) == (str(source), ("PATH", str(tmp_path), 1))
+
+
+@pytest.mark.parametrize("mixed", ["scale", "storage"])
+def test_mixed_panel_settings_preserve_bindings(source, tmp_path, mixed):
+    from microscopynodes.ui.ops import gui_request
+    from microscopynodes.ui.gui_to_data_model import reload_selection
+
+    ds = micn.Dataset(source, surface=True, resolution=0)
+    surface, = ds.surface.sources.values()
+    if mixed == "scale":
+        surface.update_storage(resolution=1)
+    else:
+        surface.update_storage(cache_option="PATH", cache_path=tmp_path, resolution=0)
+    holder = ds.holder.object
+    assert reload_selection(holder) == (str(source), None)
+    scene = bpy.context.scene
+    scene.MiN_reload = holder
+    scene.MiN_update_data = scene.MiN_update_settings = True
+    with pytest.raises(ValueError, match="different scales or storage"):
+        gui_request(bpy.context)
+    before = [(n["_MiN_binding_id"], n.inputs["scale"].default_value) for n in ds._imports()]
+    scene.MiN_update_data = False
+    try:
+        import_pipeline.run_import(gui_request(bpy.context))
+    finally:
+        scene.MiN_update_data = True
+    assert before == [(n["_MiN_binding_id"], n.inputs["scale"].default_value) for n in ds._imports()]
+    assert reload_selection(holder) == (str(source), None)
+
+
+def test_open_and_inspect_without_reader_io(sources, tmp_path, monkeypatch):
+    from microscopynodes.ui.gui_to_data_model import reload_selection
+
+    ds = micn.Dataset(sources[0])
+    holder = ds.holder.object.name
+    bpy.context.scene.MiN_reload = ds.holder.object
+    path = str(tmp_path / "suspended.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True, relative_remap=False)
+    sources[0].rename(tmp_path / "missing.tif")
+    calls = []
+
+    def unexpected(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("Opening or inspecting the scene must not open the data")
+
+    monkeypatch.setattr("microscopynodes.file_to_array.gui_adapter.get_loader", unexpected)
+    monkeypatch.setattr("microscopynodes.file_to_array.sources.open_source_array", unexpected)
+    monkeypatch.setattr("microscopynodes.blender_state.in_memory.read_source_options", unexpected)
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    restored = micn.Dataset.from_holder(bpy.data.objects[holder])
+    assert streams.stream_for_holder(restored.holder.object) is None
+    assert reload_selection(restored.holder.object) == (str(sources[0]), ("IN_RAM", None, "dynamic"))
+    assert not calls

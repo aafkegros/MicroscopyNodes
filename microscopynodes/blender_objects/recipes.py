@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from nodebpy.builder import FloatSocketGrid
 
-from ..blender_state.sources import graph_key
+from ..blender_state.sources import graph_key, is_managed_import
 from ..handle_blender_structs.node_handling import insert_slicing, remove_slicing
 from ..nodes.geometry import builders as geometry
 from ..nodes.geometry.utilities._import_access import is_bound
@@ -94,10 +94,14 @@ def reload_layout(dataset):
     return reserved, slots, tuple(independent)
 
 
-def imports(obj: "MultiChannelObject"):
+def tree_imports(tree):
     """Only explicit associations with live bundle inputs belong to default recipes."""
-    bundle = obj.node_group.nodes.get("Channel Bundle")
-    return (node for node in obj._import_nodes() if associated_input(bundle, node) is not None)
+    bundle = tree.nodes.get("Channel Bundle")
+    return (node for node in tree.nodes if is_managed_import(node) and associated_input(bundle, node) is not None)
+
+
+def imports(obj: "MultiChannelObject"):
+    return tree_imports(obj.node_group)
 
 
 def dataset_imports(dataset):

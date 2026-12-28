@@ -58,22 +58,33 @@ def ensure_valid_reload_object(scene=None):
 
 
 def update_reload(self, context):
+    from ..ui.gui_to_data_model import reload_selection
+
     holder = ensure_valid_reload_object(self)
-    if holder is None or "_MiN_cache_option" not in holder:
+    if holder is None:
         return
-    option = holder["_MiN_cache_option"]
-    if option == "PATH":
-        self.MiN_cache_path = holder["_MiN_cache_path"]
+    try:
+        source, settings = reload_selection(holder)
+    except ValueError:
+        # Keep the target selected so the panel can explain the ambiguity.
+        return
+    if not source:
+        return
+    if source != self.MiN_input_file:
+        self.MiN_input_file = source
+    if settings is None:
+        return
+    option, root, resolution = settings
+    if option == "PATH" and root:
+        self.MiN_cache_path = root
     # Reassigning the enum would also reset the selected scale.
     if self.MiN_cache_option != option:
         self.MiN_cache_option = option
-    source = holder.get("_MiN_source")
-    if source and source != self.MiN_input_file:
-        self.MiN_input_file = source
-    scale = holder.get("_MiN_scale")
-    if (scale and self.MiN_array_options and scale != self.MiN_selected_array_option
-            and any(item[0] == scale for item in get_array_options(self, context))):
-        self.MiN_selected_array_option = scale
+    if self.MiN_array_options:
+        scale = "DYNAMIC" if resolution == "dynamic" else str(resolution)
+        if (scale != self.MiN_selected_array_option
+                and any(item[0] == scale for item in get_array_options(self, context))):
+            self.MiN_selected_array_option = scale
 
 
 def change_storage(scene, context):
