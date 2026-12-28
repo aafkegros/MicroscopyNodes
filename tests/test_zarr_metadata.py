@@ -223,7 +223,7 @@ def test_zarr_each_level_keeps_its_own_translation(tmp_path, version):
 @pytest.mark.parametrize("shift", [0.0, 0.25])
 def test_dynamic_origin_uses_pixel_centers(tmp_path, shift):
     from microscopynodes.blender_state.in_memory import ChannelStream
-    from microscopynodes.file_to_array import dataset_options
+    from microscopynodes.ui.file_selection import dataset_options
 
     levels = [
         level("0", (4, 17, 17), [1, .5, .5], translation=[10, 20, 30]),
@@ -286,7 +286,7 @@ def test_zarr_with_duplicate_axes_is_rejected(tmp_path):
 
 
 def test_windows_zarr_child_path():
-    from microscopynodes.file_to_array.sources import ZarrLoader, get_loader
+    from microscopynodes.io.readers import ZarrLoader, get_loader
 
     assert isinstance(get_loader(r"C:\images\scene.zarr\tiles\t1"), ZarrLoader)
 
@@ -325,7 +325,8 @@ def test_zarr_scene_group_points_to_its_images(tmp_path):
 
 @pytest.mark.parametrize("version", ["0.4", "0.5"])
 def test_remote_metadata_refetched_on_path_change(tmp_path, monkeypatch, version):
-    from microscopynodes.file_to_array import ZarrLoader, gui_adapter as gui
+    from microscopynodes.io.readers import ZarrLoader
+    from microscopynodes.ui import file_selection as gui
 
     uri = f"https://example.invalid/{version}.zarr"
     axes = [axis("t", "time", "second"), *CZYX_AXES]

@@ -10,7 +10,7 @@ from mathutils import Matrix
 from ..blender_objects.holder import Holder
 from ..nodes.geometry.builders import apply_volume_metadata
 from ..nodes.geometry.utilities._import_access import applied_settings, reference_level, scale_mode
-from ..file_to_array.options import read_source_options
+from ..io.metadata import read_source_options
 from ..handle_blender_structs.keyframe_handling import (
     REQUESTED_FRAME, dataset_frame_bounds, holder_frame_socket,
 )
@@ -19,7 +19,7 @@ from ..handle_blender_structs.units import unit_label_from_value
 from ..io.multiscale import (
     Level, ViewBudgetExceeded, plan_dynamic, plan_view,
 )
-from ..io.volume import NR_HIST_BINS, HISTOGRAM_SAMPLE_SIZE, normalize_volume, ram_import, volume_metadata
+from ..io.cache.volume import NR_HIST_BINS, HISTOGRAM_SAMPLE_SIZE, normalize_volume, ram_import, volume_metadata
 from ..ui.preferences import addon_preferences
 from . import streams
 from .ram_requests import GridRequest, collect

@@ -184,7 +184,7 @@ def test_label_export_and_ram_rejection(sources):
 
 
 def test_empty_label_frame_is_cached(sources, tmp_path):
-    from microscopynodes.io.labelmask import LabelmaskIO
+    from microscopynodes.io.cache.labelmask import LabelmaskIO
 
     data = np.zeros((2, 8, 8), dtype=bool)
     data[1, 2:6, 2:6] = True

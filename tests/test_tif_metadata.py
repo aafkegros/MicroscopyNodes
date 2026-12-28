@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import tifffile
 
-from microscopynodes.file_to_array.sources import TifLoader
+from microscopynodes.io.readers import TifLoader
 
 
 def test_tiff_reads_x_and_y_resolution_independently(tmp_path):

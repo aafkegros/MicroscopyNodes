@@ -129,7 +129,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         `iso_threshold` sets the normalized isovalue for enabled surfaces. Label masks require file storage.
         """
         from ..api.adapters import apply_visualization_settings
-        from ..file_to_array.options import from_file
+        from ..io.metadata import from_file
         from ..ui.preferences import addon_preferences
 
         model = from_file(path, addon_preferences(), resolution=resolution, cache_option=cache_option,
@@ -182,7 +182,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         For label masks choose file storage, e.g. `cache_option="TEMPORARY"`.
         """
         from ..api.adapters import apply_visualization_settings
-        from ..file_to_array.arrays import array_sources
+        from ..io.arrays import array_sources
 
         sources = array_sources(
             data, axes_order=axes_order, pixel_size=pixel_size, affine=affine, unit=unit,
@@ -214,7 +214,7 @@ class DatasetModel(_Dataset[ChannelModel]):
     ) -> "DatasetModel":
         """Map scale and translation in array order, skipping time and channel axes."""
         from ..api.adapters import spatial_affine
-        from ..file_to_array.arrays import array_axes
+        from ..io.arrays import array_axes
 
         axes = array_axes(data, axes_order, channel_axis)
         return cls.from_array(

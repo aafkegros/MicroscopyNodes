@@ -42,7 +42,7 @@ class SourceModel(BaseModel):
     def from_file(cls, path: FilePath, *, channel: int = 0, name: str | None = None,
                   resolution: int | None = None, axes_order: str | None = None) -> "SourceModel":
         """Select one channel and resolution from file metadata without loading a scene."""
-        from ..file_to_array.options import read_source_options, select_source
+        from ..io.metadata import read_source_options, select_source
         from ..ui.preferences import addon_preferences
 
         options = read_source_options(str(path), addon_preferences(), axes_order=axes_order)
@@ -63,7 +63,7 @@ class SourceModel(BaseModel):
         affine: Affine | None = None, unit: str | float = "µm",
     ) -> "SourceModel":
         """Select one array channel with XYZ calibration, keeping the data lazy."""
-        from ..file_to_array.arrays import array_sources
+        from ..io.arrays import array_sources
 
         sources = array_sources(data, axes_order=axes_order, pixel_size=pixel_size, affine=affine, unit=unit)
         if not 0 <= channel < len(sources):
@@ -169,7 +169,7 @@ class SourceModel(BaseModel):
     @property
     def _source_array(self):
         if self._source_array_cache is None:
-            from ..file_to_array.sources import open_source_array
+            from ..io.readers import open_source_array
 
             data = open_source_array(self.source, self.internal_path, axes_order=self.source_axes_order)
             self._source_chunk_bytes = int(np.prod(data.chunksize)) * data.dtype.itemsize

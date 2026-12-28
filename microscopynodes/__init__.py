@@ -38,7 +38,6 @@ typed node groups for geometry and material trees.
 """
 
 import bpy
-from . import file_to_array
 from . import ui
 
 
@@ -60,7 +59,6 @@ def __dir__() -> list[str]:
 # print('getting classes')
 all_classes = (
     ui.CLASSES +
-    file_to_array.CLASSES +
     ui.node_menus.CLASSES
 )
 
@@ -91,8 +89,7 @@ def register() -> None:
             pass
     props.register_scene_props()
     dependent_props.register_scene_props()
-    bpy.types.Scene.MiN_array_options = bpy.props.CollectionProperty(type=file_to_array.ArrayOption)
-    bpy.types.Scene.MiN_channelList = bpy.props.CollectionProperty(type=ui.channel_list.ChannelDescriptor)
+    ui.register_collections()
     ui.node_menus.register()
     prefs = addon_preferences(bpy.context)
     try: 
@@ -113,11 +110,7 @@ def unregister() -> None:
     from .blender_state.streams import stop_streams
     stop_streams()
     ui.node_menus.unregister()
-    for prop in ("MiN_array_options", "MiN_channelList"):
-        try:
-            delattr(bpy.types.Scene, prop)
-        except AttributeError:
-            pass
+    ui.unregister_collections()
     dependent_props.unregister_scene_props()
     props.unregister_scene_props()
     for op in all_classes:

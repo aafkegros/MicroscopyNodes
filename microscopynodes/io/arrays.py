@@ -10,6 +10,28 @@ from ..models import SourceModel
 from ..models.types import Affine, FilePath, Image, PixelSize
 
 
+def take_index(imgdata, indices, dim, axes_order):
+    if dim in axes_order:
+        return da.take(imgdata, indices=indices, axis=axes_order.index(dim))
+    return imgdata
+
+
+def len_axis(dim, axes_order, shape):
+    return shape[axes_order.index(dim)] if dim in axes_order else 1
+
+
+def to_xyz(arr, axes_order):
+    """Reorder a computed frame to XYZ, adding missing spatial axes."""
+    if "t" in axes_order:
+        arr = np.squeeze(arr, axis=axes_order.index("t"))
+        axes_order = axes_order.replace("t", "")
+    for dim in "xyz":
+        if dim not in axes_order:
+            arr = np.expand_dims(arr, axis=0)
+            axes_order = dim + axes_order
+    return np.moveaxis(arr, [axes_order.index(dim) for dim in "xyz"], [0, 1, 2]).copy()
+
+
 def array_axes(data: Image, axes_order: str | None, channel_axis: int | None = None) -> str:
     """Infer YX, ZYX or TCZYX, honoring an explicit channel position."""
     if not isinstance(data, (np.ndarray, da.Array)):

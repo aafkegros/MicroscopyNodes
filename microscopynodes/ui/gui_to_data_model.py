@@ -3,12 +3,12 @@ import numpy as np
 from nodebpy import TreeBuilder
 
 from ..models import ChannelModel
-from ..file_to_array import dataset_options, selected_dataset_model
-from ..file_to_array.arrayoptions import DYNAMIC, selected_index
-from ..file_to_array.options import file_model, select_channel
+from .file_selection import dataset_options, selected_dataset_model
+from .array_options import DYNAMIC, selected_index
+from ..io.metadata import file_model, select_channel
 from ..handle_blender_structs.dependent_props import ensure_valid_reload_object
-from ..io.artifacts import write_mask
-from ..io.generate import channel_cache_path
+from ..io.cache.artifacts import write_mask
+from ..io.cache.generate import channel_cache_path
 from ..nodes.geometry import ActiveGridPositions
 from ..nodes.geometry.utilities._import_access import applied_settings, is_bound
 from .preferences import addon_preferences

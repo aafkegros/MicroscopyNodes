@@ -3,11 +3,11 @@ from pathlib import Path
 import bpy
 from bpy.props import EnumProperty, IntProperty, PointerProperty, StringProperty
 
-from ..file_to_array import (
+from ..ui.array_options import get_array_options
+from ..ui.file_selection import (
     change_array_option,
     change_channel_ax,
     change_path,
-    get_array_options,
 )
 from ..ui.channel_list import set_channels
 from .min_keys import CACHE_OPTIONS
@@ -88,7 +88,7 @@ def update_reload(self, context):
 
 
 def change_storage(scene, context):
-    from ..file_to_array.arrayoptions import default_scale
+    from ..ui.array_options import default_scale
 
     if scene.MiN_array_options:
         scene.MiN_selected_array_option = default_scale(scene)

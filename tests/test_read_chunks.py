@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import zarr
 
-from microscopynodes.file_to_array.sources import get_loader
-from microscopynodes.file_to_array.sources.chunks import MAX_BLOCK_BYTES, TARGET_BLOCKS, read_chunks
+from microscopynodes.io.readers import get_loader
+from microscopynodes.io.readers.chunks import MAX_BLOCK_BYTES, TARGET_BLOCKS, read_chunks
 from microscopynodes.io.multiscale import Frustum, Level, plan_view
 from microscopynodes.io.reader_process import ReaderPool
 

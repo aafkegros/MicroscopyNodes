@@ -97,7 +97,7 @@ def _replacement_request(ds, node, source, settings: ImportSettings | None, *, r
 
 
 def _read_options(node, path=None):
-    from ..file_to_array.options import read_source_options
+    from ..io.metadata import read_source_options
     from ..ui.preferences import addon_preferences
 
     path = (node.file_path if path is None else path).strip()
@@ -112,7 +112,7 @@ def _read_options(node, path=None):
 
 def refresh_choices(node: MicroscopyVolumeNode):
     """Refresh menu metadata explicitly. A redraw must never open the source."""
-    from ..file_to_array.options import source_choices
+    from ..io.metadata import source_choices
 
     options = _read_options(node)
     choices = source_choices([level.sources[0] for level in options], options[0].sources)
@@ -126,7 +126,7 @@ def refresh_choices(node: MicroscopyVolumeNode):
 
 def _selected_source(node, ds, settings: ImportSettings, options):
     import numpy as np
-    from ..file_to_array.options import select_source
+    from ..io.metadata import select_source
 
     path, index = settings.path, settings.channel
     selected = 0 if settings.resolution == "dynamic" else settings.resolution

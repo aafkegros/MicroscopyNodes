@@ -2,7 +2,6 @@ import os
 os.environ["MIN_TEST"] = "1"
 import bpy
 
-from microscopynodes.file_to_array import *
 import microscopynodes
 from microscopynodes.blender_state import Dataset
 from microscopynodes.blender_state.import_pipeline import build_request, run_import

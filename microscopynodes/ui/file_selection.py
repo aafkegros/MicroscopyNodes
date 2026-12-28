@@ -1,9 +1,9 @@
 import bpy
 
-from .arrayoptions import DYNAMIC, default_scale, selected_array_option, selected_index
-from .options import calibrated_data, read_options
-from .sources.zarr import OmeZarrLoadError
-from .sources import Hdf5Loader, MrcLoader, Nd2Loader, get_loader
+from .array_options import DYNAMIC, default_scale, selected_array_option, selected_index
+from ..io.metadata import calibrated_data, read_options
+from ..io.readers.zarr import OmeZarrLoadError
+from ..io.readers import Hdf5Loader, MrcLoader, Nd2Loader, get_loader
 from ..handle_blender_structs.progress_handling import log
 from ..handle_blender_structs.units import unit_name
 
@@ -38,7 +38,7 @@ def dataset_options(path=None, axes_order=None, refresh=False, metadata=None):
     cache_key = (path, axes_order)
     if not refresh and cache_key in _ACTIVE_OPTIONS:
         return _ACTIVE_OPTIONS[cache_key]
-    from ..ui.preferences import addon_preferences
+    from .preferences import addon_preferences
     return read_options(path, addon_preferences(), axes_order=axes_order, metadata=metadata)
 
 

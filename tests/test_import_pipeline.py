@@ -196,7 +196,7 @@ def test_settings_only_offline(scene, monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("Settings-only reload attempted to access source data or files")
 
-    monkeypatch.setattr("microscopynodes.file_to_array.gui_adapter.dataset_options", unexpected)
+    monkeypatch.setattr("microscopynodes.ui.file_selection.dataset_options", unexpected)
     monkeypatch.setattr(pipeline, "generate_local_files", unexpected)
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
     channel = next(iter(Dataset.from_holder(scene.MiN_reload).volume.channels.values()))
@@ -206,7 +206,7 @@ def test_settings_only_offline(scene, monkeypatch):
 def test_modal_worker_only_exports_missing_channels(scene, monkeypatch):
     import json
     import sys
-    from microscopynodes.io.local_file_worker import main
+    from microscopynodes.io.cache.worker import main
     from microscopynodes.handle_blender_structs.progress_handling import set_progress_path
 
     # Cache only the volume. The second request also needs the label mesh.
@@ -229,7 +229,7 @@ def test_modal_worker_only_exports_missing_channels(scene, monkeypatch):
                 set_progress_path(None)
         return SimpleNamespace(poll=lambda: 0)
 
-    monkeypatch.setattr("microscopynodes.io.local_file_process.subprocess.Popen", launch)
+    monkeypatch.setattr("microscopynodes.io.cache.process.subprocess.Popen", launch)
     controller = pipeline.LocalFileProcess
     monkeypatch.setattr(pipeline, "LocalFileProcess", lambda model, **kw:
                         controller(model, "/fake/blender", kw["package_name"]))
@@ -298,7 +298,7 @@ def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypat
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
 def test_recipe_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
-    from microscopynodes.io import generate
+    from microscopynodes.io.cache import generate
 
     scene.MiN_cache_option = storage
     scene.MiN_selected_array_option = "0"
@@ -375,7 +375,7 @@ def test_recipe_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
 
 
 def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
-    from microscopynodes.io.generate import generate_local_files
+    from microscopynodes.io.cache.generate import generate_local_files
 
     scene.MiN_channelList[1].labelmask = False
     dataset = pipeline.run_import(ops.gui_request(bpy.context))
@@ -412,7 +412,7 @@ def test_duplicate_gui_names(scene):
 
 
 def test_data_products_shared_by_default_builders(scene, monkeypatch):
-    from microscopynodes.io.volume import VolumeIO
+    from microscopynodes.io.cache.volume import VolumeIO
 
     request = ops.gui_request(bpy.context)
     grid, labels = request.model.channels

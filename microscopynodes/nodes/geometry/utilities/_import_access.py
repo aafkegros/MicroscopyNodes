@@ -54,7 +54,7 @@ def _legacy_storage(node):
     # Legacy groups store a resolved directory. A holder default is only
     # evidence when it resolves to the same location as the actual socket.
     from pathlib import Path
-    from ....io.generate import channel_cache_path
+    from ....io.cache.generate import channel_cache_path
 
     root = node.inputs["cache_dir"].default_value
     if not root:

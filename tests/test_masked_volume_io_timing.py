@@ -7,7 +7,7 @@ import dask.array as da
 import numpy as np
 import pytest
 
-from microscopynodes.io.volume import VolumeIO
+from microscopynodes.io.cache.volume import VolumeIO
 
 
 def _procedural_data(shape, chunks):

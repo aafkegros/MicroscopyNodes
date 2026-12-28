@@ -150,7 +150,7 @@ def test_reopen_offline(sources, tmp_path, monkeypatch):
     sources[1].rename(tmp_path / "moved.tif")
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     holder = bpy.data.objects[name]
-    monkeypatch.setattr("microscopynodes.file_to_array.sources.open_source_array",
+    monkeypatch.setattr("microscopynodes.io.readers.open_source_array",
                         lambda *a, **k: pytest.fail("Reading source on attach"))
     restored = min.Dataset.from_holder(holder)
     assert restored.volume.sources["Signal"].path == str(sources[1])

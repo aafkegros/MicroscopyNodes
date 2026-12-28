@@ -160,7 +160,7 @@ def _storage(node, context, layout):
     elif node.cache_option == "WITH_PROJECT" and not bpy.data.filepath:
         layout.label(text="Save the project first", icon="INFO")
     else:
-        from ...io.generate import channel_cache_path
+        from ...io.cache.generate import channel_cache_path
         path = channel_cache_path(node.cache_option, "", node.file_path)
         if node.requested_settings == node.applied_settings:
             root = node.inputs["cache_dir"].default_value

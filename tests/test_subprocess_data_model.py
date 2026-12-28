@@ -8,10 +8,10 @@ import pytest
 from microscopynodes import SourceModel, ChannelVizModel
 from microscopynodes.importing.preparation import SourceImport, ImportBatch
 from microscopynodes.models.names import FORBIDDEN_CHANNEL_NAME_CHARACTERS, sanitize_channel_name
-from microscopynodes.io.artifacts import ChannelImportModel, write_mask
+from microscopynodes.io.cache.artifacts import ChannelImportModel, write_mask
 from microscopynodes.handle_blender_structs.progress_handling import set_progress_path
-from microscopynodes.io.local_file_process import LocalFileProcess
-from microscopynodes.io.local_file_worker import main as run_local_file_worker
+from microscopynodes.io.cache.process import LocalFileProcess
+from microscopynodes.io.cache.worker import main as run_local_file_worker
 
 
 @pytest.mark.parametrize(
@@ -173,7 +173,7 @@ def test_local_file_process_owns_command_protocol_and_cleanup(tmp_path, monkeypa
         return CompletedProcess()
 
     monkeypatch.setattr(
-        "microscopynodes.io.local_file_process.subprocess.Popen",
+        "microscopynodes.io.cache.process.subprocess.Popen",
         fake_popen,
     )
 

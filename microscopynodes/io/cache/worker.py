@@ -25,7 +25,7 @@ def main():
     arguments = worker_arguments()
     job_dir = Path(arguments.job_dir)
     preparation = importlib.import_module(f"{arguments.package}.importing.preparation")
-    generator = importlib.import_module(f"{arguments.package}.io.generate")
+    generator = importlib.import_module(f"{arguments.package}.io.cache.generate")
     progress = importlib.import_module(
         f"{arguments.package}.handle_blender_structs.progress_handling"
     )
@@ -34,7 +34,7 @@ def main():
     dataset = preparation.ImportBatch.model_validate_json(
         (job_dir / "request.json").read_text(encoding="utf-8")
     )
-    artifacts = importlib.import_module(f"{arguments.package}.io.artifacts")
+    artifacts = importlib.import_module(f"{arguments.package}.io.cache.artifacts")
     products = generator.generate_local_files(dataset)
     write_atomic(job_dir / "result.json", artifacts.file_results.dump_json(products).decode("utf-8"))
 

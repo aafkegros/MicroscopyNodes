@@ -80,7 +80,7 @@ def test_ram_import(monkeypatch, volume, surface):
         pytest.fail("In RAM should bypass local file generation")
 
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", no_export)
-    monkeypatch.setattr("microscopynodes.io.volume.VolumeIO.export_ch", no_export)
+    monkeypatch.setattr("microscopynodes.io.cache.volume.VolumeIO.export_ch", no_export)
     scene.MiN_cache_option = "IN_RAM"
     prefs.ram_view = "NONE"
     try:
@@ -515,7 +515,7 @@ def test_single_channel_zarr_without_channel_axis(tmp_path):
 
 
 def test_scale_menu_and_live_mode_switch():
-    from microscopynodes.file_to_array import get_array_options, selected_array_option
+    from microscopynodes.ui.array_options import get_array_options, selected_array_option
 
     scene = bpy.context.scene
     prefs = addon_preferences()
@@ -569,7 +569,8 @@ def test_scale_menu_and_live_mode_switch():
 
 def test_generated_scale_worker_matches_initial_read():
     import time
-    from microscopynodes.file_to_array import dataset_options, rescale_dataset
+    from microscopynodes.ui.file_selection import dataset_options
+    from microscopynodes.io.rescaling import rescale_dataset
     from microscopynodes.io.reader_process import ReaderProcess
 
     source = dataset_options(str(Path(__file__).parent / "test_data/5D_5cube.zarr"))[0]
@@ -679,7 +680,7 @@ def test_dynamic_pan_keeps_global_sample_alignment():
 
 
 def test_volume_normalization_waits_for_signal_and_keeps_signed_scale():
-    from microscopynodes.io.volume import normalize_volume
+    from microscopynodes.io.cache.volume import normalize_volume
 
     empty = np.array([0, np.inf, np.nan], dtype="f4")
     scale, metadata = normalize_volume(empty, None)
@@ -700,7 +701,7 @@ def test_volume_normalization_waits_for_signal_and_keeps_signed_scale():
 def test_sampled_histogram_keeps_rare_extrema_and_worker_refines():
     import time
     from microscopynodes.io.reader_process import ReaderProcess
-    from microscopynodes.io.volume import NR_HIST_BINS, normalize_volume, volume_histogram
+    from microscopynodes.io.cache.volume import NR_HIST_BINS, normalize_volume, volume_histogram
 
     values = np.ones(3 * NR_HIST_BINS, dtype="f4")
     values[1:3] = [-10, 7]

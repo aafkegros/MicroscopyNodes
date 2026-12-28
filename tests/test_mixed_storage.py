@@ -250,8 +250,8 @@ def test_open_and_inspect_without_reader_io(sources, tmp_path, monkeypatch):
         calls.append(args)
         raise AssertionError("Opening or inspecting the scene must not open the data")
 
-    monkeypatch.setattr("microscopynodes.file_to_array.gui_adapter.get_loader", unexpected)
-    monkeypatch.setattr("microscopynodes.file_to_array.sources.open_source_array", unexpected)
+    monkeypatch.setattr("microscopynodes.ui.file_selection.get_loader", unexpected)
+    monkeypatch.setattr("microscopynodes.io.readers.open_source_array", unexpected)
     monkeypatch.setattr("microscopynodes.blender_state.in_memory.read_source_options", unexpected)
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     restored = micn.Dataset.from_holder(bpy.data.objects[holder])

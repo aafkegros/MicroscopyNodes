@@ -8,7 +8,7 @@ import pytest
 import microscopynodes as min
 from microscopynodes.blender_state import streams
 from microscopynodes.handle_blender_structs.units import import_scale_for_extent
-from microscopynodes.io.generate import hash_path
+from microscopynodes.io.cache.generate import hash_path
 from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 from microscopynodes.ui.preferences import addon_preferences
 from .test_zarr_metadata import ZYX_AXES, level, write_multiscale

@@ -5,8 +5,8 @@ import h5py
 import numpy as np
 import pytest
 
-from microscopynodes.file_to_array import selected_dataset_model
-from microscopynodes.file_to_array.sources import get_loader, open_source_array
+from microscopynodes.ui.file_selection import selected_dataset_model
+from microscopynodes.io.readers import get_loader, open_source_array
 from microscopynodes.io.multiscale import Level
 
 
@@ -191,7 +191,7 @@ def test_ram_worker_reads_hdf5_pyramid(tmp_path, suffix):
 @pytest.mark.parametrize("shuffle", [False, True])
 @pytest.mark.parametrize("grouped", [False, True])
 def test_ims_lz4_partial_chunks_without_hdf5_plugin(tmp_path, monkeypatch, shuffle, grouped):
-    from microscopynodes.file_to_array.sources import chunks
+    from microscopynodes.io.readers import chunks
 
     if grouped:
         monkeypatch.setattr(chunks, "TARGET_BLOCKS", 1)
@@ -307,7 +307,7 @@ def test_experimental_metadata_error(tmp_path, suffix):
 
 @pytest.mark.parametrize("path", ["sample.tif", "sample.ome.tiff", "sample.ome.zarr/0", "unknown.xyz"])
 def test_stable_and_unknown_formats_keep_original_error(path):
-    from microscopynodes.file_to_array.gui_adapter import load_error_message
+    from microscopynodes.ui.file_selection import load_error_message
 
     assert load_error_message(path, ValueError("Invalid metadata")) == "Invalid metadata"
 

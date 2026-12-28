@@ -65,9 +65,9 @@ Keep the public recipe module at the package root so that both attribute access 
 
 ### Path-sensitive entry points
 
-- `io/reader_process.py` finds `reader_worker.py` beside itself. The worker starts under isolated Python, adds `io` and `file_to_array` to its search path and imports `multiscale` and `sources` directly. Move the worker bootstrap with its targets. Avoid a top-level `import io` for the new package because Python already provides `io`.
-- `io/local_file_process.py` locates `local_file_worker.py` by filename. The worker resolves `importing.preparation.ImportBatch`, `io.generate`, `io.artifacts` and `handle_blender_structs.progress_handling` under the supplied package prefix. `blender_state/import_pipeline.py` computes that prefix. Change the dynamic imports alongside each move.
-- `ui/preferences.py` derives the extension key from `__package__`. The package initializer registers file selection properties, UI classes and the custom volume node. Check unregister and re-register after any ownership change.
+- `io/reader_process.py` finds `reader_worker.py` beside itself. The worker starts under isolated Python, adds its `io/` directory to its search path and imports `multiscale` and `readers` directly. Move the worker bootstrap with its targets. Avoid a top-level `import io` for the new package because Python already provides `io`.
+- `io/cache/process.py` locates `worker.py` by filename. The worker resolves `importing.preparation.ImportBatch`, `io.cache.generate`, `io.cache.artifacts` and `handle_blender_structs.progress_handling` under the supplied package prefix. `blender_state/import_pipeline.py` computes that prefix. Change the dynamic imports alongside each move.
+- `ui/preferences.py` derives the extension key from `__package__`. The package initializer delegates the scene collections to `ui.register_collections()` after registering the UI classes and custom volume node. Check unregister and re-register after any ownership change.
 - `docs_reference.py` reads exported objects through Griffe and looks for `_import_access.py` beside import groups. `docs_fields.py` handles model fields. The typing contract checker currently opens source paths directly. Check these consumers whenever moving their inputs.
 
 ## 2. Models and shared types
@@ -78,11 +78,18 @@ Implemented. The [models package](../../microscopynodes/models/) owns the public
 
 Compared validation and serialization schemas for the five public Pydantic models and two preparation models before and after the move. Checked GUI and Python parity, settings-only updates, lazy calibration, import defaults, file-worker JSON, the extension prefix, public types and generated reference fields.
 
+## 3. Readers and cache
+
+Implemented. [Readers](../../microscopynodes/io/readers/) handle format detection and file access. `io/metadata.py`, `io/arrays.py` and `io/rescaling.py` handle source options, lazy arrays, frame indexing and rescaling. [Cache generation](../../microscopynodes/io/cache/) owns file products, volume and label export, and the background Blender worker. The standalone RAM worker stays in `io/` until pass 4.
+
+`ui/file_selection.py` owns file callbacks and `ui/array_options.py` owns the array selector and its property group. `ui/__init__.py` registers both scene collections in their original order. Removed `file_to_array/` and `handle_blender_structs/array_handling.py`.
+
+Checked metadata, GUI selection and reload, Python parity, cache paths and exports, cancellation, both worker entry points, public signatures and namespace listings. Verified a JSON cache job and two registration cycles under Blender's extension prefix.
+
 ## Remaining passes
 
 | Pass | Scope | Targeted verification |
 | --- | --- | --- |
-| 3. Readers and cache | Consolidate loaders, metadata and array helpers in `io/`. Move file products and generation into `io/cache/`. Move file selection callbacks and property registration to `ui/` in lockstep. | Reader metadata, cache paths, label and volume export, worker startup, GUI file selection |
 | 4. Streaming | Move requests, reader process, planning, packing and lifecycle into `streaming/`. Keep projection sharing, reader reuse and packing behavior. Split large files only after the move works. | Request collection, budget sharing, saved samples, offline reopen and explicit restart |
 | 5. Objects and materials | Move live wrappers and source lookup to `objects/`, shader branches and edits to `materials/`, and shared Blender operations to `blender/`. | Live mappings, replaced channels, modifier animation, mixed geometry and branch edits |
 | 6. Importing and GUI | Move job execution, node updates, recipe construction and reload associations to `importing/`. Finish distributing scene properties, callbacks, progress and operators. Retire the old helper directory when empty. | GUI and Python parity, settings-only reload, cancellation, independent graphs and registration |

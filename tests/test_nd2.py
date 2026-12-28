@@ -5,7 +5,7 @@ import nd2
 import numpy as np
 import pytest
 
-from microscopynodes.file_to_array.sources import Nd2Loader, get_loader, open_source_array
+from microscopynodes.io.readers import Nd2Loader, get_loader, open_source_array
 
 
 class Reader:

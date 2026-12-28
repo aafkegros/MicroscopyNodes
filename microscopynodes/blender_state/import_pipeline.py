@@ -16,11 +16,11 @@ import bpy
 from ..blender_objects import recipes
 from ..importing.preparation import ImportBatch, SourceImport
 from ..models import ChannelVizModel, DatasetModel, SourceModel
-from ..io.artifacts import file_revision
+from ..io.cache.artifacts import file_revision
 from ..handle_blender_structs.dependent_props import valid_reload_object
-from ..io import generate
-from ..io.generate import channel_cache_path, generate_local_files
-from ..io.local_file_process import LocalFileProcess
+from ..io.cache import generate
+from ..io.cache.generate import channel_cache_path, generate_local_files
+from ..io.cache.process import LocalFileProcess
 from ..nodes.geometry.utilities._import_access import is_bound
 from .dataset import Dataset
 from .scene import set_background_color, set_render_settings

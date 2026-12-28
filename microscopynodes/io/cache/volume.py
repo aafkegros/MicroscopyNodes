@@ -7,8 +7,8 @@ import dask
 
 from .artifacts import ChannelImportModel, file_revision
 from .base import DataIO
-from ..handle_blender_structs.array_handling import len_axis, to_xyz
-from ..handle_blender_structs.progress_handling import log
+from ..arrays import len_axis, to_xyz
+from ...handle_blender_structs.progress_handling import log
 
 
 NR_HIST_BINS = 2**16

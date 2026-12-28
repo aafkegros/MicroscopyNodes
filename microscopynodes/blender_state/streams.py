@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from ..file_to_array.gui_adapter import load_error_message
+from ..ui.file_selection import load_error_message
 from ..handle_blender_structs.progress_handling import source_lines
 from ..io.reader_process import ReaderPool
 from ..ui.preferences import addon_preferences

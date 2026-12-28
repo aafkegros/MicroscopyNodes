@@ -1,7 +1,7 @@
 import bpy
 
-from .options import default_resolution
-from .rescaling import source_size_bytes
+from ..io.metadata import default_resolution
+from ..io.rescaling import source_size_bytes
 
 
 class ArrayOption(bpy.types.PropertyGroup):

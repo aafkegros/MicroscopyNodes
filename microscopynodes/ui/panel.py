@@ -2,8 +2,8 @@ import textwrap
 
 import bpy
 from ..handle_blender_structs.dependent_props import valid_reload_object
-from ..file_to_array import selected_array_option
-from ..file_to_array.gui_adapter import EXPERIMENTAL_NOTICE, ISSUE_URL
+from .array_options import selected_array_option
+from .file_selection import EXPERIMENTAL_NOTICE, ISSUE_URL
 from .gui_to_data_model import MIXED_SETTINGS, get_cache_dir, reload_selection
 from .preferences import addon_preferences
 

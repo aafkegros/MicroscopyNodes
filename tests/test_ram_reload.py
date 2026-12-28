@@ -231,7 +231,7 @@ def test_visible_reload_only_for_file_cache(reload_scene, monkeypatch):
 
 
 def test_storage_follows_reload_holder(reload_scene, tmp_path):
-    from microscopynodes.file_to_array import rescale_dataset
+    from microscopynodes.io.rescaling import rescale_dataset
     from microscopynodes import DatasetModel
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
@@ -315,7 +315,7 @@ def test_reselect_holder_fills_source_and_static_scale(reload_scene, tmp_path):
 
 
 def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
-    from microscopynodes.io.generate import generate_local_files
+    from microscopynodes.io.cache.generate import generate_local_files
     from microscopynodes.ui.gui_to_data_model import parse_blender_ui
 
     scene, _ = reload_scene
@@ -326,7 +326,7 @@ def test_complete_file_cache_skips_export(reload_scene, monkeypatch):
         pytest.fail("A complete cache should not launch an export or scan intensities")
 
     monkeypatch.setattr("microscopynodes.blender_state.import_pipeline.LocalFileProcess", unexpected)
-    monkeypatch.setattr("microscopynodes.io.volume.VolumeIO.get_data_range", unexpected)
+    monkeypatch.setattr("microscopynodes.io.cache.volume.VolumeIO.get_data_range", unexpected)
     assert bpy.ops.microscopynodes.load() == {"FINISHED"}
     from microscopynodes.blender_state.import_pipeline import build_request
     model = build_request(parse_blender_ui()).model

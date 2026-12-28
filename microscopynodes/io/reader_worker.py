@@ -59,13 +59,12 @@ def _block_keys(source, path, axes, array, registration):
 
 def main():
     # Use Blender's bundled interpreter and installed wheels without importing bpy.
-    root = Path(__file__).resolve().parents[1]
-    sys.path.extend([*sys.argv[1:], str(root / "io"), str(root / "file_to_array")])
+    sys.path.extend([*sys.argv[1:], str(Path(__file__).resolve().parent)])
     output = sys.stdout.buffer
     sys.stdout = sys.stderr
     import numpy as np
     from multiscale import BlockCache, Level, Plan, read_plans
-    from sources import open_source_array
+    from readers import open_source_array
 
     # Keep graphs only as long as their registration. Cache entries hold
     # immutable storage keys and decoded native blocks, never open readers.

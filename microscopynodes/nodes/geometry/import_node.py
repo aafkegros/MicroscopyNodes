@@ -87,7 +87,7 @@ class MicroscopyVolumeNode(bpy.types.GeometryNodeCustomGroup):
 
     def bound(self, source):
         """Reflect only committed data. No reader or source model is stored on the node."""
-        from ...file_to_array.options import source_choices
+        from ...io.metadata import source_choices
 
         data = source.data
         self["_MiN_location"] = source.cache_option

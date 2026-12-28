@@ -4,7 +4,7 @@ from pathlib import Path
 from ..models import DatasetModel
 from ..models.source import apply_pixel_sizes
 from .rescaling import with_default_rescalings
-from .sources import get_loader
+from .readers import get_loader
 
 
 def read_source_options(path, preferences, *, axes_order=None, metadata=None):

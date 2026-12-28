@@ -77,20 +77,20 @@ def test_preferences_fall_back_for_restricted_context(monkeypatch):
 def test_categorical_colormap_survives_resolution_switch(monkeypatch):
     import bpy
     from cmap import Colormap
-    from microscopynodes.file_to_array import gui_adapter
-    from microscopynodes.file_to_array.rescaling import rescale_dataset
+    from microscopynodes.ui import file_selection
+    from microscopynodes.io.rescaling import rescale_dataset
 
     scene = bpy.context.scene
     dataset = DatasetModel(channels=[_channel(0)])
     dataset.apply_viz_defaults([ChannelVizModel(ix=0, cmap=Colormap("tableau:tab10"))])
     scaled = rescale_dataset(dataset, (2, 2, 2), 1)
-    gui_adapter._fill_channel_list(dataset, scene)
+    file_selection._fill_channel_list(dataset, scene)
     scene.MiN_enable_ui = True
 
-    monkeypatch.setattr(gui_adapter, "selected_array_option", lambda: None)
+    monkeypatch.setattr(file_selection, "selected_array_option", lambda: None)
     for option, spacing in ((scaled, 2), (dataset, 1)):
-        monkeypatch.setattr(gui_adapter, "selected_dataset_model", lambda: option)
-        gui_adapter.change_array_option(scene, bpy.context)
+        monkeypatch.setattr(file_selection, "selected_dataset_model", lambda: option)
+        file_selection.change_array_option(scene, bpy.context)
         assert (scene.MiN_x_size, scene.MiN_y_size, scene.MiN_z_size) == (spacing,) * 3
         assert scene.MiN_channelList[0].cmap == "TAB10"
         assert option.channels[0].viz.cmap.interpolation == "nearest"

@@ -48,7 +48,7 @@ def test_extension_imports_are_relocatable():
 
 def test_configuration_models_are_independent_of_preparation():
     # GUI defaults still come from preferences in the file factories.
-    forbidden = {"bpy", "nodebpy", "databpy", ".importing", ".blender_state", ".blender_objects", ".nodes", ".io.artifacts"}
+    forbidden = {"bpy", "nodebpy", "databpy", ".importing", ".blender_state", ".blender_objects", ".nodes", ".io.cache"}
     assert not [
         (src, dst) for src, dst in imports()
         if src == "models" or src.startswith("models.")
@@ -58,8 +58,8 @@ def test_configuration_models_are_independent_of_preparation():
 
 def test_data_modules_do_not_import_blender_or_the_gui():
     modules = {
-        "file_to_array.arrays", "file_to_array.options", "file_to_array.rescaling", "file_to_array.sources",
-        "io.artifacts", "io.multiscale", "io.reader_worker", "io.reader_process",
+        "io.arrays", "io.metadata", "io.rescaling", "io.readers",
+        "io.cache.artifacts", "io.multiscale", "io.reader_worker", "io.reader_process",
     }
     forbidden = {"bpy", "bmesh", "nodebpy", "databpy", ".ui", ".nodes", ".blender_state", ".blender_objects"}
     edges = list(imports())
@@ -67,7 +67,7 @@ def test_data_modules_do_not_import_blender_or_the_gui():
     assert modules <= {src for src, _ in edges}
     assert not [
         (src, dst) for src, dst in edges
-        if src in modules or src.startswith("file_to_array.sources.")
+        if src in modules or src.startswith("io.readers.")
         if any(dst == name or dst.startswith(name + ".") for name in forbidden)
     ]
 

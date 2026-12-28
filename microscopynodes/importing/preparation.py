@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-from ..io.artifacts import ChannelImportModel, Products
+from ..io.cache.artifacts import ChannelImportModel, Products
 from ..models.dataset import _Dataset
 from ..models.source import SourceModel
 from ..models.types import CacheOption

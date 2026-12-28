@@ -28,7 +28,7 @@ class LocalFileProcess:
                 encoding="utf-8",
             )
             self.log_handle = (self.job_dir / "worker.log").open("w", encoding="utf-8")
-            worker_path = Path(__file__).with_name("local_file_worker.py")
+            worker_path = Path(__file__).with_name("worker.py")
             self.process = subprocess.Popen(
                 [
                     blender_binary,

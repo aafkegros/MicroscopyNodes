@@ -37,7 +37,7 @@ def source_model(
     if level not in (None, 0):
         raise TypeError("An array has only resolution 0")
     if scale is not None or translate is not None:
-        from ..file_to_array.arrays import array_axes
+        from ..io.arrays import array_axes
 
         if pixel_size is not None or affine is not None:
             raise ValueError("Use scale and translate separately from pixel_size or affine")

@@ -2,7 +2,8 @@ import numpy as np
 import tifffile
 import bpy
 
-from microscopynodes.file_to_array import TifLoader, gui_adapter
+from microscopynodes.io.readers import TifLoader
+from microscopynodes.ui import file_selection
 
 
 def test_invalid_source_axes_can_be_corrected_in_scene(tmp_path, monkeypatch):
@@ -27,10 +28,10 @@ def test_invalid_source_axes_can_be_corrected_in_scene(tmp_path, monkeypatch):
     scene.MiN_axes_order = "zyx"
     assert scene.MiN_enable_ui
     assert len(scene.MiN_array_options) > 0
-    assert gui_adapter.selected_dataset_model().channels[0].data.axes_order == "zyx"
+    assert file_selection.selected_dataset_model().channels[0].data.axes_order == "zyx"
 
     scene.MiN_axes_order = "zyy"
     assert not scene.MiN_enable_ui
     scene.MiN_axes_order = "xyz"
     assert scene.MiN_enable_ui
-    assert gui_adapter.selected_dataset_model().channels[0].data.axes_order == "xyz"
+    assert file_selection.selected_dataset_model().channels[0].data.axes_order == "xyz"

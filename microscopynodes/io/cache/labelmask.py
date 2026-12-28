@@ -3,8 +3,8 @@ import numpy as np
 from pathlib import Path
 
 from .base import DataIO
-from ..handle_blender_structs.array_handling import len_axis, take_index, to_xyz
-from ..handle_blender_structs.progress_handling import log
+from ..arrays import len_axis, take_index, to_xyz
+from ...handle_blender_structs.progress_handling import log
 
 
 def labelmask_ids_array(arr):
