@@ -372,7 +372,8 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
         translate=(-4, -2, -1),
     ).channels[0]
     with pytest.raises(ValueError, match="units"):
-        ds.import_channel(micn.SourceModel.from_array(np.ones((5, 6)), unit="nm", name="Other"))
+        with ds.volume() as volume:
+            micn.recipes.volume(volume, np.ones((5, 6)), unit="nm", name="Other")
     attached = micn.Dataset.from_holder(holder)
     if scripted:
         with attached.multichannel("Processed data") as volume:
@@ -380,7 +381,8 @@ def test_incremental_array_bounds_and_timing(sources, scripted):
         added = ds.objects["Processed data"].sources["Processed"]
         assert not volume.channels
     else:
-        added = attached.import_channel(extra)
+        with attached.volume() as volume:
+            added = micn.recipes.volume(volume, extra.source).import_node
     bpy.context.view_layer.update()
     assert added.channel_index == 0 and added.node["_MiN_source_id"] == "ch_id1"
     np.testing.assert_allclose(added.affine, extra.source.affine)

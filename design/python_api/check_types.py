@@ -66,8 +66,11 @@ if TYPE_CHECKING:
     assert_type(model.channels[0], micn.ChannelModel)
     assert_type(model.sources["DNA"], micn.SourceModel)
     viz = micn.ChannelVizModel()
-    assert_type(ds.import_channel(model.sources["DNA"], viz=viz), mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes)
     with ds.volume() as volume:
+        assert_type(micn.recipes.volume(volume, model.sources["DNA"]), micn.VolumeChannel)
+        assert_type(micn.recipes.surface(volume, "signal.tif", iso_threshold=.4), micn.MeshChannel)
+        assert_type(micn.recipes.labelmask(volume, np.ones((3, 4, 5))), micn.MeshChannel)
+        assert_type(volume.import_mesh("labels.tif"), mg.ImportMicroscopyMeshes)
         volume.import_grid(model.sources["DNA"])
         volume.import_grid(model.channels[0])  # type: ignore[call-overload]
     assert_type(viz.volume_shader, micn.VolumeShader)
@@ -87,7 +90,6 @@ if TYPE_CHECKING:
     assert_type(source.path, str)
     assert_type(source.affine, np.ndarray)
     assert_type(source.i.affine_xt, FloatSocket)
-    assert_type(ds.import_channels([micn.SourceModel.from_file("example.zarr")]), list[mg.ImportMicroscopyVolume | mg.ImportMicroscopyMeshes])
     assert_type(ds.volume.bundle_socket, BundleSocket)
     output = ds.volume.channels["DNA"]
     assert_type(output, micn.VolumeChannel | micn.MeshChannel)

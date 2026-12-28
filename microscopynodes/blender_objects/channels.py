@@ -135,16 +135,19 @@ class _Channel:
         for node in self._owner._import_nodes():
             if associated_input(bundle, node) == socket:
                 return node
-        # Without an association, follow only direct links and reroutes.
+        # Without an association, follow direct links, reroutes and the recipe mesher.
         seen = set()
         while socket.is_linked:
             node = socket.links[0].from_node
-            if node.type != "REROUTE":
-                return node if node in self._owner._import_nodes() else None
             if node in seen:
                 break
             seen.add(node)
-            socket = node.inputs[0]
+            if node.type == "REROUTE":
+                socket = node.inputs[0]
+            elif node.bl_idname == "GeometryNodeGridToMesh" and node.name.startswith("GRID_TO_MESH_"):
+                socket = node.inputs["Grid"]
+            else:
+                return node if node in self._owner._import_nodes() else None
         return None
 
     @property

@@ -185,15 +185,20 @@ def test_separate_source_and_channel_names_and_palette(sources):
     ds = micn.Dataset()
     raw = micn.SourceModel.from_file(sources[0], name="Raw")
     viz = micn.ChannelVizModel(name="DNA", surface=True, emission=False)
-    added = ds.import_channel(raw, viz=viz)
+    with ds.volume() as volume:
+        added = micn.recipes.volume(volume, raw, name="DNA", shader=viz.volume_shader).import_node
+    with ds.surface() as surface:
+        micn.recipes.surface(surface, raw, name="DNA", shader=viz.mesh_shader)
     assert added.node == ds.volume.sources["Raw"].node
     assert ds.surface.channels["DNA"].import_node.path == ds.volume.channels["DNA"].import_node.path == added.path
     assert not ds.volume.channels["DNA"].shader.emission
-    reader, = streams.stream_for_holder(ds.holder.object).channels
+    reader, other = streams.stream_for_holder(ds.holder.object).channels
+    assert reader is not other
     assert not hasattr(reader.channel, "viz")
     assert set(reader.channel.products) == {"grid"}
     assert ds.surface.sources["Raw"].node != added.node
-    ds.import_channel(micn.SourceModel.from_file(sources[1], name="Signal"), viz=micn.ChannelVizModel(opacity=.4))
+    with ds.volume() as volume:
+        micn.recipes.volume(volume, sources[1], name="Signal", shader=micn.VolumeShader(opacity=.4))
     assert ds.volume.channels["Signal"].shader.opacity == pytest.approx(.4)
     for i, channel in enumerate(ds.volume.channels.values()):
         np.testing.assert_allclose(channel.shader.colormap.lut(2), micn.ChannelVizModel(ix=i).cmap.lut(2), atol=1e-5)

@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import cached_property
 
@@ -16,7 +16,7 @@ from ..blender_objects.multichannel import MultiChannelObject, local_name, modif
 from ..blender_objects.axes import Axes
 from ..blender_objects.slice_cube import SliceCubeObject
 from ..data_model import (
-    Affine, CacheOption, ChannelModel, ChannelVizModel, ColormapLike, Contrast, DatasetModel,
+    Affine, CacheOption, ChannelModel, ColormapLike, Contrast, DatasetModel,
     FilePath, Image, PixelSize, Resolution, SourceModel,
 )
 from ..handle_blender_structs.keyframe_handling import dataset_frame_bounds
@@ -25,7 +25,7 @@ from ..handle_blender_structs.node_handling import get_min_gn
 from ..nodes.geometry import affine, builders as geometry
 from ..nodes.geometry.utilities._import_access import is_bound, is_ram
 from .scene import Scene
-from .sources import Import, ImportGroup, is_stream_input, source_id, wrap_import
+from .sources import ImportGroup, is_stream_input, source_id
 
 
 class _Objects(Mapping[str, MultiChannelObject]):
@@ -272,9 +272,6 @@ class Dataset:
     def _bound_imports(self, key: str) -> Iterator[ImportGroup]:
         return (n for n in self._imports() if source_id(n) == key and is_bound(n))
 
-    def _source_names(self) -> set[str]:
-        return {node.label for node in self._imports() if is_bound(node)}
-
     def _objects_by_name(self) -> dict[str, bpy.types.Object]:
         children: dict[str, bpy.types.Object] = {}
         for child in self.holder.object.children:
@@ -372,36 +369,6 @@ class Dataset:
         request = build_request(model, holder=self.holder.object,
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self)
-
-    def import_channel(self, channel: SourceModel | ChannelModel, *, viz: ChannelVizModel | None = None) -> Import:
-        """Import one source using the default representation builders.
-
-        Pass a `SourceModel` with optional `viz` or a complete `ChannelModel`.
-        Returns the first enabled import node in volume, surface, label mask order.
-        Use `MultiChannelObject.add_channel` to connect an existing grid or mesh instead.
-        """
-        if viz is not None:
-            if isinstance(channel, ChannelModel):
-                raise TypeError("Pass viz with a SourceModel or configure the ChannelModel directly")
-            channel = ChannelModel(source=channel, viz=viz)
-        return self.import_channels([channel])[0]
-
-    def import_channels(self, channels: Iterable[SourceModel | ChannelModel]) -> list[Import]:
-        """Import a batch of sources with the dataset's storage and default representations.
-
-        Returns one import node per input in order, selecting the first enabled
-        representation in volume, surface, label mask order. Existing graphs are retained.
-        """
-        from .import_pipeline import build_channels_request, run_import
-
-        request = build_channels_request(self, channels)
-        run_import(request, dataset=self)
-        # Return the first enabled recipe's actual node for each request in input order.
-        result = []
-        for item, viz in zip(request.model.channels, request.visualization, strict=True):
-            obj = self.volume if viz.volume else self.surface if viz.surface else self.labelmask
-            result.append(wrap_import(obj._import_node(item)))
-        return result
 
     def _apply_batch(self, request, stream):
         """Create or update this dataset's Blender objects and their node links.

@@ -67,6 +67,12 @@ def on_files(files, config):
         index.append(" · ".join(links))
         nav.append({title: class_pages or page(f"api/{title.lower()}.md", "\n\n".join([f"# {title}", *directives]))})
 
+    recipes = package["recipes"]
+    directives = [f"::: {recipes.path}.{name}" for name in sorted(recipes.exports)]
+    path = page("api/recipes.md", "\n\n".join([f"# {recipes.path}", *directives]))
+    nav.append({recipes.path: path})
+    index.append(f"## [{recipes.path}]({path})")
+
     nodes = package["nodes"]
     nav.append({nodes.path: "node_reference.md"})
     node_index = [f"# {nodes.path}"]

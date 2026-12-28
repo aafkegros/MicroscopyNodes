@@ -68,19 +68,17 @@ Each object exposes typed import nodes in `obj.sources`. The current node label 
 
 ```python
 attached = micn.Dataset.from_holder(ds.holder.object)
-attached.import_channels([
-    micn.SourceModel.from_file("signal.tif", name="Signal"),
-    micn.SourceModel.from_file("reference.tif", name="Reference"),
-])
-print(ds.volume.sources["Signal"].channel_index)
+with attached.multichannel("Overlay") as obj:
+    signal = micn.recipes.volume(obj, "signal.tif", name="Signal")
+    reference = micn.recipes.surface(obj, "reference.tif", name="Reference")
+print(signal.import_node.channel_index)
 ```
 
-`ds.import_channel(source)` is the single-source form. Both return typed import nodes for the first enabled recipe, individually or as a list in input order. Appends use the holder’s storage, units, bounds and timing. Existing file imports can stay offline. RAM appends recover readable bindings from Blender and retain saved samples for offline sources.
-
+Each recipe returns a live channel. The edit prepares all imports together on exit and applies data-dependent defaults. Imports inherit storage from the holder unless overridden. Label masks need file storage and use temporary files on a RAM holder. Existing file imports can stay offline. RAM appends recover readable bindings from Blender and retain saved samples for offline sources.
 
 ### Sources and default channels
 
-Use `SourceModel.from_file` or `SourceModel.from_array` for explicit configuration. On the returned model, `.data` is a lazy array, `.ix` selects the original channel and `.affine` maps voxels into physical space. A `ChannelModel` pairs a source with a `ChannelVizModel` for default construction. Supplying a bare source creates a default recipe. For a single append, `ds.import_channel(source, viz=micn.ChannelVizModel(surface=True))` also works.
+Use `SourceModel.from_file` or `SourceModel.from_array` for explicit configuration. On the returned model, `.data` is a lazy array, `.ix` selects the original channel and `.affine` maps voxels into physical space. A `ChannelModel` pairs a source with a `ChannelVizModel` for default construction. Pass a configured source directly to a recipe, for example `micn.recipes.surface(obj, source, shader=viz.mesh_shader)`.
 
 `model.sources` is a read-only mapping over the current `model.channels`. It reads each recipe’s `.source` by name, disambiguating duplicate keys with `_001`, `_002` and so on. Editing a source affects the next load. Changing a visualization label leaves the source key alone. The live `ds.volume.sources` mapping reads Blender instead.
 
@@ -125,7 +123,7 @@ with ds.volume() as volume:
 ds.volume.channels["Outside"].visible = False
 ```
 
-The editor creates its representation on entry. On successful exit it prepares the new grids together and places the holder and helpers. For another output in this tree, reuse `ds.volume.sources["Signal"].o.grid`. Each new call to `import_grid()` creates a separate input, even for the same file or model. To read metadata for a multichannel file once, use `model = micn.DatasetModel.from_file(path)` and pass individual sources such as `model.sources["Signal"]` to `import_grid`. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
+The editor creates its representation on entry. On successful exit it prepares the new grids and label meshes together and places the holder and helpers. For another output in this tree, reuse `ds.volume.sources["Signal"].o.grid`. Each new call to `import_grid()` creates a separate input, even for the same file or model. To read metadata for a multichannel file once, use `model = micn.DatasetModel.from_file(path)` and pass individual sources such as `model.sources["Signal"]` to `import_grid`. See [two independent files](examples/file_graph.py) for the empty-dataset form. The file inputs must use matching physical units.
 
 **Two independent controls** govern what is drawn and what is read.
 
@@ -199,6 +197,7 @@ ds = micn.load(model)  # Nucleus now has both volume and surface outputs.
 | [Quick start](examples/quickstart.py) | Defaults for files, images and integer labels |
 | [Calibration](examples/calibrated.py) | The same model expressed with native XYZ and adapter ZYX inputs |
 | [Scene and sampling](examples/scales.py) | Physical pixel size, scene units, streaming and file export |
+| [Channel recipes](examples/channel_recipes.py) | A volume, isosurface and label mask in one object |
 | [Named objects](examples/named_objects.py) | Two independent volumes and a mesh reading a processed grid |
 | [Independent sources](examples/multiple_sources.py) | Begin with an empty dataset and import a different source inside an edit |
 | [Masking](examples/masking.py) | Two source imports and two independently styled derived channels |

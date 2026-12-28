@@ -52,28 +52,69 @@ def configure_material(material, kind):
         material.blend_method = "BLEND"
 
 
-def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_mode):
-    """Build the default path only when an import is first added to this tree."""
-    labels = obj.local_name == "labelmask"
-    node = obj._create_import(ch, mesh=labels)
-    socket = geometry.slice_anchor(node, ch.identifier, enabled=geometry_mode)
-    entry: MeshChannel | VolumeChannel
-    if labels:
-        defaults = BranchDefaults(ch.identifier, ch.slot, label_count=metadata["max"])
-        entry = obj._add_channel(viz.name, socket, viz.mesh_shader, defaults)
-    elif obj.local_name == "surface":
-        threshold = metadata["threshold"] if viz.iso_threshold is None else viz.iso_threshold
-        mesher = geometry.grid_to_mesh(FloatSocketGrid(socket), identifier=ch.identifier, threshold=threshold)
-        entry = obj._add_channel(viz.name, mesher.o.mesh.socket, viz.mesh_shader,
-                                 BranchDefaults(ch.identifier, ch.slot))
-        entry.expose_input("Threshold", mesher.i.threshold, min_value=0., max_value=1.001)
+def build_channel(obj, node, socket, kind, name, shader, *, slot, threshold=None, metadata=None):
+    """Wire one recipe. Only the dataset loader supplies a slice anchor and prepared metadata."""
+    identifier = source_id(node)
+    if kind == "volume":
+        info = metadata or {}
+        defaults = BranchDefaults(identifier, slot, low=info.get("threshold", 0.),
+                                  high=info.get("threshold_upper", 1.),
+                                  histogram=info.get("histogram") if metadata is not None else [0])
+    elif kind == "surface":
+        if threshold is None:
+            threshold = metadata["threshold"] if metadata else .5
+        mesher = geometry.grid_to_mesh(FloatSocketGrid(socket), identifier=identifier, threshold=threshold)
+        socket = mesher.o.mesh.socket
+        defaults = BranchDefaults(identifier, slot)
     else:
-        defaults = BranchDefaults(ch.identifier, ch.slot, low=metadata.get("threshold", 0.),
-                                   high=metadata.get("threshold_upper", 1.), histogram=metadata.get("histogram"))
-        entry = obj._add_channel(viz.name, socket, viz.volume_shader, defaults)
+        defaults = BranchDefaults(identifier, slot, label_count=metadata["max"] if metadata else 1)
+    entry = obj._add_channel(name, socket, shader, defaults)
+    if kind == "surface":
+        entry.expose_input("Threshold", mesher.i.threshold, min_value=0., max_value=1.001)
     entry.expose_input("Include", node.inputs["Include"])
+    return entry
+
+
+def add_default_channel(obj: "MultiChannelObject", ch, viz, metadata, geometry_mode):
+    """Associate loader-created channels with the dataset reload machinery."""
+    kind = obj.local_name
+    node = obj._create_import(ch, mesh=kind == "labelmask")
+    socket = geometry.slice_anchor(node, ch.identifier, enabled=geometry_mode)
+    shader = viz.volume_shader if kind == "volume" else viz.mesh_shader
+    entry = build_channel(obj, node, socket, kind, viz.name, shader, slot=ch.slot,
+                          threshold=viz.iso_threshold, metadata=metadata)
     node["_MiN_bundle_socket"] = entry._input.identifier
     return node
+
+
+def initialize_channel(entry, node, kind, shader, threshold, item):
+    """Fill only metadata-dependent defaults still untouched when the edit closes."""
+    try:
+        if entry._raw_import != node:
+            return
+    except ReferenceError:
+        return  # The script removed this channel before the edit closed.
+    if kind == "surface":
+        control = entry.inputs.get("Threshold")
+        if threshold is None and control is not None and control.value == .5:
+            control.value = item.products["grid"].metadata.get("threshold", .5)
+        return
+    if not entry._branch:
+        return
+    branch = entry.shader
+    if kind == "labelmask":
+        count = branch._node("remap_oid").inputs["# Objects"]
+        if count.default_value == 1:
+            count.default_value = item.products["label_mesh"].metadata["max"]
+        return
+    info = item.products["grid"].metadata
+    if "histogram" in info:
+        update_histogram(branch.node_tree, item.identifier, info["histogram"])
+    low = info.get("threshold", 0.)
+    if shader.contrast_limits is None and branch.contrast_limits == (0., 1.):
+        branch.contrast_limits = (low, min(info.get("threshold_upper", 1.), 1.))
+    if shader.alpha_limits is None and branch.alpha_limits == (0., 1.):
+        branch.alpha_limits = (low, 1.)
 
 
 def update_default_channel(obj: "MultiChannelObject", entry, ch, viz):
@@ -106,7 +147,7 @@ def update_default_channel(obj: "MultiChannelObject", entry, ch, viz):
 def refresh_histogram(volume: "MultiChannelObject", ch, nodes):
     """A deferred RAM result may arrive after the volume channel was detached."""
     if (volume.exists and volume.object.data.materials and volume._import_node(ch) in nodes
-            and volume._channel_bundle_input(ch) is not None):
+            and any(isinstance(c, VolumeChannel) and c._raw_import in nodes for c in volume.channels.values())):
         update_histogram(volume.material.node_tree, ch.identifier, ch.products["grid"].metadata["histogram"])
 
 

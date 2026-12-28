@@ -41,8 +41,10 @@ def test_scripting_signatures():
     assert not hasattr(micn.MultiChannelObject, "import_node")
     assert not hasattr(micn.Dataset, "add_channel")
     assert not hasattr(micn.Dataset, "add_channels")
-    assert list(signature(micn.Dataset.import_channel).parameters) == ["self", "channel", "viz"]
-    assert list(signature(micn.Dataset.import_channels).parameters) == ["self", "channels"]
+    assert not hasattr(micn.Dataset, "import_channel")
+    assert not hasattr(micn.Dataset, "import_channels")
+    for name in micn.recipes.__all__:
+        check_hints(getattr(micn.recipes, name))
     add = micn.MultiChannelObject.add_channel
     assert len(get_overloads(add)) == 2
     for func in [add, *get_overloads(add)]:
@@ -136,8 +138,10 @@ def test_reference_exports(reference_pages):
 
     reference = " ".join(reference_pages.values())
     for name in micn.__all__:
-        if name != "nodes":
+        if name not in ("nodes", "recipes"):
             assert reference.count(f'id="microscopynodes.{name}"') == 1, name
+    for name in micn.recipes.__all__:
+        assert reference.count(f'id="microscopynodes.recipes.{name}"') == 1, name
     for kind in micn.nodes.__all__:
         module = getattr(micn.nodes, kind)
         headings = re.findall(r'<h2 id="([^"]+)">', reference_pages[kind])

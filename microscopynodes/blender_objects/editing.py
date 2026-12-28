@@ -1,13 +1,13 @@
 """Scoped edits to a live representation. No persistent Python graph or registry."""
+from collections.abc import Callable
 from contextlib import contextmanager
 
 import bpy
 from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid
 
-from ..blender_state.sources import _wrap_volume, source_id
+from ..blender_state.sources import source_id
 from ..data_model import CacheOption, FilePath, Resolution, SourceImport, SourceModel, unique_channel_name, validate_channel_name
-from ..nodes.geometry import ImportMicroscopyVolume
 from ..nodes.geometry.utilities._import_access import is_bound
 from ..handle_blender_structs.node_handling import get_min_gn
 from .channels import VolumeChannel
@@ -37,6 +37,7 @@ class _EditSession:
         self.node_tree = obj.node_tree
         self._slots: set[int] | None = None
         self._pending: dict[bpy.types.Node, SourceImport] = {}
+        self._initializers: dict[bpy.types.Node, Callable[[SourceImport], None]] = {}
 
     def read_grid(self, channel: VolumeChannel) -> FloatSocketGrid:
         if not isinstance(channel, VolumeChannel):
@@ -65,17 +66,28 @@ class _EditSession:
         # A user may have deleted or copied a node within the block. Only
         # submit the actual nodes queued here, never a lookalike with its ID.
         live = set(self.obj._import_nodes())
-        bind_pending_imports(self.dataset, {n: item for n, item in self._pending.items() if n in live})
+        pending = {n: item for n, item in self._pending.items() if n in live}
+        bind_pending_imports(self.dataset, pending)
+        for node, initialize in self._initializers.items():
+            if node in pending:
+                initialize(pending[node])
+        if self._initializers:
+            self.obj.sort_channel_inputs()
 
-    def import_grid(self, source: SourceModel, name: str | None, resolution: Resolution | None,
-                    cache_option: CacheOption | None, cache_path: FilePath | None) -> ImportMicroscopyVolume:
+    def queue_import(self, source: SourceModel, name: str | None, resolution: Resolution | None,
+                     cache_option: CacheOption | None, cache_path: FilePath | None, *, mesh_resolution=None):
         from ..blender_state.import_pipeline import _reserved_slots, allocate_slot, check_units, retry_import
 
         ds = self.dataset
         holder = ds.holder.object
         from ..blender_state.node_updates import validate_storage
 
+        mesh = mesh_resolution is not None
         option = holder["_MiN_cache_option"] if cache_option is None else cache_option
+        if mesh and option == "IN_RAM":
+            if cache_option is not None:
+                raise ValueError("Label meshes require file storage")
+            option = "TEMPORARY"
         if cache_path is None and option == "PATH":
             cache_path = holder["_MiN_cache_path"]
         root = validate_storage(option, cache_path)
@@ -88,7 +100,7 @@ class _EditSession:
         name = unique_channel_name(label, names)
         # Retry an interrupted edit with the supplied model. No reader or
         # input configuration survives on the handle after the block.
-        node = retry_import(self.obj, self._pending, source, name)
+        node = retry_import(self.obj, self._pending, source, name, mesh=mesh)
         if node is None:
             if self._slots is None:
                 self._slots = _reserved_slots(ds)
@@ -96,16 +108,18 @@ class _EditSession:
         else:
             slot = int(source_id(node).removeprefix("ch_id"))
         check_units(ds, source)
-        local = SourceImport.plan(source, name=name, slot=slot, cache_option=option, cache_root=root)
+        local = SourceImport.plan(source, name=name, slot=slot, cache_option=option, cache_root=root,
+                                  grid=not mesh, mesh_resolution=mesh_resolution)
         if node is None:
-            node = self.obj._create_import(local)
+            node = self.obj._create_import(local, mesh=mesh)
             node.inputs["Holder"].default_value = holder
             node.inputs["original_path"].default_value = source.source
             node.inputs["channel_ix"].default_value = source.ix
-        dynamic = in_ram and resolution in (None, "dynamic")
-        node.inputs["Scale Mode"].default_value = "Multiscale" if dynamic else "Static Scale"
+        if not mesh:
+            dynamic = in_ram and resolution in (None, "dynamic")
+            node.inputs["Scale Mode"].default_value = "Multiscale" if dynamic else "Static Scale"
         self._pending[node] = local
-        return _wrap_volume(node)
+        return node
 
 
 @contextmanager
@@ -128,4 +142,5 @@ def _edit_representation(obj):
             session._commit_imports()
         finally:
             session._pending.clear()
+            session._initializers.clear()
             obj._session = None

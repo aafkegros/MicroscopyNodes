@@ -35,10 +35,10 @@ from .handle_blender_structs import dependent_props, props
 
 from . import nodes
 from .nodes.geometry.import_node import MicroscopyVolumeNode as _VolumeNode
-from . import api
+from . import api, recipes
 from .api import *  # Re-export the same typed API in either Blender namespace.
 
-__all__ = [*api.__all__, "nodes", "register", "unregister"]
+__all__ = [*api.__all__, "nodes", "recipes", "register", "unregister"]
 
 # print('getting classes')
 all_classes = (

@@ -52,7 +52,7 @@ with ds.multichannel("Measurements") as mesh:
 | `node.affine` | Read a detached 4×4 NumPy array in absolute XYZ dataset units from the current Blender instance. Editing the array has no effect until applied. |
 | `node.update_affine(matrix)` | Validate and update only this instance. |
 | `node.update_source(model)` | Stage the replacement data and its model affine together. On success, change only this instance. Preserve downstream links, Include and display controls. Return the same wrapper. |
-| `ds.import_channel(...)`, `ds.import_channels(...)` | Retain current convenience returns for the first enabled recipe per input. Select any other instance through its object. |
+| `micn.recipes.volume`, `surface`, `labelmask` | Each returns the visualization channel. Access its specific import through `channel.import_node`. |
 
 ### Migration
 

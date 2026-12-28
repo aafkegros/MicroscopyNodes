@@ -5,7 +5,6 @@ Blender's import nodes will use. apply_import selects the target and hands
 those inputs to Dataset._apply_batch, which builds or updates the live
 Blender objects and connects their nodes.
 """
-from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,8 +15,7 @@ import bpy
 
 from ..blender_objects import recipes
 from ..data_model import (
-    ChannelModel, ChannelVizModel, DatasetModel, ImportBatch, SourceImport, SourceModel,
-    unique_channel_name,
+    ChannelVizModel, DatasetModel, ImportBatch, SourceImport, SourceModel,
 )
 from ..io.artifacts import file_revision
 from ..handle_blender_structs.dependent_props import valid_reload_object
@@ -74,7 +72,7 @@ class ImportRequest:
 
 def build_request(
     model: DatasetModel, *, context=None, holder=None, update_data=True, update_settings=True,
-    overwrite_background_color=False, overwrite_render_settings=False, append=False, reserved_slots=(),
+    overwrite_background_color=False, overwrite_render_settings=False,
 ) -> ImportRequest:
     """Freeze caller options and editable fields without copying lazy arrays or reading data."""
     context = context or bpy.context
@@ -90,9 +88,9 @@ def build_request(
     config = DatasetModel(**{**dict(model), "channels": channels})
     if update_data and config.dynamic_scale and config.cache_option != "IN_RAM":
         raise ValueError("Dynamic resolution requires IN_RAM storage")
-    used = set(reserved_slots)
+    used: set[int] = set()
     recipe_slots: dict[int, set[int]] = {}
-    if holder is not None and not append:
+    if holder is not None:
         ds = Dataset.from_holder(holder)
         managed = set(recipes.dataset_imports(ds))
         preserved = []
@@ -129,7 +127,7 @@ def build_request(
                         cache_path=config.cache_path, dynamic_scale=config.dynamic_scale)
     return _request(batch, context=context, holder=holder, visualization=tuple(ch.viz for ch in config.channels),
                     slice_cube_mode=config.slice_cube_mode, independent=independent,
-                    update_data=update_data, update_settings=update_settings, append=append or holder is None,
+                    update_data=update_data, update_settings=update_settings, append=holder is None,
                     overwrite_background_color=overwrite_background_color,
                     overwrite_render_settings=overwrite_render_settings)
 
@@ -178,54 +176,12 @@ def check_units(dataset: Dataset, source: SourceModel):
         raise ValueError("All sources must use the same spatial units as the holder")
 
 
-def build_channels_request(dataset: Dataset, channels: Iterable[SourceModel | ChannelModel]) -> ImportRequest:
-    """Append default recipes without changing the source or its file index."""
-    holder = dataset.holder.object
-    names = dataset._source_names()
-    representations = (dataset.volume, dataset.surface, dataset.labelmask)
-    geometry = any(node.name.startswith("SLICE_CUBE_ch_id")
-                   for obj in representations if obj.exists for node in obj.node_tree.nodes)
-    incoming: list[ChannelModel] = []
-    output_names: set[str] = set()
-    for channel in channels:
-        if isinstance(channel, SourceModel):
-            channel = ChannelModel(source=channel)
-        check_units(dataset, channel.source)
-        if not (channel.viz.volume or channel.viz.surface or channel.viz.labelmask):
-            raise ValueError("Select a representation for the new channel")
-        primary = next(obj for obj in representations if getattr(channel.viz, obj.local_name))
-        kind = primary.local_name
-        ix = (len(primary.channels) if primary.exists else 0) + sum(getattr(ch.viz, kind) for ch in incoming)
-        channel = channel.model_copy(update={"viz": channel.viz._for_channel(ix, channel.source.name)})
-        used = output_names.copy()
-        for obj in representations:
-            if obj.exists and getattr(channel.viz, obj.local_name):
-                used.update(obj.channels)
-        # Keep equal source and output labels aligned when both need a suffix.
-        if channel.name == channel.source.name:
-            used.update(names)
-        name = unique_channel_name(channel.name, used)
-        source_name = name if channel.name == channel.source.name else unique_channel_name(channel.source.name, names)
-        names.add(source_name)
-        output_names.add(name)
-        incoming.append(channel.model_copy(update={
-            "source": channel.source.model_copy(update={"name": source_name}),
-            "viz": channel.viz.model_copy(update={"name": name}),
-        }))
-    model = DatasetModel(
-        channels=incoming, **_storage(holder),
-        slice_cube_mode="GEOMETRY" if geometry else "SHADER",
-    )
-    return build_request(model, holder=holder, update_settings=False, append=True,
-                         reserved_slots=_reserved_slots(dataset))
-
-
-def retry_import(obj, pending, source, name):
-    """Reuse an interrupted grid binding, leaving disabled recipe channels alone."""
+def retry_import(obj, pending, source, name, *, mesh):
+    """Reuse an interrupted binding, leaving disabled recipe channels alone."""
     managed = set(recipes.imports(obj))
     return next((node for node in obj._import_nodes()
                  if node not in pending and node not in managed and node.get("_MiN_unloaded")
-                 and node.label == name and "Grid" in node.outputs
+                 and node.label == name and ("Grid" in node.outputs) != mesh
                  and node.inputs["original_path"].default_value == source.source
                  and node.inputs["channel_ix"].default_value == source.ix), None)
 
@@ -448,12 +404,6 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
         for node, ch, original in zip(request.targets, job.model.channels, request.original_bindings, strict=True):
             if node not in live or _binding(node, ch) != original:
                 raise ValueError("The target import node changed during preparation")
-    elif request.append and dataset is not None:
-        # A modal export can outlive another append to this same holder.
-        occupied = _reserved_slots(dataset)
-        names = dataset._source_names()
-        if any(ch.slot in occupied or ch.name in names for ch in job.model.channels):
-            raise ValueError("The dataset changed during import. Retry adding these channels.")
     if request.update_data and any(not ch.in_ram and not ch.files_ready for ch in job.model.channels):
         raise ValueError("Missing data for the target import node")
     if request.update_settings:

@@ -12,7 +12,7 @@ from databpy import BlenderObject
 from databpy.addon import get_uuid
 from databpy.errors import LinkedObjectError
 
-from ..blender_state.sources import Import, ImportGroup, Sources, is_managed_import
+from ..blender_state.sources import Import, ImportGroup, Sources, _wrap_volume, is_managed_import
 from ..data_model import (
     Affine, CacheOption, FilePath, Image, MeshShader, PixelSize, Resolution, SourceModel, VolumeShader,
     default_colormap, unique_channel_name, validate_channel_name,
@@ -22,7 +22,7 @@ from ..handle_blender_structs.node_handling import (
     get_min_gn,
 )
 from ..handle_blender_structs.min_keys import min_keys
-from ..nodes.geometry import ImportMicroscopyVolume, builders as geometry
+from ..nodes.geometry import ImportMicroscopyMeshes, ImportMicroscopyVolume, builders as geometry
 from ..nodes.shader import builders as shaders
 from .base import MiNObject
 from .channel_inputs import sort_panels
@@ -292,7 +292,31 @@ class MultiChannelObject(MiNObject):
 
         model = source_model(source, channel=channel, axes_order=axes_order, resolution=resolution,
                              pixel_size=pixel_size, affine=affine, scale=scale, translate=translate, unit=unit)
-        return session.import_grid(model, name, resolution, cache_option, cache_path)
+        return _wrap_volume(session.queue_import(model, name, resolution, cache_option, cache_path))
+
+    def import_mesh(
+        self, source: SourceModel | FilePath | Image, *, channel: int | None = None,
+        name: str | None = None, axes_order: str | None = None, resolution: int | None = None,
+        cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
+        pixel_size: PixelSize | None = None, affine: Affine | None = None,
+        scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
+        unit: str | float | None = None, mesh_resolution: int = 0,
+    ) -> ImportMicroscopyMeshes:
+        """Queue a file-backed label mesh. Use `.o.geometry` to process its instances.
+
+        Resolution selects the source level. Mesh resolution controls simplification.
+        A RAM holder defaults to temporary files for this import only.
+        """
+        from ..api.adapters import source_model
+
+        session = self._editing
+        if type(mesh_resolution) is not int or mesh_resolution < 0:
+            raise ValueError("Expected a non-negative integer mesh resolution")
+        model = source_model(source, channel=channel, axes_order=axes_order, resolution=resolution,
+                             pixel_size=pixel_size, affine=affine, scale=scale, translate=translate, unit=unit)
+        node = session.queue_import(model, name, resolution, cache_option, cache_path,
+                                    mesh_resolution=mesh_resolution)
+        return ImportMicroscopyMeshes._from_node(node)
 
     @overload
     def add_channel(self, name: str, *, grid: FloatSocketGrid,

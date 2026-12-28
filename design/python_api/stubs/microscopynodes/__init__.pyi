@@ -1,7 +1,7 @@
 """Design-only public interface. Use the stubs directory as a type-checker root."""
 from collections.abc import Sequence
 from cmap import Colormap, ColormapLike
-from . import nodes as nodes
+from . import nodes as nodes, recipes as recipes
 from .models import (
     ChannelModel as ChannelModel, SourceModel as SourceModel,
     ChannelVizModel as ChannelVizModel, DatasetModel as DatasetModel,

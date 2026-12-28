@@ -595,7 +595,8 @@ class StreamingDataset:
         ch.products["grid"].metadata = meta
         from ..blender_objects import recipes
         from .dataset import Dataset
-        recipes.refresh_histogram(Dataset._from_scene(self.scene, self.holder).volume, ch, channel.nodes)
+        for obj in Dataset._from_scene(self.scene, self.holder).objects.values():
+            recipes.refresh_histogram(obj, ch, channel.nodes)
 
     def _pending_groups(self):
         """Share a dense output only for the same sampling and normalization."""

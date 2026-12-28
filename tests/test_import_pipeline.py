@@ -292,7 +292,7 @@ def test_failed_registration_keeps_previous_stream_and_metadata(scene, monkeypat
 
 
 @pytest.mark.parametrize("storage", ["PATH", "IN_RAM"])
-def test_import_channel_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
+def test_recipe_prepares_only_new_source(scene, tmp_path, storage, monkeypatch):
     from microscopynodes.io import generate
 
     scene.MiN_cache_option = storage
@@ -337,7 +337,8 @@ def test_import_channel_prepares_only_new_source(scene, tmp_path, storage, monke
 
     monkeypatch.setattr(streams.pool, "read_sync", track_read)
     monkeypatch.setattr(generate, "prepare_channel_files", track_files)
-    added = min.Dataset.from_holder(holder).import_channel(source)
+    with min.Dataset.from_holder(holder).volume() as volume:
+        added = min.recipes.volume(volume, source.source, shader=source.viz.volume_shader).import_node
     assert reads and set(reads) == {str(other)}
     assert added.channel_index == source.source.ix == 0
     assert added.node["_MiN_source_id"] == "ch_id1"
@@ -361,7 +362,8 @@ def test_import_channel_prepares_only_new_source(scene, tmp_path, storage, monke
         assert all(ch.key[0] == 1 for ch in stream.channels)
     else:
         assert Path(added.node.inputs["cache_dir"].default_value).is_dir()
-    duplicate = dataset.import_channel(source)
+    with dataset.volume() as volume:
+        duplicate = min.recipes.volume(volume, source.source).import_node
     assert duplicate.node.label == "Second_001" and source.name == "Second"
     assert dataset.volume.sources[duplicate.node.label].node == duplicate.node
     assert dataset.volume.channels[duplicate.node.label].shader_slot != dataset.volume.channels["Second"].shader_slot
@@ -373,9 +375,8 @@ def test_enable_disabled_channel_with_modal_export(scene, monkeypatch):
     scene.MiN_channelList[1].labelmask = False
     dataset = pipeline.run_import(ops.gui_request(bpy.context))
     first = dataset.volume.node_group.nodes["IMPORT_ch_id0"]
-    source = ops.parse_blender_ui().channels[1].model_copy(deep=False)
-    source.viz = source.viz.model_copy(update={"labelmask": True})
-    request = pipeline.build_channels_request(dataset, [source])
+    scene.MiN_channelList[1].labelmask = True
+    request = pipeline.build_request(ops.parse_blender_ui(), holder=dataset.holder.object)
 
     def start_worker(model, **kwargs):
         assert [ch.data.ix for ch in model.channels] == [1]

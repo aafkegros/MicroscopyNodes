@@ -127,14 +127,18 @@ def test_protected_legacy_transform(sources, monkeypatch, control):
         helper.name = "Custom transform"
     before = ds.holder.object.location.copy()
     bounds = ds.holder.dataset_intermediate_bbox.copy()
-    for operation in (lambda: source.update_affine(np.eye(4)), lambda: ds.update(model),
-                      lambda: ds.import_channel(micn.SourceModel.from_array(np.ones((4, 4, 4)), name="New"))):
+
+    def append():
+        with ds.volume() as volume:
+            micn.recipes.volume(volume, np.ones((4, 4, 4)), name="New", translate=(-100, 0, 0))
+
+    for operation in (lambda: source.update_affine(np.eye(4)), lambda: ds.update(model), append):
         with pytest.raises(ValueError, match="animated|custom linked"):
             operation()
         assert source.node.inputs["Channel Affine Matrix"].links[0].from_node == helper
         assert ds.holder.object.location == before
         np.testing.assert_array_equal(ds.holder.dataset_intermediate_bbox, bounds)
-        assert list(ds.volume.sources) == ["DNA"]
+        assert [name for name, node in ds.volume.sources.items() if node.is_bound] == ["DNA"]
 
 
 def test_instance_values_survive_history_and_save(sources, tmp_path):
@@ -194,7 +198,8 @@ def test_legacy_and_panel_placement_after_origin_shift(sources, monkeypatch):
     origin = ds.holder.dataset_intermediate_bbox[0].copy()
     extra = micn.SourceModel.from_array(np.ones((4, 4, 4)), name="New")
     extra.affine[0][3] = -20.
-    ds.import_channel(extra, viz=micn.ChannelVizModel(volume=False, surface=True))
+    with ds.surface() as obj:
+        micn.recipes.surface(obj, extra)
     assert ds.holder.dataset_intermediate_bbox[0][0] < origin[0]
     np.testing.assert_allclose(raw.affine, sibling.affine)
     np.testing.assert_allclose(raw.affine, model.channels[0].source.affine)

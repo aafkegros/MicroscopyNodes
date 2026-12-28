@@ -2,7 +2,7 @@
 
 Follow-up to the [import and RAM cleanup](cleanup.md). Blender owns objects, graph links, applied import settings, calibration, bundle entries and materials. Models describe requested work. Readers, requests and editing sessions can disappear without changing what the saved scene means.
 
-Implement and verify each pass independently. The examples below for passes 3–7 describe proposed behavior.
+Implement and verify each pass independently. The examples below for passes 4–7 describe proposed behavior.
 
 ## 1. Remove redundant entry points and dead code
 
@@ -38,7 +38,7 @@ raw.update_source(configured_source)
 
 ## 3. Expose granular recipes and remove dataset append methods
 
-The GUI and initial dataset construction already share preparation and application. Neither needs `Dataset.import_channel()` or `Dataset.import_channels()`. Remove both public methods once their replacement workflows are covered. Keep batch coordination internal for multi-object imports, reloads and placement.
+Implemented. The dataset append methods and their separate request builder are gone. Use one object edit to batch scripted recipes. The GUI and dataset constructors share channel construction with scripts and retain their own reload associations. Scripted channels follow live Blender links and remain independent of panel reloads.
 
 ```python
 with ds.multichannel("Cells") as cells:
@@ -52,8 +52,8 @@ with ds.labelmask() as labels:
 - Expose `volume`, `surface` and `labelmask` from `micn.recipes`. Accept the active graph and a file, array or configured source. Return the actual `VolumeChannel` or `MeshChannel`. Choose the recipe by function, independent of graph name.
 - Share graph construction between the public recipes, GUI, default loaders and reloads. Build on `import_grid()`, a file-backed mesh import operation, `add_channel()` and exposed inputs. Preserve the association between each managed import and its output. Use `channel.import_node` for edits.
 - Wire the graph during the edit. Apply metadata-dependent thresholds, histograms and material defaults when preparation completes. Keep a single batch per edit and coordinate all affected trees together for dataset imports. Avoid one export, RAM read or holder resize per recipe.
-- Retain the current file-storage requirement for label meshes. Decide how the default for a label recipe in a RAM graph should work. Keep storage choices on the import.
-- Replace append examples, tests, stubs and reference entries. Retire `build_channels_request()` and other append-only machinery once remaining callers use the shared path. Preserve independent custom graphs, placement, timing, name deduplication and selection.
+- Retain the current file-storage requirement for label meshes. `obj.import_mesh()` and `micn.recipes.labelmask()` use temporary files on a RAM holder and reject explicit RAM storage. Keep storage choices on the import.
+- Replace append examples, tests, stubs and reference entries. Preserve independent custom graphs, placement, timing, name deduplication and selection.
 - Review public `dynamic_scale` separately against `resolution`, including the distinction between reference level and dynamic sampling.
 
 **Check** appending through a reopened holder, duplicate labels, simultaneous surface and volume, fixed and dynamic grids, label meshes, mixed storage, one coordinated update and unchanged custom graphs.
