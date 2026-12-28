@@ -1,4 +1,9 @@
-"""Microscopy groups, shader paths and histograms for nodebpy material trees."""
+"""Build microscopy shaders and histograms in the active material tree.
+
+Use `volume_shader()` or `mesh_shader()` to build a shading path from a
+signal. The returned `.shader` socket can feed a material output or a
+channel branch inside `with channel.shader.edit() as edit:`.
+"""
 from .add_shaders import AddShaders
 from .element_wise_compare import ElementWiseCompare
 from .filter_geometry_by_attribute import FilterGeometryByAttribute

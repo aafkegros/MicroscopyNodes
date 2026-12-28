@@ -38,10 +38,12 @@ class Scene:
 
     @property
     def output_scale(self) -> float:
+        """Meters represented by one Blender unit at the current import scale."""
         return SceneModel.output_scale_value(self.import_scale)
 
     @property
     def scene_model(self) -> SceneModel:
+        """Snapshot of the scene’s output scale and import placement settings."""
         return SceneModel(
             output_scale=self.output_scale,
             import_transform=self.scene.MiN_import_loc,

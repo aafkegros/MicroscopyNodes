@@ -25,6 +25,18 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 
+"""Load and visualize microscopy data in Blender.
+
+`Dataset(path)` and `Dataset(array)` create Blender objects with default channels.
+Use `DatasetModel` to inspect or adjust a configuration before passing it to
+`Dataset(model)`. Use `Dataset.from_holder(holder)` to work with an existing scene.
+
+Inside `with ds.multichannel("Cells") as obj:`, use `recipes` for standard
+channels or combine `obj.import_grid()`, nodebpy and `obj.add_channel()` for
+custom geometry. The `nodes.geometry` and `nodes.shader` namespaces provide
+typed node groups for geometry and material trees.
+"""
+
 import bpy
 from . import file_to_array
 from . import ui

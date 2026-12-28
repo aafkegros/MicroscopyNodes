@@ -80,6 +80,7 @@ class _Channel:
 
     @property
     def name(self) -> str:
+        """Current name of this output socket in the channel bundle."""
         return self._input.name
 
     @property
@@ -94,6 +95,7 @@ class _Channel:
 
     @property
     def input_panel(self) -> bpy.types.NodeTreeInterfacePanel | None:
+        """Blender interface panel grouping this channel’s modifier controls, if present."""
         return input_panel(self)
 
     def expose_input(self, name: str, socket: Socket | bpy.types.NodeSocket, *,
@@ -166,6 +168,11 @@ class _Channel:
 
     @property
     def visible(self) -> bool:
+        """Whether the shader link is unmuted. Changing visibility leaves source inclusion unchanged.
+
+        An output without a managed shader link reads as visible and raises
+        `ValueError` on assignment.
+        """
         branch = self._branch
         return not branch or not branch[1].is_muted
 
@@ -204,10 +211,12 @@ class VolumeChannel(_Channel):
 
     @property
     def shader(self) -> VolumeBranch:
+        """Live controls for this grid’s branch in the shared material."""
         return VolumeBranch(self)
 
     @property
     def grid(self) -> FloatSocketGrid:
+        """Upstream nodebpy grid socket feeding this output. Use it in the same geometry tree."""
         return FloatSocketGrid(self._upstream)
 
 
@@ -222,8 +231,10 @@ class MeshChannel(_Channel):
 
     @property
     def shader(self) -> MeshBranch:
+        """Live controls for this mesh’s branch in the shared material."""
         return MeshBranch(self)
 
     @property
     def mesh(self) -> GeometrySocket:
+        """Upstream nodebpy geometry socket feeding this mesh output."""
         return GeometrySocket(self._upstream)

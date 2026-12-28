@@ -1,4 +1,9 @@
-"""Microscopy groups for use in nodebpy trees."""
+"""Typed microscopy node groups for nodebpy.
+
+Use `geometry` in an object's Geometry Nodes tree and `shader` in a material
+tree. Group instances expose input sockets through `.i`, output sockets
+through `.o` and the underlying Blender node through `.node`.
+"""
 from nodebpy.builder import CustomGeometryGroup
 
 from . import geometry, shader

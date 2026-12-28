@@ -189,6 +189,7 @@ class SourceModel(BaseModel):
         return result
 
     def model_post_init(self, context):
+        """Resolve the channel name and retain a supplied lazy array for subsequent reads."""
         if not self.name:
             self.name = sanitize_channel_name((self.source_name or "").strip()) or f"Channel {self.ix}"
         validate_channel_name(self.name)
@@ -205,6 +206,7 @@ class SourceModel(BaseModel):
 
     @property
     def mask(self) -> np.ndarray | None:
+        """Mask loaded on first access from `mask_path`, or `None` when no path is configured."""
         if self.mask_path is None:
             return None
         if self._mask_cache is None:
@@ -267,12 +269,14 @@ class SourceModel(BaseModel):
 
     @property
     def channel_axis(self) -> int | None:
+        """Zero-based position of C in the source array, or `None` for an array without a channel axis."""
         if self.source_axes_order is None or "c" not in self.source_axes_order:
             return None
         return self.source_axes_order.find("c")
 
     @property
     def data_shape(self) -> tuple[int, ...]:
+        """Shape of the selected channel in array order, with the channel axis removed."""
         shape = tuple(self._source_array.shape)
         channel_axis = self.channel_axis
         if channel_axis is None:
@@ -285,6 +289,7 @@ class SourceModel(BaseModel):
 
     @property
     def data_dtype(self) -> np.dtype:
+        """NumPy data type of the source array before visualization processing."""
         return self._source_array.dtype
 
     @field_validator('affine')
@@ -334,6 +339,7 @@ class SourceModel(BaseModel):
     # should implement transforms for Zarr RFC-5, will then turn to floats
     @property
     def intrinsic_bbox(self) -> Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]:
+        """XYZ bounds in voxel coordinates, including the outer half voxel on each side."""
         sizes = dict(zip(self.axes_order, self.data_shape))
         # Index coordinates denote voxel centers. Transform the outer faces
         # so the first and last half voxels are included in the box.
@@ -343,9 +349,11 @@ class SourceModel(BaseModel):
 
     @property
     def affine_matrix(self) -> np.ndarray:
+        """4×4 NumPy matrix mapping XYZ voxel centers into physical dataset coordinates."""
         return np.asarray(self.affine)
 
     def holder_affine(self, dataset_origin: np.ndarray) -> np.ndarray:
+        """Return a copy of the source affine translated by `dataset_origin` in physical XYZ units."""
         # Apply the same offset to every channel before Blender converts
         # coordinates to single precision. Keep the source affine unchanged.
         affine = np.array(self.affine, dtype=float)
@@ -354,6 +362,7 @@ class SourceModel(BaseModel):
 
     @property
     def transformed_bbox(self) -> tuple[tuple[float, float], ...]:
+        """Axis-aligned XYZ bounds in physical dataset units after applying the affine."""
         xs, ys, zs = self.intrinsic_bbox
         corners = np.array([
             [x, y, z, 1]
@@ -473,14 +482,17 @@ class ChannelModel(BaseModel):
 
     @property
     def data(self) -> SourceModel:
+        """Source configuration for this channel. Use `source.data` for the lazy array."""
         return self.source
 
     @property
     def name(self) -> str:
+        """Display name from the channel’s visualization settings."""
         return self.viz.name
 
     @property
     def source_name(self) -> str | None:
+        """Original channel label from the source metadata, if available."""
         return self.source.source_name
 
     def apply_viz_defaults(self, defaults: List[ChannelVizModel]) -> None:
@@ -579,6 +591,7 @@ class _Dataset(BaseModel, Generic[_Channel]):
 
     @property
     def unit_label(self) -> str:
+        """Physical unit shared by the channels, or `unit` for an unrecognized scale."""
         return unit_label_from_value(self.channels[0].data.unit) or "unit"
 
     @field_validator("channels")
@@ -590,6 +603,7 @@ class _Dataset(BaseModel, Generic[_Channel]):
 
     @property
     def intermediate_bbox(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """XYZ minimum, maximum and extent across all channels in physical units before scene placement."""
         # this is pre-loc and output transform, in channel units
         bbs = [ch.data.transformed_bbox for ch in self.channels]
         mins = np.array([min(b[i][0] for b in bbs) for i in range(3)], dtype=float)
@@ -598,11 +612,13 @@ class _Dataset(BaseModel, Generic[_Channel]):
 
     @property
     def dataset_origin_world(self) -> np.ndarray:
+        """XYZ translation that moves the dataset minimum to the origin, in physical units."""
         mins, _, _ = self.intermediate_bbox
         return -mins
 
     @property
     def dataset_center_world(self) -> np.ndarray:
+        """XYZ center relative to the dataset minimum, in physical units before scene placement."""
         _, _, extent = self.intermediate_bbox
         return extent / 2.0
 
@@ -824,4 +840,5 @@ class SceneModel(BaseModel):
 
     @classmethod
     def output_scale_value(cls, value: str | float) -> float:
+        """Resolve a scale preset or numeric scale to meters per Blender unit."""
         return output_scale_for_import_scale(value)

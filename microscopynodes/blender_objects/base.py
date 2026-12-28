@@ -10,6 +10,7 @@ class MiNObject(BlenderObject):
 
     @property
     def exists(self) -> bool:
+        """Return true for an initialized object. Lazy wrappers override this to check the scene."""
         return True
 
     def __init__(self, obj=None):

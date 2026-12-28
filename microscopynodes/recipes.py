@@ -1,4 +1,10 @@
-"""Build microscopy channels inside a live multichannel graph edit."""
+"""Build a volume, isosurface or label mesh inside a multichannel object edit.
+
+Each call creates its own import and returns a channel you can wire immediately.
+The edit binds data and fills automatic settings when it closes successfully.
+To share one import between outputs, call `obj.import_grid()` once and connect
+its grid to multiple channels with `obj.add_channel()`.
+"""
 from collections.abc import Sequence
 from dataclasses import replace
 from functools import partial

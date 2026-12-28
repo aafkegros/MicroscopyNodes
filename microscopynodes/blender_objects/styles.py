@@ -28,10 +28,12 @@ class _Branch:
 
     @property
     def material(self) -> bpy.types.Material:
+        """Blender material shared by the channels on this object."""
         return self._channel._representation.material
 
     @property
     def node_tree(self) -> bpy.types.ShaderNodeTree:
+        """Shared shader tree containing this branch and the material output."""
         return self.material.node_tree
 
     @property
@@ -43,10 +45,12 @@ class _Branch:
 
     @property
     def slot(self) -> int:
+        """Current zero-based input index on the volume or mesh shader combiner."""
         return self._connection[0]
 
     @property
     def frame(self) -> bpy.types.NodeFrame:
+        """Blender node frame containing this channel’s managed shader nodes."""
         return self._connection[2]
 
     @property
@@ -65,10 +69,12 @@ class _Branch:
 
     @property
     def attribute(self) -> bpy.types.ShaderNodeAttribute:
+        """Attribute node that reads the channel grid or mesh selection attribute."""
         return self._node("channel_load")
 
     @property
     def color_lut(self) -> bpy.types.ShaderNodeValToRGB:
+        """Blender Color Ramp node that maps the branch signal to color."""
         return self._node("color_lut")
 
     @property
@@ -86,7 +92,7 @@ class _Branch:
 
 
 class VolumeBranch(_Branch):
-    """Live shading controls for one grid in the shared volume material."""
+    """Live shading controls for one grid in the object’s shared material."""
 
     def _apply_defaults(self, shader: VolumeShader):
         self._apply_palette(shader)
@@ -98,22 +104,33 @@ class VolumeBranch(_Branch):
 
     @property
     def contrast(self) -> bpy.types.ShaderNodeValToRGB:
+        """Color Ramp node whose alpha values encode the intensity transfer curve."""
         return self._node("contrast_limits")
 
     @property
     def alpha_ramp(self) -> bpy.types.ShaderNodeValToRGB:
+        """Color Ramp node controlling the opacity response to intensity."""
         return self._node("alpha_limits")
 
     @property
     def volume_alpha(self) -> bpy.types.ShaderNodeGroup:
+        """Volume Alpha group with the alpha mode and opacity multiplier inputs."""
         return self._node("volume_alpha")
 
     @property
     def microscopy_shading(self) -> bpy.types.ShaderNodeGroup:
+        """Shader group that combines color and alpha into the volume shader."""
         return self._node("microscopy_shading")
 
     @property
     def contrast_limits(self) -> Contrast:
+        """Intensity range or transfer curve on the live contrast ramp.
+
+        Assign a `(low, high)` tuple to map those intensities to zero and one,
+        or a list of 2–32 `(position, value)` pairs with increasing positions.
+        Both coordinates use the range [0, 1]. Reading a two-stop zero-to-one
+        ramp returns the tuple form.
+        """
         stops = [(e.position, e.color[3]) for e in self.contrast.color_ramp.elements]
         if len(stops) == 2 and stops[0][1] == 0 and stops[1][1] == 1:
             return stops[0][0], stops[1][0]
@@ -126,6 +143,7 @@ class VolumeBranch(_Branch):
 
     @property
     def alpha_limits(self) -> tuple[float, float]:
+        """First and last opacity ramp positions in [0, 1]. Assignment replaces the ramp with a linear fade."""
         elements = self.alpha_ramp.color_ramp.elements
         return elements[0].position, elements[-1].position
 
@@ -136,6 +154,7 @@ class VolumeBranch(_Branch):
 
     @property
     def opacity(self) -> float:
+        """Opacity multiplier from 0 to 100. Assignment updates this branch’s Volume Alpha node."""
         return self.volume_alpha.inputs["Alpha Multiplier"].default_value / 10
 
     @opacity.setter
@@ -146,6 +165,7 @@ class VolumeBranch(_Branch):
 
     @property
     def alpha_mode(self) -> AlphaMode:
+        """Opacity response to intensity, either `Linear Alpha` or `Constant Alpha`."""
         return self.volume_alpha.inputs["Alpha Mode"].default_value
 
     @alpha_mode.setter
@@ -154,6 +174,7 @@ class VolumeBranch(_Branch):
 
     @property
     def emission(self) -> bool:
+        """Use emission when true and scattering when false for this volume branch."""
         return self.microscopy_shading.inputs["Emission / Scattering"].default_value < .5
 
     @emission.setter
@@ -181,7 +202,7 @@ class VolumeBranch(_Branch):
 
 
 class MeshBranch(_Branch):
-    """Live shading controls for one geometry channel in the shared mesh material."""
+    """Live shading controls for one geometry channel in the object’s shared material."""
 
     def _apply_defaults(self, shader: MeshShader):
         self._apply_palette(shader)
@@ -205,6 +226,7 @@ class MeshBranch(_Branch):
 
     @property
     def signal_attribute(self) -> bpy.types.ShaderNodeAttribute | None:
+        """Attribute node directly feeding the color ramp factor, or `None` for other connections."""
         links = self.color_lut.inputs["Fac"].links
         if links and links[0].from_node.type == 'ATTRIBUTE':
             return links[0].from_node
@@ -212,10 +234,12 @@ class MeshBranch(_Branch):
 
     @property
     def principled(self) -> bpy.types.ShaderNodeBsdfPrincipled:
+        """Principled BSDF node used to shade this mesh channel."""
         return self._node("principled")
 
     @property
     def filter(self) -> bpy.types.ShaderNodeGroup:
+        """Shader group that restricts this branch to the channel’s geometry."""
         return self._node("filter_geometry_by_attribute")
 
     def copy(self) -> MeshShader:

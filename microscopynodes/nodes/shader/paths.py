@@ -25,6 +25,7 @@ class VolumeShaderNodes:
 
     @property
     def shader(self) -> ShaderSocket:
+        """Volume shader output socket ready to connect in the active material."""
         return self.shading.o.shader
 
 
@@ -36,6 +37,7 @@ class MeshShaderNodes:
 
     @property
     def shader(self) -> ShaderSocket:
+        """Principled BSDF output socket before channel filtering."""
         return self.principled.o.bsdf
 
 

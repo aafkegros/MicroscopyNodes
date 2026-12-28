@@ -1,4 +1,8 @@
-"""Public scripting API shared by development and installed extension imports."""
+"""Public models, Blender wrappers and array helpers exported at the package root.
+
+Use `DatasetModel` and `SourceModel` for configuration, `Dataset` for live
+Blender access and `add_image` or `add_labels` for array-axis calibration.
+"""
 from .api import add_image, add_labels
 from ..data_model import (
     ChannelModel, ChannelVizModel, Contrast, DatasetModel, MeshShader, SceneModel, SourceModel,

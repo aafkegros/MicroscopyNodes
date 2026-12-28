@@ -84,6 +84,7 @@ class ChannelInput:
 
     @property
     def socket(self) -> bpy.types.NodeTreeInterfaceSocket:
+        """Live interface socket for this control. Raises `ReferenceError` if the control was removed."""
         for _, item in _sockets(self._channel):
             if item.identifier == self.identifier:
                 return item
@@ -96,6 +97,7 @@ class ChannelInput:
 
     @property
     def value(self) -> Any:
+        """Current modifier value in the socket’s native type. Assignment tags the object for evaluation."""
         return self.modifier_input.value
 
     @value.setter
@@ -106,6 +108,7 @@ class ChannelInput:
         control.id_data.update_tag()
 
     def keyframe_insert(self, *, frame: float) -> bool:
+        """Keyframe the current modifier value at the given frame and return Blender’s success flag."""
         return self.modifier_input.keyframe_insert("value", frame=frame)
 
 

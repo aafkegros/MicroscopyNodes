@@ -1,4 +1,9 @@
-"""Microscopy geometry groups for the Blender Geometry Nodes editor."""
+"""Process grids, meshes and annotations in the active Geometry Nodes tree.
+
+Use `obj.import_grid()` or `obj.import_mesh()` to bind a source during an
+object edit. Pass output sockets to groups such as `MaskGrid` and
+`ProjectGridToMesh`. Connect the result with `obj.add_channel()`.
+"""
 from .annotation.align_text_to_active_camera import AlignTextToActiveCamera
 from .annotation.grid_verts import GridVerts
 from .annotation.scale_grid import ScaleGrid

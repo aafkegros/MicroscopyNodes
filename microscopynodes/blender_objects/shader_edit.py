@@ -30,6 +30,7 @@ class ShaderEdit:
 
     @property
     def intensity(self) -> FloatSocket:
+        """Scalar output of the channel’s attribute node, available as a nodebpy socket."""
         return FloatSocket(self._branch.attribute.outputs["Fac"])
 
     @property
@@ -38,6 +39,7 @@ class ShaderEdit:
 
     @property
     def color(self) -> ColorSocket:
+        """Socket feeding the branch color. Assign a color socket to reconnect it on successful exit."""
         return self._read(self._color_input, ColorSocket)
 
     @color.setter
@@ -50,6 +52,7 @@ class ShaderEdit:
 
     @property
     def output(self) -> ShaderSocket:
+        """Shader socket feeding the mesh filter or volume combiner. Assign a socket to replace this link."""
         return self._read(self._output_input, ShaderSocket)
 
     @output.setter
@@ -70,6 +73,7 @@ class VolumeShaderEdit(ShaderEdit):
 
     @property
     def contrast_input(self) -> FloatSocket:
+        """Scalar socket feeding the contrast ramp. Assign a socket to process intensity before contrast."""
         return self._read(self._branch.contrast.inputs["Fac"], FloatSocket)
 
     @contrast_input.setter
@@ -78,6 +82,7 @@ class VolumeShaderEdit(ShaderEdit):
 
     @property
     def alpha(self) -> FloatSocket:
+        """Scalar socket controlling the shading group’s alpha. Assign a socket to replace this link."""
         return self._read(self._branch.microscopy_shading.inputs["Alpha"], FloatSocket)
 
     @alpha.setter

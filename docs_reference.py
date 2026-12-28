@@ -50,7 +50,7 @@ def on_files(files, config):
         return path
 
     nav = [{"Overview": "python_reference.md"}]
-    index = ["# microscopynodes"]
+    index = ["# microscopynodes", package.docstring.value]
     for title, items in (("Functions", functions), ("Classes", classes), ("Types", types)):
         index.append(f"## {title}")
         links, directives, class_pages = [], [], []
@@ -69,17 +69,17 @@ def on_files(files, config):
 
     recipes = package["recipes"]
     directives = [f"::: {recipes.path}.{name}" for name in sorted(recipes.exports)]
-    path = page("api/recipes.md", "\n\n".join([f"# {recipes.path}", *directives]))
+    path = page("api/recipes.md", "\n\n".join([f"# {recipes.path}", recipes.docstring.value, *directives]))
     nav.append({recipes.path: path})
     index.append(f"## [{recipes.path}]({path})")
 
     nodes = package["nodes"]
     nav.append({nodes.path: "node_reference.md"})
-    node_index = [f"# {nodes.path}"]
+    node_index = [f"# {nodes.path}", nodes.docstring.value]
     for kind in sorted(nodes.exports):
         module = nodes[kind]
         groups = [module[name] for name in sorted(module.exports, key=str.casefold)]
-        path = page(f"api/{kind}.md", _node_reference(module.path, groups))
+        path = page(f"api/{kind}.md", _node_reference(module, groups))
         nav.append({module.path: path})
         node_index.append(f"## [{module.path}]({path})")
         node_index.append(" · ".join(f"[`{g.name}`]({path}#{g.name.lower()})" for g in groups))
@@ -104,8 +104,8 @@ def _node_signature(alias, name, args, returns=None):
 
 def _node_reference(namespace, groups):
     """Render Blender names and typed sockets from the exported groups."""
-    sections = [f"# {namespace}"]
-    alias = namespace
+    sections = [f"# {namespace.path}", namespace.docstring.value]
+    alias = namespace.path
     for item in groups:
         name = item.name
         path = item.filepath
@@ -125,7 +125,7 @@ def _node_reference(namespace, groups):
                 for field in group.body if isinstance(field, ast.AnnAssign)
             ]
             fields.extend(
-                f"`.{method.name}` (`{ast.unparse(method.returns)}`)"
+                f"`.{method.name}` (`{ast.unparse(method.returns)}`) — {ast.get_docstring(method)}"
                 for method in members.values() if isinstance(method, ast.FunctionDef)
                 and any(ast.unparse(d) == "property" for d in method.decorator_list)
             )
@@ -147,7 +147,7 @@ def _node_reference(namespace, groups):
             sections.append("**Managed import** available through `obj.sources[label]` or `channel.import_node`")
             access = ast.parse(path.with_name("_import_access.py").read_text(encoding="utf-8"))
             base = next(cls for cls in access.body if isinstance(cls, ast.ClassDef) and cls.name == "_ImportAccess")
-            properties = ["| Property | Type |", "| --- | --- |"]
+            properties = ["| Property | Type | Description |", "| --- | --- | --- |"]
             methods = []
             overloaded = set()
             for method in [*base.body, *group.body]:
@@ -155,7 +155,8 @@ def _node_reference(namespace, groups):
                     continue
                 decorators = {ast.unparse(d) for d in method.decorator_list}
                 if "property" in decorators:
-                    properties.append(f"| `.{method.name}` | `{ast.unparse(method.returns)}` |")
+                    description = " ".join((ast.get_docstring(method) or "").split())
+                    properties.append(f"| `.{method.name}` | `{ast.unparse(method.returns)}` | {description} |")
                     continue
                 if "overload" in decorators or method.name not in overloaded:
                     method.args.args.pop(0)

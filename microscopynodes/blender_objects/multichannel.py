@@ -61,7 +61,16 @@ def local_name(obj: bpy.types.Object) -> str | None:
 
 
 class MultiChannelObject(MiNObject):
-    """Wrap a holder child, resolving its object, sockets and material from Blender."""
+    """Wrap one geometry tree and its shared material on a dataset child.
+
+    `sources` lists import nodes. `channels` lists grid and mesh outputs.
+    One import can feed several outputs, and an output can combine several
+    imports. Both mappings reflect the current Blender graph.
+
+    Use `with obj.edit():` to wire nodes. New imports bind to data when the
+    block closes successfully. Existing channels expose their shader controls
+    outside an edit.
+    """
     min_type = min_keys.MULTICHANNEL
     dataset: _dataset.Dataset
     _session: _EditSession | None = None
@@ -104,6 +113,7 @@ class MultiChannelObject(MiNObject):
 
     @property
     def exists(self) -> bool:
+        """Whether the graph currently resolves to a managed child of this holder."""
         if self._selector is not None:
             return self.dataset._objects_by_name().get(self._selector) is not None
         try:
@@ -114,6 +124,7 @@ class MultiChannelObject(MiNObject):
 
     @MiNObject.object.getter  # type: ignore[attr-defined]  # Retain databpy’s setter.
     def object(self) -> bpy.types.Object:
+        """Underlying Blender object. A lazy default graph must exist before access."""
         if self._selector is None:
             child = super().object
             holder = self.dataset.holder
@@ -139,10 +150,12 @@ class MultiChannelObject(MiNObject):
 
     @property
     def material(self) -> bpy.types.Material:
+        """Shared Blender material containing this object’s volume and mesh shader branches."""
         return self.object.data.materials[0]
 
     @property
     def node_tree(self) -> bpy.types.GeometryNodeTree:
+        """Geometry Nodes tree of this object’s managed modifier."""
         return self.node_group
 
     @property

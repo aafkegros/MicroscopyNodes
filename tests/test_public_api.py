@@ -1,6 +1,6 @@
 """Contracts used by interactive help, editors and generated API documentation."""
 from functools import cached_property
-from inspect import get_annotations, isfunction, signature
+from inspect import get_annotations, getdoc, isclass, isfunction, signature
 from pathlib import Path
 from typing import get_args, get_overloads, get_type_hints
 
@@ -67,6 +67,30 @@ def check_hints(func):
         assert set(signature(variant).parameters) - {"self", "cls"} <= hints.keys(), variant
 
 
+def test_public_help():
+    from microscopynodes.blender_objects.shader_edit import ShaderEdit, VolumeShaderEdit
+
+    classes = {ShaderEdit, VolumeShaderEdit}
+    for namespace in (micn, micn.api, micn.recipes, micn.nodes, micn.nodes.geometry, micn.nodes.shader):
+        assert getdoc(namespace), namespace.__name__
+        for name in namespace.__all__:
+            item = getattr(namespace, name)
+            if isfunction(item) or isclass(item):
+                assert item.__doc__, name
+            if isclass(item):
+                classes.add(item)
+
+    for cls in classes:
+        for base in cls.__mro__:
+            if not base.__module__.startswith("microscopynodes."):
+                continue
+            for name, value in vars(base).items():
+                if name.startswith("_") and name != "__call__":
+                    continue
+                if isinstance(value, (property, cached_property, classmethod, staticmethod)) or isfunction(value):
+                    assert value.__doc__, f"{base.__name__}.{name}"
+
+
 def test_runtime_type_hints():
     for name in micn.__all__:
         func = getattr(micn, name)
@@ -130,7 +154,8 @@ def reference_pages(tmp_path_factory):
     )
     return {
         file.parent.name: file.read_text(encoding="utf-8")
-        for file in (site / "api").glob("*/index.html")
+        for file in [*(site / "api").glob("*/index.html"), site / "python_reference/index.html",
+                     site / "node_reference/index.html"]
     }
 
 
@@ -159,6 +184,18 @@ def test_reference_exports(reference_pages):
             }
             rows = re.findall(r"<td><code>(\.[io]\.[^<]+)</code></td>\s*<td><code>([^<]+)</code>", section)
             assert dict(rows) == expected, name
+
+
+def test_reference_help(reference_pages):
+    for page, obj in (
+        ("python_reference", micn), ("node_reference", micn.nodes), ("recipes", micn.recipes),
+        ("geometry", micn.nodes.geometry), ("shader", micn.nodes.shader),
+        ("VolumeBranch", micn.VolumeBranch.contrast_limits),
+        ("VolumeChannel", micn.VolumeChannel.grid),
+        ("geometry", ImportMicroscopyVolume.affine),
+        ("shader", micn.nodes.shader.MeshShaderNodes.shader),
+    ):
+        assert getdoc(obj).splitlines()[0] in reference_pages[page], page
 
 
 def test_generated_reference(reference_pages):
