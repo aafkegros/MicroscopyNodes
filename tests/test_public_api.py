@@ -194,7 +194,7 @@ def test_scene_scale_matches_blender_choices():
 
 
 @pytest.fixture(scope="module")
-def reference_pages(tmp_path_factory):
+def reference_site(tmp_path_factory):
     import subprocess
     import sys
 
@@ -204,11 +204,88 @@ def reference_pages(tmp_path_factory):
         [sys.executable, "-m", "tests.build_reference", str(site)],
         cwd=Path(__file__).resolve().parents[1], check=True,
     )
+    return site
+
+
+@pytest.fixture(scope="module")
+def reference_pages(reference_site):
+    site = reference_site
     return {
         file.parent.name: file.read_text(encoding="utf-8")
         for file in [*(site / "api").glob("*/index.html"), site / "python_reference/index.html",
                      site / "node_reference/index.html"]
     }
+
+
+@pytest.fixture(scope="module")
+def reference_markdown(reference_site, reference_pages):
+    path = "api/microscopynodes-api.md"
+    assert f'<a download href="../{path}">' in reference_pages["python_reference"]
+    return (reference_site / path).read_text(encoding="utf-8")
+
+
+def test_markdown_exports_and_links(reference_markdown, reference_pages):
+    import re
+    import markdown
+
+    text = reference_markdown
+    rendered = markdown.markdown(text, extensions=["toc", "tables", "fenced_code"])
+    ids = set(re.findall(r'id="([^"]+)"', rendered))
+    links = set(re.findall(r'href="#([^"]+)"', rendered))
+    assert links and links <= ids
+    assert "::: " not in text and "--8<--" not in text
+    names = set(micn.__all__) - {"nodes", "recipes"}
+    names.update(micn.recipes.__all__)
+    for kind in micn.nodes.__all__:
+        names.update(getattr(micn.nodes, kind).__all__)
+    for name in names:
+        assert text.count(f"\n### {name}\n") == 1
+        assert name.lower() in links
+
+    html_ids = re.findall(r'id="(microscopynodes\.[^"]+)"', " ".join(reference_pages.values()))
+    members = {f"{owner}.{name}" for path in html_ids
+               for owner, name in [path.split(".")[-2:]] if owner[0].isupper()}
+    assert set(re.findall(r"^#### `(.+?)`$", text, re.MULTILINE)) == members
+    assert "channels: list[ChannelModel]" in text
+    assert micn.SourceModel.model_fields["affine"].description in text
+    assert getdoc(micn.VolumeChannel.grid) in text
+
+
+def test_markdown_signatures(reference_markdown, reference_pages):
+    import ast
+    from collections import Counter
+    import html
+    import re
+
+    def signatures(blocks):
+        # Compare overloads after normalizing line wrapping, quotes and qualified type names.
+        for block in blocks:
+            for signature in block.strip().split("\n\n"):
+                if re.match(r"^\w+\(", signature):
+                    declaration = ast.parse(f"def {signature}: pass")
+                    yield re.sub(r"\b(?:[a-zA-Z_]\w*\.)+([a-zA-Z_]\w*)", r"\1", ast.unparse(declaration))
+
+    code = re.findall(r"```python\n(.*?)\n```", reference_markdown, re.DOTALL)
+    html_code = [
+        html.unescape(re.sub(r"<[^>]+>", "", block))
+        for page in reference_pages.values()
+        for block in re.findall(r"<pre[^>]*>(.*?)</pre>", page, re.DOTALL)
+    ]
+    assert Counter(signatures(code)) == Counter(signatures(html_code))
+
+
+def test_markdown_node_tables(reference_markdown, reference_pages):
+    import re
+
+    for kind in micn.nodes.__all__:
+        for name in getattr(micn.nodes, kind).__all__:
+            section = reference_markdown.split(f"\n### {name}\n")[1].split("\n### ")[0]
+            page = reference_pages[kind].split(f'<h2 id="{name.lower()}">')[1].split("<h2 ")[0]
+            rows = re.findall(r"^\| `([.][io]\.\w+)` \| `([^`]+)` \|$", section, re.MULTILINE)
+            expected = re.findall(r"<td><code>([.][io]\.\w+)</code></td>\s*<td><code>([^<]+)</code>", page)
+            assert [(socket, value.replace(r"\|", "|")) for socket, value in rows] == expected, name
+            assert section.count("import_node.update_source(") == page.count("import_node.update_source(")
+    assert "`.i[0]` through `.i[count - 1]` | `ShaderSocket`" in reference_markdown
 
 
 def test_reference_exports(reference_pages):

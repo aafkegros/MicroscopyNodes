@@ -50,4 +50,6 @@ Checked all six listings with Blender 5.2’s console completion function. The [
 
 ## 8. Generate a Markdown API reference
 
-Build a single downloadable reference from the same public descriptions, signatures, Pydantic fields and socket declarations used by the HTML pages. Check export coverage, overloads, socket types and internal links against the generated HTML. Keep the artifact independent of the handwritten guide.
+Implemented. The API overview links to `api/microscopynodes-api.md`. [The generator](../../docs_markdown.py) uses the same Griffe objects, Pydantic field handling and node group tables as the HTML reference. MkDocs copies the Markdown as a download on each build.
+
+Run `python -m tests.build_reference site-reference` for a standalone reference build. The [reference tests](../../tests/test_public_api.py) check the download link, internal navigation, exports, members, overload signatures, field descriptions and socket types independently of the handwritten guide.

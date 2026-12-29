@@ -2,8 +2,17 @@
 import ast
 from pathlib import Path
 
-from griffe import load
+from griffe import load, load_extensions
 from mkdocs.structure.files import File
+
+from docs_markdown import render_reference
+
+
+class _MarkdownDownload(File):
+    """Copy the generated Markdown verbatim instead of rendering it as a page."""
+
+    def is_documentation_page(self):
+        return False
 
 
 def _signature_types(package, exports):
@@ -28,7 +37,7 @@ def _signature_types(package, exports):
                     if not path.startswith(package.path + ".") or path in public:
                         continue
                     target = package[path.removeprefix(package.path + ".")]
-                    if target.is_private:
+                    if target.is_private or target.canonical_path in public:
                         continue
                     if target.is_attribute or target.is_type_alias or (
                         target.is_class and str(annotation).startswith("AbstractContextManager[")
@@ -38,7 +47,8 @@ def _signature_types(package, exports):
 
 
 def on_files(files, config):
-    package = load("microscopynodes", search_paths=[Path(config.docs_dir).parent], allow_inspection=False)
+    package = load("microscopynodes", search_paths=[Path(config.docs_dir).parent],
+                   allow_inspection=False, extensions=load_extensions("docs_fields"))
     exports = [package[name] for name in package.exports]
     functions = [item for item in exports if item.is_function]
     classes = [item for item in exports if item.is_class]
@@ -50,11 +60,15 @@ def on_files(files, config):
         return path
 
     nav = [{"Overview": "python_reference.md"}]
-    index = ["# microscopynodes", package.docstring.value]
-    for title, items in (("Functions", functions), ("Classes", classes), ("Types", types)):
+    download = "api/microscopynodes-api.md"
+    index = ["# microscopynodes", f"[Download the Markdown API reference]({download}){{download}}",
+             package.docstring.value]
+    sections = {"Functions": functions, "Classes": classes, "Types": types}
+    for title, items in sections.items():
+        items.sort(key=lambda item: item.name.casefold())
         index.append(f"## {title}")
         links, directives, class_pages = [], [], []
-        for obj in sorted(items, key=lambda item: item.name.casefold()):
+        for obj in items:
             directive = f"::: {obj.path}"
             if title == "Classes":
                 path = f"api/{obj.name}.md"
@@ -68,7 +82,8 @@ def on_files(files, config):
         nav.append({title: class_pages or page(f"api/{title.lower()}.md", "\n\n".join([f"# {title}", *directives]))})
 
     recipes = package["recipes"]
-    directives = [f"::: {recipes.path}.{name}" for name in sorted(recipes.exports)]
+    sections[recipes.path] = [recipes[name] for name in sorted(recipes.exports)]
+    directives = [f"::: {item.path}" for item in sections[recipes.path]]
     path = page("api/recipes.md", "\n\n".join([f"# {recipes.path}", recipes.docstring.value, *directives]))
     nav.append({recipes.path: path})
     index.append(f"## [{recipes.path}]({path})")
@@ -76,16 +91,20 @@ def on_files(files, config):
     nodes = package["nodes"]
     nav.append({nodes.path: "node_reference.md"})
     node_index = [f"# {nodes.path}", nodes.docstring.value]
+    node_pages = {}
     for kind in sorted(nodes.exports):
         module = nodes[kind]
         groups = [module[name] for name in sorted(module.exports, key=str.casefold)]
-        path = page(f"api/{kind}.md", _node_reference(module, groups))
+        node_pages[module.path] = _node_reference(module, groups)
+        path = page(f"api/{kind}.md", node_pages[module.path])
         nav.append({module.path: path})
         node_index.append(f"## [{module.path}]({path})")
         node_index.append(" · ".join(f"[`{g.name}`]({path}#{g.name.lower()})" for g in groups))
     page("node_reference.md", "\n\n".join(node_index))
     index.append("## [microscopynodes.nodes](node_reference.md)")
     page("python_reference.md", "\n\n".join(index))
+    markdown = render_reference(package, sections, node_pages)
+    files.append(_MarkdownDownload.generated(config, download, content=markdown))
     for section in config.nav:
         if isinstance(section, dict) and "API reference" in section:
             section["API reference"] = nav
