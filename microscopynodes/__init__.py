@@ -55,20 +55,15 @@ def __dir__() -> list[str]:
     return sorted(__all__)
 
 
-# print('getting classes')
-all_classes = (
-    ui.CLASSES +
-    ui.node_menus.CLASSES
-)
+all_classes = ui.CLASSES + ui.node_menus.CLASSES
 
-# print(all_classes)
+
 def _test_register():
     try:
         register()
     except Exception:
         unregister()
         register()
-        pass
 
 
 def register() -> None:
@@ -81,22 +76,20 @@ def register() -> None:
         bpy.utils.register_class(_VolumeNode)
     for op in all_classes:
         try:
-            # print(op)
             bpy.utils.register_class(op)
-        except Exception as e:
-            # print(op, e)
+        except Exception:
             pass
     ui.properties.register_scene_props()
     ui.node_menus.register()
     prefs = addon_preferences(bpy.context)
-    try: 
+    try:
         prefs.channels[0].name
     except:
         try:
             prefs.set_channels(bpy.context)
         except AttributeError:
             pass
-    return
+
 
 def unregister() -> None:
     """Stop RAM streams and remove Microscopy Nodes controls, properties and handlers from Blender.
@@ -111,8 +104,7 @@ def unregister() -> None:
     for op in all_classes:
         try:
             bpy.utils.unregister_class(op)
-        except Exception as e:
-            # print(op, e)
+        except Exception:
             pass
     if _VolumeNode.is_registered:
         bpy.utils.unregister_class(_VolumeNode)

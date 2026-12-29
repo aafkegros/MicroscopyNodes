@@ -46,6 +46,22 @@ def test_extension_imports_are_relocatable():
     assert not [(src, dst) for src, dst in imports() if dst.split(".")[0] in forbidden]
 
 
+def test_relative_import_paths_exist():
+    """Catch stale paths in deferred imports and type annotations after module moves."""
+    modules = {
+        ".".join(path.relative_to(PACKAGE.parent).with_suffix("").parts).removesuffix(".__init__")
+        for path in PACKAGE.rglob("*.py")
+    }
+    for path in PACKAGE.rglob("*.py"):
+        package = ".".join(path.parent.relative_to(PACKAGE.parent).parts)
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                # "from . import X" can refer to a package export or a submodule.
+                base = resolve_name("." * node.level + (node.module or ""), package)
+                assert base in modules, f"{path}:{node.lineno} imports missing module {base}"
+
+
 def test_only_package_root_imports_api_exports():
     assert {src for src, dst in imports() if dst == ".api"} == {"__init__"}
 

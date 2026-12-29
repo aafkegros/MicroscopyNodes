@@ -51,7 +51,7 @@ microscopynodes/
     nodes/
         geometry/
         shader/
-    blender/             collections, keyframes, modifiers, layout, constants, scene_scale
+    blender/             keyframes, modifiers, layout, constants, scene_scale
     ui/                  panel, properties, settings, preferences, operators, channels, array_options, file_selection, node_menus
 ```
 
@@ -126,11 +126,13 @@ Implemented. The [regression scenarios](../../tests/examples/) and CSV fixtures 
 
 Verified representative Blender scenarios, generated references, mypy and Pyright in a temporary tree without `design/`. The guide author can revise the original scripts in `design/python_api/examples/` independently. The documentation site continues to use those drafts.
 
-## Remaining passes
+## 9. Verify the layout
 
-| Pass | Scope | Targeted verification |
-| --- | --- | --- |
-| 9. Verify the layout | Remove unused internal forwarding modules, verify packaging and reconcile generated references. Keep a short lasting contributor overview with the code. | Import inventory, extension registration, saved-scene smoke check and generated API reference checks |
+Complete. The [contributor overview](../../CONTRIBUTING.md) records package responsibilities and the two worker entry points. The audit found no remaining forwarding modules to retire. Removed the unused internal collection helpers and added a check for missing relative import paths, including deferred and type-only imports.
+
+Built the three platform archives with Blender 5.2.6 and compared their contents with the source tree and platform manifests. Installed the macOS ARM64 archive in a disposable profile, registered the extension twice with an intervening disable, then saved and reopened a packed volume without starting a reader. Linux and Windows received archive checks only.
+
+Targeted checks passed for import boundaries, GUI and Python parity, worker startup, saved scenes, public signatures, completion and the strict generated API reference. All nine passes are complete.
 
 ## Before removing design/
 
