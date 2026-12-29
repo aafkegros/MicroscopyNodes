@@ -1,5 +1,5 @@
 """Build shader branches in live Blender material trees using nodebpy."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
 import bpy
@@ -13,6 +13,7 @@ from ...blender.layout import expand_node_ui
 from ...materials.slicing import insert_slicing, slicing_node
 from ...materials.colormap import configure_label_colors
 from ...models import MeshShader, VolumeShader
+from ...models.shader import default_colormap
 from . import AddShaders, FilterGeometryByAttribute, RemapObjectID, mesh_shader, volume_shader
 from .histogram import draw_histogram
 
@@ -191,8 +192,13 @@ def mesh_branch(frame: bpy.types.NodeFrame, *, name: str, identifier: str, slot:
 
 
 def add_branch(combined: bpy.types.ShaderNodeGroup, target: bpy.types.NodeSocket,
-               style: VolumeShader | MeshShader, defaults: BranchDefaults | None) -> None:
+               style: VolumeShader | MeshShader | None = None, defaults: BranchDefaults | None = None) -> None:
     """Connect the shader for a live bundle input, retaining existing slot assignments."""
+    if style is None:
+        style = VolumeShader() if target.type == "VALUE" else MeshShader()
+    if style.colormap is None:
+        index = list(target.node.inputs).index(target)
+        style = replace(style, colormap=default_colormap(index))
     tree = combined.id_data
     slot = _available_slot(combined)
     identifier = "out_" + uuid4().hex[:12]

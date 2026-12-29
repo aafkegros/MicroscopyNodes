@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import replace
 from typing import Self, overload
 
 import bpy
@@ -16,7 +15,6 @@ from .sources import Import, ImportGroup, Sources, _wrap_volume, is_managed_impo
 from ..models import MeshShader, SourceModel, VolumeShader
 from ..models.source import source_model
 from ..models.names import unique_channel_name, validate_channel_name
-from ..models.shader import default_colormap
 from ..models.types import Affine, CacheOption, FileCacheOption, FilePath, Image, PixelSize, Resolution
 from ..blender.layout import channel_frame
 from ..blender.modifiers import get_min_gn
@@ -397,10 +395,6 @@ class MultiChannelObject(MiNObject):
         volume = socket.type == "VALUE" if socket is not None else isinstance(shader, VolumeShader)
         combined = shaders.ensure_combiner(tree, volume=volume)
         target = geometry.add_bundle_input(self.node_tree, name, socket, grid=volume)
-        if shader is None:
-            shader = VolumeShader() if volume else MeshShader()
-        if shader.colormap is None:
-            shader = replace(shader, colormap=default_colormap(len(names)))
         shaders.add_branch(combined, target, shader, defaults)
         return self.channels[target.name]
 

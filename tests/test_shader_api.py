@@ -383,3 +383,79 @@ def test_shader_paths_example(example):
     material = result["sphere"].active_material
     assert result["surface"].shader.node.id_data == material.node_tree
     assert len(result["histogram"].mapping.curves[0].points) == 32
+
+
+def test_channel_shader_menu(sources):
+    from types import SimpleNamespace
+    from microscopynodes.ui.node_menus import shader
+
+    ds = pair()
+    obj = ds.volume
+    bpy.context.view_layer.objects.active = obj.object
+    tree = obj.material.node_tree
+    bundle = obj.node_tree.nodes["Channel Bundle"]
+    bundle.bundle_items.new("FLOAT", "Signal")
+    bundle.bundle_items.new("GEOMETRY", "Outline")
+    original = obj.channels["A"].shader
+    original.opacity = .37
+    frame = original.frame
+    geometry_nodes = set(obj.node_tree.nodes)
+    rows = {}
+
+    def row():
+        item = SimpleNamespace()
+        def operator(identifier, *, text, icon, **kwargs):
+            assert identifier == "microscopynodes.add_channel_shader"
+            item.icon = icon
+            rows[text] = item
+            return item
+        item.operator = operator
+        return item
+
+    menu = SimpleNamespace(layout=SimpleNamespace(row=row))
+    context = SimpleNamespace(object=obj.object, space_data=SimpleNamespace(edit_tree=tree))
+    shader.MIN_MT_CHANNEL_SHADER_ADD.draw(menu, context)
+    assert list(rows) == ["A", "B", "Signal", "Outline"]
+    assert not rows["A"].enabled and not rows["B"].enabled
+    assert rows["Signal"].enabled and rows["Signal"].icon == "VOLUME_DATA"
+    assert rows["Outline"].enabled and rows["Outline"].icon == "MESH_DATA"
+
+    def add(item):
+        return bpy.ops.microscopynodes.add_channel_shader(socket_id=item.socket_id, object_uid=item.object_uid)
+
+    assert add(rows["A"]) == {"CANCELLED"}
+    for name in ("Signal", "Outline"):
+        assert add(rows[name]) == {"FINISHED"}
+        assert obj.channels[name].shader.attribute.attribute_name == name
+        assert add(rows[name]) == {"CANCELLED"}
+    assert obj.channels["Signal"].shader_slot == 2
+    assert obj.channels["Outline"].shader_slot == 0
+    assert original.frame == frame and original.opacity == pytest.approx(.37)
+    assert list(obj.channels) == list(rows) and set(obj.node_tree.nodes) == geometry_nodes
+    rows.clear()
+    shader.MIN_MT_CHANNEL_SHADER_ADD.draw(menu, context)
+    assert all(not item.enabled for item in rows.values())
+    context.space_data.edit_tree = bpy.data.node_groups.new("Other", "ShaderNodeTree")
+    assert shader.channel_target(context) is None
+
+
+def test_channel_shader_rechecks_target_and_preserves_custom_output(sources):
+    ds = pair()
+    with ds.multichannel("Other") as other:
+        pass
+    for obj in (ds.volume, other):
+        obj.node_tree.nodes["Channel Bundle"].bundle_items.new("GEOMETRY", "Outline")
+    target = ds.volume.node_tree.nodes["Channel Bundle"].inputs["Outline"]
+    args = dict(object_uid=ds.volume.object.session_uid, socket_id=target.identifier)
+    bpy.context.view_layer.objects.active = other.object
+    assert bpy.ops.microscopynodes.add_channel_shader(**args) == {"CANCELLED"}
+    assert other.channels["Outline"].shader_slot is None
+
+    bpy.context.view_layer.objects.active = ds.volume.object
+    tree = ds.volume.material.node_tree
+    surface = tree.get_output_node("ALL").inputs["Surface"]
+    custom = tree.nodes.new("ShaderNodeBsdfDiffuse")
+    tree.links.new(custom.outputs[0], surface)
+    nodes = set(tree.nodes)
+    assert bpy.ops.microscopynodes.add_channel_shader(**args) == {"CANCELLED"}
+    assert surface.links[0].from_node == custom and set(tree.nodes) == nodes

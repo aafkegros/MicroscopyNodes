@@ -16,6 +16,30 @@ from ..nodes.shader.builders import combiner
 from ..nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
 
 
+def branch_for_input(tree, target):
+    """Resolve a bundle input's live shader link without creating object wrappers during UI drawing."""
+    add = combiner(tree, volume=target.type == "VALUE")
+    if add is None:
+        return None
+    for index, socket in enumerate(add.inputs):
+        if not socket.is_linked:
+            continue
+        link = socket.links[0]
+        frame = link.from_node.parent
+        if frame is None:
+            continue
+        key = frame.get("_MiN_bundle_socket")
+        if key == target.identifier:
+            return index, link, frame
+        if key is None:
+            # Legacy frames used the same channel suffix as the bundle mapping.
+            combine = target.node
+            suffix = frame.name.removeprefix("[frame_").removesuffix("]")
+            if combine.get("channel_" + suffix) == target.name:
+                return index, link, frame
+    return None
+
+
 def inclusion_control(modifier, node):
     """Return the editable control or None for a computed field."""
     socket = node.inputs["Include"]
@@ -139,26 +163,7 @@ class _Channel:
         materials = self._owner.object.data.materials
         if not materials or not materials[0] or not materials[0].node_tree:
             return None
-        add = combiner(materials[0].node_tree, volume=isinstance(self, VolumeChannel))
-        if add is None:
-            return None
-        for index, socket in enumerate(add.inputs):
-            if not socket.is_linked:
-                continue
-            link = socket.links[0]
-            frame = link.from_node.parent
-            if frame is None:
-                continue
-            key = frame.get("_MiN_bundle_socket")
-            if key == self._socket_id:
-                return index, link, frame
-            if key is None:
-                # Legacy frames used the same channel suffix as the bundle mapping.
-                combine = target.node
-                suffix = frame.name.removeprefix("[frame_").removesuffix("]")
-                if combine.get("channel_" + suffix) == target.name:
-                    return index, link, frame
-        return None
+        return branch_for_input(materials[0].node_tree, target)
 
     @property
     def shader_slot(self) -> int | None:
