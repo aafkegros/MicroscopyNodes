@@ -2,6 +2,7 @@ import textwrap
 
 import bpy
 from ..importing.reload import valid_reload_object
+from ..io.readers.zarr import OFFLINE_ERROR
 from .array_options import selected_array_option
 from .file_selection import EXPERIMENTAL_NOTICE, ISSUE_URL
 from .settings import MIXED_SETTINGS, get_cache_dir, reload_selection
@@ -11,6 +12,24 @@ def wrapped(text, width, ui_scale):
     """Lines of text that fit labels in a region of this width in pixels. Approximate: characters differ in width."""
     columns = max(int((width - 30) / (7.5 * (ui_scale or 1.0))), 20)
     return [part for line in text.splitlines() for part in textwrap.wrap(line, columns)]
+
+
+def draw_online_access(layout, context):
+    """Offer Blender's own preference only for a blocked network request."""
+    scene = context.scene
+    if OFFLINE_ERROR not in scene.MiN_progress_str:
+        return
+    if not bpy.app.online_access:
+        if bpy.app.online_access_override:
+            layout.label(text="Restart Blender without --offline-mode", icon="INFO")
+        else:
+            layout.prop(context.preferences.system, "use_online_access", text="Allow Online Access", toggle=True)
+    elif not scene.MiN_enable_ui and scene.MiN_input_file:
+        # A failed metadata read leaves Load disabled. Reapply the same URL
+        # without opening the file browser or starting the dataset import.
+        row = layout.row()
+        row.operator_context = "EXEC_DEFAULT"
+        row.operator("microscopynodes.select_path", text="Retry Metadata", icon="FILE_REFRESH").filepath = scene.MiN_input_file
 
 
 class TIFLoadPanel(bpy.types.Panel):
@@ -41,6 +60,7 @@ class TIFLoadPanel(bpy.types.Panel):
                     layout.operator("microscopynodes.cancel_load", text="Cancel", icon="CANCEL")
                 else:
                     layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
+                    draw_online_access(layout, context)
                 return
             mixed = bool(path and settings is None)
             if mixed:
@@ -149,6 +169,7 @@ class TIFLoadPanel(bpy.types.Panel):
                 message = message.removesuffix(ISSUE_URL).rstrip()
             for ix, line in enumerate(wrapped(message, context.region.width, context.preferences.system.ui_scale)):
                 error.label(text=line, icon="ERROR" if ix == 0 else "BLANK1")
+            draw_online_access(layout, context)
             actions = layout.row(align=True)
             actions.operator("microscopynodes.copy_load_message", text="Copy Error", icon="COPYDOWN")
             if experimental_error:

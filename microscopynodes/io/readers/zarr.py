@@ -25,6 +25,7 @@ OME_ZARR_V_0_1_KWARGS = dict(dimension_separator=".")
 
 # The standalone RAM worker receives requests already checked by its host.
 online_access: Callable[[], bool] | None = None
+OFFLINE_ERROR = "Blender is offline. Enable Allow Online Access to read remote microscopy data."
 
 
 def check_source_access(source):
@@ -33,7 +34,7 @@ def check_source_access(source):
     if not separator or scheme.lower() in {"file", "array"} or len(scheme) == 1:
         return
     if online_access is not None and not online_access():
-        raise RuntimeError("Blender is offline. Enable Allow Online Access to read remote microscopy data.")
+        raise RuntimeError(OFFLINE_ERROR)
 
 
 class OmeZarrLoadError(ValueError):

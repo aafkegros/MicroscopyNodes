@@ -405,3 +405,43 @@ def test_offline_after_remote_metadata(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="Allow Online Access"):
         worker.start(object(), [(plan, 0, 0)])
     assert worker.process is None
+
+
+def test_online_access_panel_and_retry(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from microscopynodes.io.readers import zarr as reader
+    from microscopynodes.ui import panel
+
+    app = SimpleNamespace(online_access=False, online_access_override=False)
+    monkeypatch.setattr(panel, "bpy", SimpleNamespace(app=app))
+    monkeypatch.setattr(reader, "online_access", lambda: app.online_access)
+    uri = "https://example.invalid/retry.zarr"
+    path = write_multiscale(tmp_path / "image.zarr", CZYX_AXES,
+                            [level("0", (1, 4, 4, 4), [1, 1, 1, 1])], version="0.5")
+    group = zarr.open_group(path, mode="r")
+    monkeypatch.setattr(zarr, "open_group", lambda *args, **kwargs: group)
+    scene = load(uri)
+    assert not scene.MiN_enable_ui
+    layout = Mock()
+    panel.draw_online_access(layout, bpy.context)
+    layout.prop.assert_called_once_with(bpy.context.preferences.system, "use_online_access",
+                                        text="Allow Online Access", toggle=True)
+
+    app.online_access_override = True
+    layout.reset_mock()
+    panel.draw_online_access(layout, bpy.context)
+    layout.prop.assert_not_called()
+    assert "--offline-mode" in layout.label.call_args.kwargs["text"]
+
+    app.online_access_override = False
+    app.online_access = True
+    panel.draw_online_access(layout, bpy.context)
+    row = layout.row.return_value
+    assert row.operator_context == "EXEC_DEFAULT"
+    assert row.operator.call_args.args[0] == "microscopynodes.select_path"
+    assert row.operator.return_value.filepath == uri
+    assert bpy.ops.microscopynodes.select_path(filepath=uri) == {"FINISHED"}
+    assert scene.MiN_enable_ui and reader.OFFLINE_ERROR not in scene.MiN_progress_str
+    scene.MiN_input_file = ""
