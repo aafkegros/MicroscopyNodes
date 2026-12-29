@@ -95,6 +95,48 @@ def test_live_views(sources, storage):
     assert attached.surface.object == surface
 
 
+def test_reload_follows_active_dataset(sources):
+    from microscopynodes.ui.properties import _follow_active_object
+
+    scene = bpy.context.scene
+    first, second = [Dataset(path, cache_option="PATH", cache_path=path.parent) for path in sources]
+    nested = bpy.data.objects.new("Annotation", None)
+    scene.collection.objects.link(nested)
+    nested.parent = second.volume.object
+
+    def select(obj):
+        if obj is not None:
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        # Background tests have no UI event loop to dispatch the message bus.
+        _follow_active_object()
+
+    select(first.holder.object)
+    assert scene.MiN_reload == first.holder.object
+    assert scene.MiN_input_file == str(sources[0])
+    scene.MiN_cache_option = "IN_RAM"
+    select(first.axes.object)
+    select(first.volume.object)
+    assert scene.MiN_cache_option == "IN_RAM"
+
+    wm = bpy.context.window_manager
+    wm.MiN_load_running = True
+    try:
+        select(second.slicecube.object)
+        assert scene.MiN_reload == first.holder.object
+    finally:
+        wm.MiN_load_running = False
+    select(nested)
+    assert scene.MiN_reload == second.holder.object
+    assert scene.MiN_input_file == str(sources[1])
+    assert scene.MiN_cache_option == "PATH"
+
+    nested.parent = None
+    select(None)
+    select(nested)
+    assert scene.MiN_reload == second.holder.object
+
+
 def test_single_file_panel_cannot_replace_mixed_graph(sources):
     from microscopynodes.ui.settings import parse_blender_ui
 

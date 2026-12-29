@@ -22,6 +22,39 @@ from .file_selection import change_array_option, change_channel_ax, change_path
 from .settings import update_reload
 
 
+_selection_owner = object()
+
+
+def _follow_active_object():
+    """Follow dataset selections without resetting pending edits within a holder."""
+    context = bpy.context
+    if context.window_manager.MiN_load_running or context.view_layer is None:
+        return
+    scene = context.scene
+    obj = context.view_layer.objects.active
+    if obj is None or not obj.select_get(view_layer=context.view_layer):
+        return
+    while obj is not None:
+        if obj == scene.MiN_reload:
+            return
+        if poll_holder(scene, obj):
+            scene.MiN_reload = obj
+            return
+        obj = obj.parent
+
+
+@bpy.app.handlers.persistent
+def _subscribe_selection(_file=None):
+    # Blender clears message bus subscriptions when opening a file.
+    bpy.msgbus.clear_by_owner(_selection_owner)
+    bpy.msgbus.subscribe_rna(
+        key=(bpy.types.LayerObjects, "active"),
+        owner=_selection_owner,
+        args=(),
+        notify=_follow_active_object,
+    )
+
+
 def update_load_with_mask(scene, context):
     if scene.MiN_load_with_mask:
         scene.MiN_update_settings = False
@@ -221,16 +254,23 @@ def register_scene_props():
     )
     bpy.types.Scene.MiN_reload = PointerProperty(
         name="",
-        description="Reload data of Microscopy Nodes object.\nCan be used to replace deleted (temp) files, change resolution, or channel settings.\nUsage: Point to previously loaded microscopy data.",
+        description="Select a dataset holder or one of its objects to set the reload target. "
+                    "Reload to replace cached files, change resolution or update channel settings",
         type=bpy.types.Object,
         poll=poll_holder,
         update=update_reload,
     )
     bpy.types.Scene.MiN_array_options = CollectionProperty(type=ArrayOption)
     bpy.types.Scene.MiN_channelList = CollectionProperty(type=ChannelDescriptor)
+    _subscribe_selection()
+    if _subscribe_selection not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_subscribe_selection)
 
 
 def unregister_scene_props():
+    bpy.msgbus.clear_by_owner(_selection_owner)
+    if _subscribe_selection in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_subscribe_selection)
     for prop in (
         "MiN_array_options",
         "MiN_channelList",
