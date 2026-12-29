@@ -1,6 +1,6 @@
 # Python API and shared GUI builders
 
-**Status** The seven implementation phases, [node migration](node_rewrite.md) and [RAM rewrite](ram_rewrite.md) are implemented. The [release checklist](#7-release-and-document) is separate. The [scripting guide](README.md), [runnable examples](examples/) and [reference generator](../../docs_reference.py) describe the public interface. The [stubs](stubs/microscopynodes/) check that interface during development. The extension ships inline annotations.
+**Status** The seven implementation phases, [node migration](node_rewrite.md) and [RAM rewrite](ram_rewrite.md) are implemented. The [release checklist](#7-release-and-document) is separate. The [scripting guide](README.md), [runnable examples](examples/) and [reference generator](../../docs_reference.py) describe the public interface. The [stubs](../../tests/typing/stubs/microscopynodes/) check that interface during development. The extension ships inline annotations.
 
 **Planned follow-up** [Editable microscopy volume imports](import_node.md) covers the Python custom group, per-import storage and independent RAM budgets.
 
@@ -144,7 +144,7 @@ Each included RAM import requests a view, even when disconnected. The reader use
 
 ### 7. Release and document
 
-The [GUI guide](../../docs/python_api.md), [examples](examples/), [public contract tests](../../tests/test_public_api.py) and [installed extension check](check_installed.py) are available. For a release, verify both import namespaces, run the full suite in the pinned environment when authorized, execute the examples against the installed extension without stubs, check interactive cancel/retry and undo/redo, and render the masking and projection examples in the background. Publication is a separate decision.
+The [GUI guide](../../docs/python_api.md), [examples](examples/), [public contract tests](../../tests/test_public_api.py) and [installed extension check](../../tests/check_installed.py) are available. For a release, verify both import namespaces, run the full suite in the pinned environment when authorized, execute the examples against the installed extension without stubs, check interactive cancel/retry and undo/redo, and render the masking and projection examples in the background. Publication is a separate decision.
 
 ## Appending to an existing holder
 

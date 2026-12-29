@@ -1,4 +1,4 @@
-"""Check the design against local sources without importing Blender or running examples."""
+"""Check API signatures against local sources without importing Blender or running examples."""
 import ast
 from pathlib import Path
 from zipfile import ZipFile
@@ -18,7 +18,7 @@ def member(tree, name):
 
 
 def signature(function):
-    # The design stubs use shorter names for these two public argument types.
+    # The test stubs use shorter names for these two public argument types.
     aliases = {"FilePath": "Path", "CacheOption": "Cache"}
     for node in ast.walk(function.args):
         if isinstance(node, ast.Name):
@@ -64,7 +64,8 @@ def public_names(module):
 def check_graph_api():
     public = parse(STUBS / "__init__.pyi")
     exports = {item.asname for stmt in public.body if isinstance(stmt, (ast.Import, ast.ImportFrom))
-               for item in stmt.names if item.asname}
+               for item in stmt.names if item.asname and not item.asname.startswith("_")}
+    exports.update(stmt.targets[0].id for stmt in public.body if isinstance(stmt, ast.Assign))
     exports.update(stmt.name for stmt in public.body if isinstance(stmt, ast.FunctionDef))
     root = parse(EXT / "__init__.py")
     names = next(stmt.value.elts for stmt in root.body if isinstance(stmt, ast.Assign)
@@ -140,9 +141,10 @@ def check_nodebpy():
 
 
 if __name__ == "__main__":
-    for pattern in ("**/*.py", "**/*.pyi"):
-        for path in ROOT.glob(pattern):
-            parse(path)
+    for directory in (ROOT, ROOT.parent / "examples"):
+        for path in directory.rglob("*.py*"):
+            if path.suffix in {".py", ".pyi"}:
+                parse(path)
     check_adapters()
     check_graph_api()
     check_groups("geometry", {

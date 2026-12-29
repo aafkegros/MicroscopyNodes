@@ -24,7 +24,7 @@ Check module help, exported names and the rendered namespace pages.
 
 Implemented. The 13 menu inputs on exported groups accept their Blender labels or a link. Shader math operations follow Blender’s Math node. Label-only imports offer file storage, while grid imports also offer RAM. Scene placement accepts the Blender presets or an XYZ tuple. Paths, names, data units and custom palettes stay open.
 
-Check the live Blender menus and scene enums alongside the positive and negative calls in [check_types.py](check_types.py). The generated reference includes named menu choices alongside the group signatures.
+Check the live Blender menus and scene enums alongside the positive and negative calls in [check_types.py](../../tests/typing/check_types.py). The generated reference includes named menu choices alongside the group signatures.
 
 ## 4. Improve recipe overloads
 
@@ -36,7 +36,7 @@ The contract checks compare the overloads with the design stubs. The type checks
 
 ## 5. Check inference with Pyright
 
-Implemented. [Pyright](pyright.json) and [Pyright with the design stubs](pyright-stubs.json) check the same [inference contracts](check_types.py) and examples as mypy. Both configurations resolve the native node classes. See the [validation commands](README.md#validation).
+Implemented. [Pyright](../../tests/typing/pyright.json) and [Pyright with the design stubs](../../tests/typing/pyright-stubs.json) check the same [inference contracts](../../tests/typing/check_types.py) and examples as mypy. Both configurations resolve the native node classes. See the [validation commands](README.md#validation).
 
 Pyright 1.1.407 and mypy 2.5.0 agree on the graph edit context, chained nodebpy sockets, shader edits and narrowing of channel and source lookups. A grid import gives `ImportMicroscopyVolume` and `.o.grid` gives `FloatSocketGrid`. A channel lookup keeps both possible branch types until the script checks the channel class.
 

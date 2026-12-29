@@ -221,7 +221,7 @@ ds = micn.load(model)  # Nucleus now has both volume and surface outputs.
 
 ## One loading path
 
-The [public calls](stubs/microscopynodes/__init__.pyi) pass all arguments to the corresponding [model factory](stubs/microscopynodes/models.pyi), then call `load(model)`. Each load creates a new dataset. There is no implicit active viewer or napari dependency.
+The [public calls](../../tests/typing/stubs/microscopynodes/__init__.pyi) pass all arguments to the corresponding [model factory](../../tests/typing/stubs/microscopynodes/models.pyi), then call `load(model)`. Each load creates a new dataset. There is no implicit active viewer or napari dependency.
 
 | Shortcut | Factory | Native behavior |
 | --- | --- | --- |
@@ -339,7 +339,7 @@ For a standalone geometry group, use `nodebpy.TreeBuilder.geometry("My group")` 
 
 ## Geometry ownership
 
-[Scene handles](stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.channels` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. Each wrapper exposes its parent dataset through `.dataset`. Use `read_grid`, `add_channel` and `replace_channel` inside the block. All multichannel objects support `import_grid` for grid sources. A label mesh alone has no grid to reuse. Reopen the context for further graph changes.
+[Scene handles](../../tests/typing/stubs/microscopynodes/scene.pyi) expose the Blender object, node tree, bundle socket and material. The handles `ds.volume`, `ds.surface` and `ds.labelmask` are always available. Reading a handle, its `.exists` flag or its initially empty `.channels` creates no representation. Access to Blender resources such as `.object` before creation raises `RuntimeError`. Calling a handle returns the same context manager as `.edit()`. Creation happens on entry, so `with ds.volume() as volume` and `with ds.volume.edit() as volume` share one implementation. Each wrapper exposes its parent dataset through `.dataset`. Use `read_grid`, `add_channel` and `replace_channel` inside the block. All multichannel objects support `import_grid` for grid sources. A label mesh alone has no grid to reuse. Reopen the context for further graph changes.
 
 | Handle | Meaning |
 | --- | --- |
@@ -391,7 +391,7 @@ A copy reads the actual ramp stops, including manual edits. Applying a style cha
 
 **GUI reloads** use the same branch controls. Update Data leaves styling alone. Update Settings reapplies panel colors and emission, even if the panel values are unchanged. Custom links, derived branches, keyframes and controls omitted by the panel remain in place. Add Empty Channel creates a disconnected bundle entry and matching shader. Connect it in Geometry Nodes or with `replace_channel`.
 
-The [shader contract](stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Identify each managed output by representation and socket identifier. Find its frame and read its current Add Shaders slot from the links. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Each combiner reuses its first free input and grows by one when full. `channel.shader_slot` is `None` when no managed branch is connected.
+The [shader contract](../../tests/typing/stubs/microscopynodes/shader.pyi) separates detached settings (`VolumeShader`, `MeshShader`) from live branches. Each representation owns one material. Identify each managed output by representation and socket identifier. Find its frame and read its current Add Shaders slot from the links. Reuse existing source IDs for legacy default branches. Allocate new IDs independently of channel indices and mutable display names. Each combiner reuses its first free input and grows by one when full. `channel.shader_slot` is `None` when no managed branch is connected.
 
 ```text
 Named grid → Attribute ┬→ contrast ramp → Color LUT ──┐
@@ -417,26 +417,7 @@ The GUI and Python API share the import pipeline. Blender owns the resulting gra
 
 ## Validation
 
-Run these checks from this directory. The syntax and signature check uses Python 3.9+ and optionally checks the local nodebpy wheel. For type checking, use mypy, Pydantic 2 and the extension's pinned nodebpy. Include the repository root after the prototype stubs so the checker reads the native node declarations directly. Mypy targets Python 3.13. Missing third-party imports are treated as untyped. The intentional mistakes in [check_types.py](check_types.py) each require a specific diagnostic. If one disappears, the unused-ignore check fails. These static checks run outside Blender.
-
-```sh
-python3 check_contract.py
-MYPYPATH=../.. python3 -m mypy --python-version 3.13 --follow-imports=silent --ignore-missing-imports \
-    --warn-unused-ignores examples check_contract.py check_types.py
-MYPYPATH=stubs:../.. python3 -m mypy --python-version 3.13 --follow-imports=silent --ignore-missing-imports \
-    --warn-unused-ignores stubs examples check_contract.py check_types.py
-```
-
-Run Pyright against the package and then the design stubs with the same Python environment. Both configurations check `check_types.py` and the example scripts. They flag unused ignores so an invalid call that starts passing fails the check.
-
-```sh
-pyright --project pyright.json --pythonpath "$(command -v python3)"
-pyright --project pyright-stubs.json --pythonpath "$(command -v python3)"
-```
-
-The scripts use the existing `bl_ext` type alias without a corresponding Python source module. Pyright checks their default NumPy path with `USE_SKIMAGE=False`. Only the examples use the [minimal Blender declarations](pyright_support/) for dynamic `bpy` and `mathutils` names and allow standalone nodebpy `>>` links. The [inference contracts](check_types.py) use the environment’s own dependency hints. See [the recorded limits](typing_discoverability.md#5-check-inference-with-pyright) for raw Blender types.
-
-The [installed check](check_installed.py) runs the complete scripts with no sibling imports or design stubs, checks public exports and renders the masking and projection examples. In a disposable Blender profile with the extension enabled in `user_default`, run `blender --background --python-exit-code 1 --python check_installed.py` from this directory. The [targeted example tests](../../tests/test_api_examples.py) also check evaluated Blender geometry.
+The [validation commands](../../tests/typing/README.md) cover the public API, type inference and the optional installed-extension check. [Targeted example tests](../../tests/test_api_examples.py) use the separate [regression scripts](../../tests/examples/).
 
 ### Acceptance scenarios
 

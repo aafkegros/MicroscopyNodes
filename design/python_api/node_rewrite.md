@@ -49,7 +49,7 @@ The [geometry namespace](../../microscopynodes/nodes/geometry/__init__.py) expor
 
 - [MaskGrid](../../microscopynodes/nodes/geometry/masking/mask_grid.py), [ProjectGridToMesh](../../microscopynodes/nodes/geometry/measure/project_grid_to_mesh.py) and the other groups declare typed inputs and outputs on the class. Runtime access uses nodebpy's named and indexed lookup.
 - `import_grid()` returns [ImportMicroscopyVolume](../../microscopynodes/nodes/geometry/utilities/import_microscopy_volume.py). The Blender group is named `Import Microscopy Volume` and retains its socket interface. The separate top-level wrappers and duplicate output stubs have been removed.
-- [Type checks](check_types.py) use the native declarations. [Contract checks](check_contract.py) verify the exports and accessor declarations. [Blender tests](../../tests/test_node_api.py) check every exported group's sockets, group reuse and wrapping of existing imports.
+- [Type checks](../../tests/typing/check_types.py) use the native declarations. [Contract checks](../../tests/typing/check_contract.py) verify the exports and accessor declarations. [Blender tests](../../tests/test_node_api.py) check every exported group's sockets, group reuse and wrapping of existing imports.
 - Blender reports an unconnected float grid input as a float socket and a connected one as a grid socket. Grid inputs allow both. Grid outputs such as `MaskGrid.o.inside_mask` expose the grid interface.
 
 For example, the output declarations on `MaskGrid` would look like this. The constructor and group builder are omitted here.

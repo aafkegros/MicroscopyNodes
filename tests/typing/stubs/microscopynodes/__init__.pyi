@@ -1,7 +1,7 @@
-"""Design-only public interface. Use the stubs directory as a type-checker root."""
+"""Test-only public interface. Use the stubs directory as a type-checker root."""
 from collections.abc import Sequence
 from cmap import Colormap, ColormapLike
-import microscopynodes.nodes as nodes
+import microscopynodes.nodes as _nodes
 from . import recipes as recipes
 from .models import (
     ChannelModel as ChannelModel, SourceModel as SourceModel,
@@ -17,6 +17,8 @@ from .shader import (
     VolumeShader as VolumeShader, VolumeBranch as VolumeBranch,
     MeshShader as MeshShader, MeshBranch as MeshBranch,
 )
+
+nodes = _nodes
 
 def register() -> None: ...
 def unregister() -> None: ...

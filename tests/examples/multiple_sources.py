@@ -1,0 +1,45 @@
+"""Start with a blank graph. Both input arrays have a source-local index of zero."""
+import numpy as np
+
+# Blender Scripting workspace, installed from extensions.blender.org
+import bl_ext.blender_org.microscopynodes as micn
+# Python with a local checkout (use this import instead)
+# import microscopynodes as micn
+
+mg = micn.nodes.geometry
+
+
+def specimen() -> np.ndarray:
+    z, y, x = np.ogrid[-8:9, -32:33, -32:33]
+    radius_sq = (4 * z) ** 2 + y**2 + x**2
+    nucleus = radius_sq <= 20**2
+    signal = np.exp(-((4 * z) ** 2 + y**2 + (x - 18) ** 2) / 180)
+    return np.stack([nucleus, signal]).astype("float32")
+
+
+mask_data, signal_data = specimen()
+ds = micn.Dataset(name="Overlay")
+
+with ds.volume() as volume:
+    nucleus = volume.import_grid(mask_data, name="Nucleus", scale=(0.4, 0.1, 0.1))
+    signal = volume.import_grid(signal_data, name="Signal", scale=(0.4, 0.1, 0.1))
+    split = mg.MaskGrid(
+        grid=signal.o.grid, with_="Grid", mask=nucleus.o.grid, holder=ds.holder.object,
+    )
+    volume.add_channel(
+        "Nuclear signal", grid=split.o.inside_mask,
+        shader=micn.VolumeShader(
+            colormap="inferno",
+            contrast_limits=[(0.0, 0.0), (0.25, 0.6), (0.8, 0.9), (1.0, 1.0)],
+        ),
+    )
+
+assert ds.volume.sources["Signal"].channel_index == ds.volume.sources["Nucleus"].channel_index == 0
+assert ds.volume.sources["Signal"].node != ds.volume.sources["Nucleus"].node
+
+
+def overlay_file(path: str) -> None:
+    """Add a spatially registered file later. Its metadata must align with the data."""
+    with ds.multichannel("Reference") as obj:
+        micn.recipes.volume(obj, path, name="Signal")
+        micn.recipes.surface(obj, path, name="Outline")

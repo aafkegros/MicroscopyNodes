@@ -1,9 +1,9 @@
 {
-    "include": ["check_types.py", "examples"],
+    "include": ["check_types.py", "../examples"],
     "extraPaths": ["../.."],
     "executionEnvironments": [
         {
-            "root": "examples",
+            "root": "../examples",
             "extraPaths": [".", "../..", "pyright_support"],
             "reportUnusedExpression": "none"
         }

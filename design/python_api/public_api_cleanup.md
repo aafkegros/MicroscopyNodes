@@ -111,6 +111,6 @@ Implemented.
 
 - [Edit imports](examples/edit_imports.py) reopens a holder, replaces the input shared by two channels, compares requested and applied storage, applies a file export and returns to dynamic RAM streaming. The appended surface recipe gets its own import.
 - [Mixed channels](examples/mixed_channels.py) uses one import for a volume and its surface. [File masking](examples/file_graph.py) combines two imports. Neither derived mask output has a unique `import_node`.
-- [Contract checks](check_contract.py) compare public exports, recipes and graph overloads with the design stubs. The [reference tests](../../tests/test_public_api.py) check the rendered groups and socket types against the runtime API. Each import group documents the model, file and array forms of `update_source()` separately.
+- [Contract checks](../../tests/typing/check_contract.py) compare public exports, recipes and graph overloads with the design stubs. The [reference tests](../../tests/test_public_api.py) check the rendered groups and socket types against the runtime API. Each import group documents the model, file and array forms of `update_source()` separately.
 
 **Check** targeted example scripts, runtime signatures, positive and negative type checks, and generated reference pages. Keep the handwritten Python guide separate.

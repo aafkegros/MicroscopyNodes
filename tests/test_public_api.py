@@ -201,7 +201,7 @@ def reference_pages(tmp_path_factory):
     pytest.importorskip("mkdocstrings_handlers.python", reason="Install requirements-docs.txt")
     site = tmp_path_factory.mktemp("reference")
     subprocess.run(
-        [sys.executable, "-m", "mkdocs", "build", "--strict", "--site-dir", str(site)],
+        [sys.executable, "-m", "tests.build_reference", str(site)],
         cwd=Path(__file__).resolve().parents[1], check=True,
     )
     return {

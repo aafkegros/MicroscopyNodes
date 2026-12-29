@@ -120,13 +120,18 @@ Source selection and calibration live in `models/source.py`. Per-channel visuali
 
 Verified public help, completion, export identity, GUI parity, both import prefixes, mypy, Pyright and generated reference assertions. Used a temporary non-strict documentation build because the guide still links to the missing `python_geometry.md`.
 
+## 8. Test assets
+
+Implemented. The [regression scenarios](../../tests/examples/) and CSV fixtures are independent copies of the original API examples. Pytest and the [installed-extension check](../../tests/check_installed.py) read these copies. [Typing checks](../../tests/typing/README.md) cover the package source and test stubs. The [reference test build](../../tests/build_reference.py) uses the project’s MkDocs configuration and strict validation for generated pages only.
+
+Verified representative Blender scenarios, generated references, mypy and Pyright in a temporary tree without `design/`. The guide author can revise the original scripts in `design/python_api/examples/` independently. The documentation site continues to use those drafts.
+
 ## Remaining passes
 
 | Pass | Scope | Targeted verification |
 | --- | --- | --- |
-| 8. Repository assets | Move executable examples to `examples/` and reusable typing checks and stubs to `tests/typing/`. Update paths in tests and build tooling. Leave historical design documents disposable. | Run a representative example, type checks and example downloads from a tree without `design/` |
-| 9. Verify the layout | Remove unused internal forwarding modules, verify packaging and reconcile generated references. Keep a short lasting contributor overview with the code. | Import inventory, extension registration, saved-scene smoke check and reference build without `design/` |
+| 9. Verify the layout | Remove unused internal forwarding modules, verify packaging and reconcile generated references. Keep a short lasting contributor overview with the code. | Import inventory, extension registration, saved-scene smoke check and generated API reference checks |
 
 ## Before removing design/
 
-`tests/conftest.py` and `docs_macros.py` currently read `design/python_api/examples/`. Snippet directives in `docs/python_examples.md`, `docs/python_geometry.md` and `docs/python_shaders.md` also refer to it. Coordinate the snippet path change with the guide author or resolve it in the build configuration. Verify that downloads, embedded examples and tests all work after removal. No archive or migration of the design plans is needed.
+Once the guide author has selected the examples to keep, move the reviewed scripts and any required assets to a documentation-owned location. Update `docs_macros.py` and the remaining snippet directives together, or remove references to discarded examples. Verify the retained downloads and snippets without `design/` at that point. This documentation check is separate from pass 8. No archive or migration of the design plans is needed.
