@@ -218,8 +218,29 @@ def test_display_samples(example, tmp_path, storage):
     assert green.included and blue.included
     assert red.shader.microscopy_shading.inputs["Color"].links[0].from_node.type == 'MIX'
 
+    for (name, sampled), row in zip(_sample_grids(ds, 4), values, strict=True):
+        np.testing.assert_allclose(sampled, row * .9999, atol=1e-5, err_msg=name)
+
+
+@pytest.mark.parametrize("storage", ["IN_RAM", "PATH"])
+def test_original_grid_samples(sources, tmp_path, storage):
+    rows = {
+        "Signed": np.array([-12., -0.5, 0., 3.25], dtype="f4"),
+        "Offset": np.array([100, 110, 150, 200], dtype="uint16"),
+        "Constant": np.full(4, -7., dtype="f4"),
+    }
+    ds = micn.Dataset(cache_option=storage, cache_path=tmp_path)
+    with ds.volume() as volume:
+        for name, row in rows.items():
+            raw = volume.import_grid(np.tile(row, (4, 4, 1)), name=name, normalized=False)
+            volume.add_channel(name, grid=raw.o.grid)
+    for name, sampled in _sample_grids(ds, 4):
+        np.testing.assert_allclose(sampled, rows[name], rtol=1e-6, err_msg=name)
+
+
+def _sample_grids(ds, count):
     with TreeBuilder.geometry(ds.volume.node_tree, arrange=None, split_inputs=False) as builder:
-        points = g.Points(count=4).o.points
+        points = g.Points(count=count).o.points
         for name, channel in ds.volume.channels.items():
             sample = g.SampleGridIndex.float(grid=channel.grid, x=g.Index().o.index, y=1, z=1)
             points = g.StoreNamedAttribute.point.float(
@@ -230,10 +251,10 @@ def test_display_samples(example, tmp_path, storage):
     obj = ds.volume.object.evaluated_get(bpy.context.evaluated_depsgraph_get())
     geometry = obj.evaluated_geometry()
     cloud = geometry.pointcloud
-    for name, row in zip(ds.volume.channels, values):
-        sampled = np.empty(4, dtype='f4')
+    for name in ds.volume.channels:
+        sampled = np.empty(count, dtype='f4')
         cloud.attributes[name].data.foreach_get("value", sampled)
-        np.testing.assert_allclose(sampled, row * .9999, atol=1e-5, err_msg=name)
+        yield name, sampled
 
 
 def test_em_preset(sources, example):

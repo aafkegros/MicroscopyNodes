@@ -247,6 +247,7 @@ class MultiChannelObject(MiNObject):
     @overload
     def import_grid(
         self, source: SourceModel, *, name: str | None = None, resolution: Resolution | None = None,
+        normalized: bool = True,
         cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     ) -> ImportMicroscopyVolume: ...
 
@@ -254,6 +255,7 @@ class MultiChannelObject(MiNObject):
     def import_grid(
         self, source: FilePath, *, channel: int = 0, name: str | None = None,
         axes_order: str | None = None, resolution: Resolution | None = None,
+        normalized: bool = True,
         cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     ) -> ImportMicroscopyVolume: ...
 
@@ -261,6 +263,7 @@ class MultiChannelObject(MiNObject):
     def import_grid(
         self, source: Image, *, channel: int = 0, name: str | None = None,
         axes_order: str | None = None, resolution: Resolution | None = None,
+        normalized: bool = True,
         cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
         pixel_size: PixelSize | None = None,
         affine: Affine | None = None, scale: Sequence[float] | None = None,
@@ -270,6 +273,7 @@ class MultiChannelObject(MiNObject):
     def import_grid(
         self, source: SourceModel | FilePath | Image, *, channel: int | None = None,
         name: str | None = None, axes_order: str | None = None, resolution: Resolution | None = None,
+        normalized: bool = True,
         cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
@@ -280,6 +284,11 @@ class MultiChannelObject(MiNObject):
         In RAM, `None` and `"dynamic"` select adaptive sampling for this node. An integer
         fixes the zero-based file level, even on a dynamic dataset. File caches require
         a fixed level and use the source level when omitted.
+
+        By default, the grid is mapped to the display range [0, 0.9999]. Set
+        `normalized=False` to return sampled source intensities in their original
+        units (float32 precision), including negative values. This sets the node's
+        Normalized switch independently of storage and resolution.
 
         Storage defaults to the holder's policy. Override `cache_option` for this node
         with `"IN_RAM"`, `"TEMPORARY"`, `"WITH_PROJECT"` or `"PATH"`. Supply a directory
@@ -292,7 +301,9 @@ class MultiChannelObject(MiNObject):
         session = self._editing
         model = source_model(source, channel=channel, axes_order=axes_order, resolution=resolution,
                              pixel_size=pixel_size, affine=affine, scale=scale, translate=translate, unit=unit)
-        return _wrap_volume(session.queue_import(model, name, resolution, cache_option, cache_path))
+        node = session.queue_import(model, name, resolution, cache_option, cache_path)
+        node.inputs["Normalized"].default_value = normalized
+        return _wrap_volume(node)
 
     def import_mesh(
         self, source: SourceModel | FilePath | Image, *, channel: int | None = None,

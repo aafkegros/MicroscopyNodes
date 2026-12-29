@@ -268,16 +268,10 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
             name=grid_name,
             remove=True,
         )
-        ranged_grid = g.MapRange(
-            value=source_grid.o.grid,
-            from_min=vdb_minimum,
-            from_max=vdb_maximum,
-            to_min=0.0,
-            to_max=1.0,
-            clamp=True,
-        ).o.result
+        # Both storage paths divide by the peak magnitude. Histogram bounds
+        # are for display only and may exclude zero or clip later frames.
         original_grid = g.Math.multiply(
-            value=ranged_grid,
+            value=source_grid.o.grid,
             value_001=original_maximum,
         ).o.value
 
