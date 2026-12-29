@@ -106,5 +106,6 @@ wheels = [
 ]
 
 [permissions]
-files = "Importing data files from disk, writing to cache folder"
-network = "Loading OME-zarr files from the internet from a given URL"
+files = "Read microscopy data and write local caches"
+network = "Read remote OME-Zarr datasets from user-supplied URLs"
+clipboard = "Copy import messages to the clipboard on request"

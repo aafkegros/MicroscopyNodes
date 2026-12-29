@@ -20,6 +20,7 @@ from ..io.cache.artifacts import file_revision
 from ..io.cache import generate
 from ..io.cache.generate import channel_cache_path, generate_local_files
 from ..io.cache.process import LocalFileProcess
+from ..io.readers.zarr import check_source_access
 from ..nodes.geometry.utilities._import_access import is_bound
 from ..dataset import Dataset
 from ..scene import set_background_color, set_render_settings
@@ -279,6 +280,7 @@ def _prepare_files(job: ImportJob, *, modal: bool):
             continue
         if generate.prepare_channel_files(item, cached_only=True) is not None:
             continue
+        check_source_access(item.data.source)
         if len(job.request.targets) == 1 and item.force_remaking_files:
             # Leave the currently bound files intact if the replacement is cancelled.
             cache = Path(item.cache_path)

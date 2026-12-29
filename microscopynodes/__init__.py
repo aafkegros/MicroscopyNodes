@@ -46,7 +46,11 @@ from .ui.preferences import addon_preferences
 from . import nodes
 from .nodes.geometry.import_node import MicroscopyVolumeNode as _VolumeNode
 from . import api, recipes
+from .io.readers import zarr as _zarr_reader
 from .api import *  # Re-export the same typed API in either Blender namespace.
+
+# Consult the live preference even for model construction before register().
+_zarr_reader.online_access = lambda: bpy.app.online_access
 
 __all__ = [*api.__all__, "nodes", "recipes", "register", "unregister"]
 

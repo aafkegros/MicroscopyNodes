@@ -14,6 +14,8 @@ import dask
 import numpy as np
 import zarr
 
+from ..io.readers.zarr import check_source_access
+
 
 class ReaderProcess:
     def __init__(self):
@@ -84,6 +86,7 @@ class ReaderProcess:
         registrations = dataset if isinstance(dataset, list) else [dataset] * len(reads)
         for registration, (plan, frame, limit) in zip(registrations, reads, strict=True):
             level = plan.level
+            check_source_access(level.source["source"])
             shape = tuple(b-a for a, b in zip(plan.lo, plan.hi))
             self.shapes.append(shape)
             jobs.append(dict(**level.source, dataset=registration, layout=level.layout, name=level.name, lo=plan.lo, hi=plan.hi,

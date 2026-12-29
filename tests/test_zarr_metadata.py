@@ -358,3 +358,50 @@ def test_remote_metadata_refetched_on_path_change(tmp_path, monkeypatch, version
     assert opens == [uri, uri]
     assert scene.MiN_array_options[0].shape() == [3, 2, 4, 16, 16]
     scene.MiN_input_file = ""
+
+
+def test_offline_access_before_opening_store(tmp_path, monkeypatch):
+    from microscopynodes.io.readers import zarr as reader
+
+    assert reader.online_access() == bpy.app.online_access
+    monkeypatch.setattr(reader, "online_access", lambda: False)
+    loader = reader.ZarrLoader()
+    path = tmp_path / "local.zarr"
+    zarr.open_group(path, mode="w")
+    assert loader.open_zarr(path).read_only
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Attempted to open a remote store while offline")
+
+    monkeypatch.setattr(zarr, "open_group", unexpected)
+    monkeypatch.setattr(reader, "_s3_store", unexpected)
+    for scheme in ("http", "https", "s3"):
+        with pytest.raises(RuntimeError, match="Allow Online Access"):
+            loader.open_array(f"{scheme}://example.invalid/data.zarr")
+
+
+def test_offline_after_remote_metadata(tmp_path, monkeypatch):
+    from microscopynodes import DatasetModel
+    from microscopynodes.importing import pipeline
+    from microscopynodes.io.readers import zarr as reader
+    from microscopynodes.streaming.multiscale import Level, plan_view
+    from microscopynodes.streaming.reader_process import ReaderProcess
+
+    uri = "https://example.invalid/image.zarr"
+    path = write_multiscale(tmp_path / "image.zarr", CZYX_AXES,
+                            [level("0", (1, 4, 4, 4), [1, 1, 1, 1])], version="0.5")
+    group = zarr.open_group(path, mode="r")
+    monkeypatch.setattr(zarr, "open_group", lambda *args, **kwargs: group)
+    monkeypatch.setattr(reader, "online_access", lambda: True)
+    model = DatasetModel.from_file(uri, cache_option="PATH", cache_path=str(tmp_path))
+    request = pipeline.build_request(model)
+    data = model.channels[0].data
+    plan = plan_view([Level.from_channel(data, data)], None, 1 << 20)
+
+    monkeypatch.setattr(reader, "online_access", lambda: False)
+    with pytest.raises(RuntimeError, match="Allow Online Access"):
+        pipeline.prepare_data(request, modal=True)
+    worker = ReaderProcess()
+    with pytest.raises(RuntimeError, match="Allow Online Access"):
+        worker.start(object(), [(plan, 0, 0)])
+    assert worker.process is None

@@ -7,7 +7,7 @@ import ssl
 import sys
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 from urllib.parse import unquote_to_bytes
 
 import dask.array as da
@@ -22,6 +22,18 @@ if TYPE_CHECKING:
 
 OME_ZARR_V_0_4_KWARGS = dict(dimension_separator="/", normalize_keys=False)
 OME_ZARR_V_0_1_KWARGS = dict(dimension_separator=".")
+
+# The standalone RAM worker receives requests already checked by its host.
+online_access: Callable[[], bool] | None = None
+
+
+def check_source_access(source):
+    """Check remote stores before opening them or dispatching a lazy read."""
+    scheme, separator, _ = str(source).partition("://")
+    if not separator or scheme.lower() in {"file", "array"} or len(scheme) == 1:
+        return
+    if online_access is not None and not online_access():
+        raise RuntimeError("Blender is offline. Enable Allow Online Access to read remote microscopy data.")
 
 
 class OmeZarrLoadError(ValueError):
@@ -87,6 +99,7 @@ class ZarrLoader:
 
     def open_zarr(self, uri):
         uri = str(uri)
+        check_source_access(uri)
         if uri.startswith("file:"):
             uri = os.fsdecode(unquote_to_bytes(uri))
         store = _s3_store(uri) if uri.startswith("s3://") else uri
