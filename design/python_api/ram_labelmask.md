@@ -123,7 +123,22 @@ Use `mesher: Literal["openvdb", "zmesh"] | None = None` on label-specific conven
 
 Remove file-only checks in the models, recipes, editing session, stream constructor and panel once the earlier phases pass. Widen storage and resolution type hints. Update source discovery, request preparation, binding, node updates, restart and reload to discriminate by product rather than assuming every RAM node has grid sockets. In particular, include label recipes in the initial pending view and preserve mixed file and RAM datasets.
 
-Use the current dataset workflow and shared RAM control. Expose existing mesh simplification independently of pyramid scale. Show the effective level, label count and any budget fallback. Keep the separate masked file reload feature unchanged. Cover ordinary loads, settings-only updates, manual graphs, time changes, storage switches, individual affine edits, render waits, cancellation and explicit restart.
+### Labelmasking controls
+
+- Remove the **Meshing density of surfaces and masks** preset control (Actual, Fine, Medium, Coarse) from [preferences](../../microscopynodes/ui/preferences.py). Keep the algorithm preference as the initial choice for new imports. Preserve the existing Python and saved-file interpretation of `mesh_resolution` separately from the new controls.
+- When any channel in `MiN_channelList` has Label Mask enabled, draw **Labelmasking:** once at the bottom of the [On load box](../../microscopynodes/ui/panel.py), below Scene and Slicing and before Cache. Hide the entire section when the last mask is unchecked. Apply the panel choice to all label masks being loaded, leaving surfaces and volumes alone. Enable editing with the data controls, including data-only reloads.
+- Show the parameters for the effective algorithm, including when Auto resolves after a storage change. Keep the other algorithm's values out of the request and cache key.
+
+| Algorithm | Controls | Meaning |
+| --- | --- | --- |
+| Marching Cubes (zmesh) | Reduction Factor, Max Error | Pass the literal integer reduction factor to zmesh. Zero disables simplification and hides Max Error. Express the error bound in sampled voxels because the mesher operates on a unit grid. |
+| Dual Contouring (OpenVDB) | Adaptivity | Use a 0–1 slider, default 0 for full-detail quads. Positive values allow adaptive triangles and quads. Keep the isovalue fixed at 0.5 for binary masks. |
+
+[zmesh](https://github.com/seung-lab/zmesh) simplifies after extraction. Its current binding has no marching step or adaptivity argument. A literal **Step Size** would require nearest-neighbor subsampling before extraction, adjusting placement and accepting that small labels may disappear. Defer that separate sampling decision. [OpenVDB adaptivity](https://www.openvdb.org/documentation/doxygen/VolumeToMesh_8h_source.html) changes polygon density without changing the input samples.
+
+Persist the applied algorithm and active parameters on the import node. Restore them on reload. Include the resolved values in worker requests, cache paths and mesh reuse keys. A settings-only update must leave the applied mesh intact. Test toggling the first and last mask, switching algorithms, changing one parameter at a time and reloading without forcing an overwrite.
+
+Use the current dataset workflow and shared RAM control. Show the effective level, label count and any budget fallback. Keep the separate masked file reload feature unchanged. Cover ordinary loads, settings-only updates, manual graphs, time changes, storage switches, individual affine edits, render waits, cancellation and explicit restart.
 
 ## Phase 6. Validate the decision
 
