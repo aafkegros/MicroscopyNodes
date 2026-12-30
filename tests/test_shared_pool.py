@@ -45,7 +45,7 @@ def test_dataset_shares_split_by_channel(monkeypatch):
 def load_files(scene, tmp_path):
     for i in range(10):
         path = tmp_path / f"stack{i}.tif"
-        data = np.empty((3, 16, 64, 64), dtype="u1")
+        data = np.empty((3, 32, 64, 64), dtype="u1")
         data[0], data[1], data[2] = 100, i + 1, i + 51
         tifffile.imwrite(path, data, metadata={"axes": "TZYX"}, photometric="minisblack")
         scene.MiN_reload = None
@@ -61,13 +61,13 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
     prefs = addon_preferences()
     monkeypatch.setattr(scene, "MiN_cache_option", "IN_RAM")
     monkeypatch.setattr(prefs, "ram_view", "NONE")
-    monkeypatch.setattr(prefs, "ram_limit_mib", 10)
+    monkeypatch.setattr(prefs, "ram_limit_mib", 1)
     scene.frame_set(0)
     try:
         load_files(scene, tmp_path)
         assert len(_streams) == 10
-        assert all(s.last_budget == 1 << 20 for s in _streams)
-        assert all(s.channels[0].shape == (32, 32, 8) for s in _streams)
+        assert all(s.last_budget == (1 << 20) // 10 for s in _streams)
+        assert all(s.channels[0].shape == (32, 32, 16) for s in _streams)
         assert _loaded_scale(_streams[0].channels) == "t=0 · 2 × 2 × 2 µm"
         assert len({id(s.reader) for s in _streams}) == 1
 
@@ -107,15 +107,15 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         assert bpy.ops.microscopynodes.load() == {"FINISHED"}
         assert len(_streams) == 10 and old.registration not in pool.limits
         assert _streams[-1].holder == old.holder
-        assert all(s.last_budget == 1 << 20 for s in _streams)
+        assert all(s.last_budget == (1 << 20) // 10 for s in _streams)
         removed = _streams[0]
         bpy.data.objects.remove(removed.holder, do_unlink=True)
         _refresh_scene(scene)
         assert len(_streams) == 9 and removed.registration not in pool.limits
-        assert all(s.last_budget == (10 << 20) // 9 for s in _streams)
+        assert all(s.last_budget == (1 << 20) // 9 for s in _streams)
         prefs.ram_limit_mib = 45
         _refresh_scene(scene)
-        assert all(s.channels[0].shape == (64, 64, 16) for s in _streams)
+        assert all(s.channels[0].shape == (64, 64, 32) for s in _streams)
         assert pool.reader.process is process
         for stream in _streams:
             bpy.data.objects.remove(stream.holder, do_unlink=True)

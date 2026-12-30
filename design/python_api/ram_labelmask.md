@@ -1,10 +1,10 @@
 # Streaming label meshes with a shared mesher
 
-**Status** Phase 1 implemented. The [shared mesher](../../microscopynodes/io/mesher.py) supports both backends and the file exporter uses it. RAM delivery and public selection remain planned in the following phases of this extension to the [RAM reader design](ram_rewrite.md).
+**Status** Phases 1 and 2 cover the [shared mesher](../../microscopynodes/io/mesher.py), file export, native input budgeting and mesh safety checks. The [RAM reader](ram_rewrite.md) still delivers grids only. The worker extraction function and queue are tested independently pending the phase 3 transfer protocol. Blender binding and public RAM label imports follow in phases 4 and 5.
 
 ## Decision and scope
 
-Separate **where the result goes** from **how it is meshed**. Both the reader and the file exporter call the same `LabelMesher` in a separate module. Keep one shared RAM limit and the dataset-oriented GUI. Blender owns the applied settings, current geometry and channel wiring.
+Separate **where the result goes** from **how it is meshed**. Both the reader and the file exporter call the same `LabelMesher` in a separate module. Keep one shared streaming data budget and the dataset-oriented GUI. Blender owns the applied settings, current geometry and channel wiring.
 
 | Storage | Default backend | Explicit alternative | Destination |
 | --- | --- | --- | --- |
@@ -23,13 +23,13 @@ ds = micn.add_labels(labels, cache_option="IN_RAM")
 
 # Use an existing dataset and select a pyramid level independently per import.
 with ds.multichannel("Segmentation") as obj:
-    raw = obj.import_mesh(path, channel=1, cache_option="IN_RAM",
+    raw = obj.import_labelmask(path, channel=1, cache_option="IN_RAM",
                           resolution="dynamic", mesher="openvdb")
     obj.add_channel("Chromosomes", mesh=raw.o.geometry)
 ```
 
 - The GUI's Label Mask checkbox and `micn.recipes.labelmask` build the existing label recipe with its ID shader. A custom `add_channel` still takes a mesh and the caller's choice of shader.
-- Keep `DatasetModel.from_labels` and `add_labels` file-backed by default. For `import_mesh` and the recipe, inherit the holder policy when omitted. This intentionally replaces today's temporary-file fallback on RAM holders. Existing saved file bindings remain file-backed.
+- Keep `DatasetModel.from_labels` and `add_labels` file-backed by default. For `import_labelmask` and the recipe, inherit the holder policy when omitted. This intentionally replaces today's temporary-file fallback on RAM holders. Existing saved file bindings remain file-backed.
 - Match grid resolution semantics. In RAM, omitted or `None` and `"dynamic"` allow adaptive selection. An integer pins a native level. File exports continue to require a fixed level. Keep `mesh_resolution` separate from pyramid resolution. Its effect on simplification is backend-specific.
 - Output one geometry **instance** per nonzero ID in the loaded region. Disconnected pieces with one ID stay together. No Blender object per ID. Cropped objects are closed at the loaded edge and may be incomplete. Quantitative workflows should use an uncropped, appropriate fixed level.
 
@@ -69,47 +69,62 @@ Keep the existing multi-label Marching Cubes call with `close=True`, undo the pa
 
 Test both backends through both output adapters on touching IDs, disconnected pieces, large sparse IDs, non-native byte order, crop boundaries, empty frames and invalid labels. Check per-ID bounds, orientation, closed surfaces, mixed face indices, CSV correspondence and cache separation. Test OpenVDB with many slots and one extraction call. Compare zmesh files against existing fixtures. Keep tests independent of design files. Confirm no change to default file exports before starting RAM integration.
 
-## Phase 2. Plan requests and enforce one shared budget
+## Phase 2. Share a native input budget and guard against excessive mesh complexity
 
-Extend [request discovery](../../microscopynodes/streaming/grid_requests.py), [stream grouping](../../microscopynodes/streaming/dataset.py) and [scene budgeting](../../microscopynodes/streaming/handlers.py). Preserve existing grid behavior when there are no label consumers.
+### Streaming Data Budget (MiB)
 
-- Use the existing `grid` and `label_mesh` products. A single source binding may produce both. Read Include, visibility, scale, frame and affine from the live import instance. Follow existing object dependencies and use the same scene projection. Without a usable viewport, plan an uncropped view. A label-only stream must work without any grid.
-- Share decoded native blocks where the reader already proves identity. Share a mesh only for identical source revision/opening, channel, frame, level, stride, sampled extent, included blocks, resolved backend and simplification. A different affine can reuse local mesh coordinates when the actual sample selection is identical. Deduplicate equivalent consumers within a holder. Count different outputs separately even when they share reads. Never share a mutable Blender helper across holders.
-- Keep the current fair split across active holders and distinct visible deliveries. Keep the existing global decoded-block cache allowance of one quarter. Reserve previously committed samples, suspended data, outstanding replies and overlapping replacements once by identity, including work from superseded requests until it is released.
+The [scene planner](../../microscopynodes/streaming/handlers.py) splits the preference equally among active holders, then among distinct visible inputs within each holder. Keep the existing Blender property `ram_limit_mib` so saved preferences continue to work. A user with 512 MiB and two equally weighted inputs can select 256 MiB of native data for each.
 
-### Admission and backpressure
+- Read Include, visibility, scale, frame and affine from [live Blender requests](../../microscopynodes/streaming/grid_requests.py). Follow object dependencies and share the scene projection. Without a usable viewport use the full extent. An excluded or fully culled input uses no share.
+- Count matching source, channel, frame, scale policy, sampling and voxel-space view once per holder. A grid, surface and several labelmask algorithms can use the same allocation. Keep separate output groups for different normalization, mesh settings or actual sampled blocks. Share decoded blocks only where the reader can prove identity. Never share a mutable Blender helper across holders.
+- For each [candidate level](../../microscopynodes/streaming/multiscale.py), charge `X × Y × Z × dtype.itemsize` bytes for the dense XYZ extent after spatial selection and aligned sampling. Include holes inside that extent. Exclude unrequested channels and timepoints, even if they occupy the same storage chunk. Compression, float32 conversion, previous results, processing scratch, shared memory and Blender geometry do not enter this calculation.
+- An exact fit is accepted. A 512³ uint16 input consumes 256 MiB. The same extent consumes 128 MiB at uint8 and 512 MiB at float32. Dynamic mode chooses the finest fitting native pyramid level, then aligned power-of-two strides. Fixed scale reports an input budget error when it cannot fit.
+- The decoded-block cache can use up to an additional 25% of the shared setting. Bound decode concurrency separately, allowing at least one source block. Even a small selection may require decoding a large storage chunk. Actual process memory can exceed the preference substantially.
 
-For a delivery share B, use the remaining 75% after cache reservation. Track **simultaneously live** bytes by phase. Apply the existing grid fit checks unchanged. For labels, start with the existing conservative 24 bytes per voxel planning screen plus a decode block, then check the actual label stages below. The screen alone cannot predict mesh complexity.
+### Independent label mesh safety
 
-| Stage | Charge to the shared budget |
-| --- | --- |
-| Read | Resident results, decoded batch outside the LRU, native dense crop, anonymous input transfer if needed |
-| OpenVDB preparation | Live native input, slab and ID tables, largest temporary mask, sparse grid leaves and tree overhead |
-| OpenVDB extraction | Sparse grid, native meshing workspace, output arrays, slot decoding and winding conversion scratch |
-| zmesh override | Live input, padded copy, native triangle storage, extracted parts and concatenation buffers |
-| Transfer | Retained worker arrays, shared segment, any detached parent copy, prior results still held |
-| Commit | Old and staged mesh payloads, temporary upload arrays and any waiting results |
+After choosing the input, run one native extraction at a time. Give pending grids priority and wait for outstanding transfer buffers to drain. Keep cancellation, generation checks and cleanup independent of level selection.
 
-For V vertices, T triangles and Q quads, the raw payload P is **16V + 12T + 16Q bytes**. This includes XYZ and one int32 ID per vertex. Budget Blender polygon starts and any merged corner-index scratch separately. Include alignment and protocol overhead. Reserve at least P for a committed helper using live vertex and face counts. Charge actual extra copies during handoff. Release reservations on replacement, suspension cleanup or deletion. Count holder XYZ positions separately. Avoid adding the same reserved bytes again through both the pool and stream accounting. Blender edges, evaluated instances, render data and GPU allocations remain outside the streaming limit. Describe that distinction in the existing preference tooltip.
+The [mesh guard](../../microscopynodes/io/mesh_safety.py) uses provisional per-job thresholds of **1 GiB estimated meshing workspace** and **256 MiB output payload**, independent of the preference and holder count. For V vertices, T triangles and Q quads, the payload is `16V + 12T + 16Q` bytes including integer IDs. Recheck actual array sizes before transfer. The guard applies to RAM meshing only.
 
-1. Estimate complexity during the bounded slab scan. Count nonzero-to-background boundaries and both sides of nonzero label changes. Include crop edges. For OpenVDB, estimate active leaves after separation and check the growing grid's memory use between insertions. Sparse placement avoids allocating the entire virtual extent. Widely scattered labels can still require large masks. Calibrate separate scratch allowances for each backend using compact, fragmented and checkerboard fixtures. Record worker peaks and a safety margin.
-2. Admit one native meshing job at a time. Reserve its estimated peak alongside other outstanding work. Reduce decode concurrency or trim evictable cache first. Queue work that fits alone but temporarily conflicts with another delivery. Do not coarsen solely because another job is about to release its staging buffers.
-3. Pass the available workspace and payload limits to the worker. Check them during mask insertion or zmesh extraction, before native meshing and again using actual result counts before transfer. Release masks and native state promptly. Reject incomplete or oversized results with a distinct budget outcome. No truncated IDs or partial geometry. A single native extraction cannot be hard-capped or cancelled mid-call. Check cancellation on both sides of it. Measure actual overshoot.
-4. For dynamic requests, retry the next coarser native level, then the existing aligned stride fallback. Remember the failed candidate for that view, frame, configuration and budget to prevent repeated attempts on idle ticks. For pinned levels or exhausted fallbacks, preserve the last good output and explain how to reduce the view or raise the limit. A blocked label must not stall unrelated grids.
-5. Test one and multiple holders, duplicate imports, grid plus label from the same source, disabled imports, changing budgets, pinned overflow, dynamic fallback, orphaned replies and old/new overlap. Assert the reservation ledger at each stage. Separate deterministic accounting tests from process RSS measurements.
+Count crop edges, nonzero-to-background boundaries and both sides of touching IDs. Estimate OpenVDB scratch at 16 MiB plus 320 bytes per exposed face and zmesh scratch at 2 MiB plus the padded copy and 352 bytes per exposed face. Also check label tables, temporary masks, the growing sparse grid and output conversion. A native call can exceed its estimate before control returns to Python.
+
+A complexity rejection retries a coarser native level or stride for the affected dynamic mesh only. For pinned or exhausted requests keep the last good mesh and suggest a smaller view or coarser level. Increasing the streaming data budget cannot raise the safety thresholds. Preserve unrelated grid deliveries.
+
+### Phase 2 calibration
+
+Peak RSS increases in MiB from fresh standalone Python processes on macOS, measured from immediately before the worker extraction function through native block reads and meshing. Each run used uint16 inputs, 16³ blocks and a 192 MiB share under the earlier workspace-based policy. These measurements exclude interpreter and library startup, transfer and Blender upload.
+
+| Synthetic region | Marching Cubes | Dual Contouring |
+| --- | ---: | ---: |
+| 64³ with one solid 56³ cube | 7.89 | 20.39 |
+| 64³ with isolated voxels every third sample on each axis | 17.95 | 32.98 |
+| 32³ alternating IDs 1 and 2 | 44.02 | 51.00 |
+
+Recheck estimates with real pyramids and the complete transfer path. A rejected candidate is remembered for its current view, frame, settings and available budget. Waiting grid replies and draining transfers delay native admission without forcing a coarser selection.
 
 ## Phase 3. Transfer variable-sized results
 
 Extend [ReaderProcess and ReaderPool](../../microscopynodes/streaming/reader_process.py) and [the worker](../../microscopynodes/streaming/reader_worker.py) without importing bpy into the worker.
 
 - Keep fixed-size grid replies and histogram refinement intact. Start with one label delivery per transfer. Use the same queue, cancellation flags, cache and registration lifetimes. Interleave pending grids between label jobs. Reuse cached native blocks for compatible reads.
-- For a label job, the parent supplies a cancellation/control segment and a maximum payload. The worker reports a bounded size offer with request ID, resolved backend, vertex/triangle/quad counts and maximum ID. Keep extracted arrays in the worker until the parent accepts or discards the offer. Validate counts, byte arithmetic, current generation and reservations before granting an exact-size parent-owned shared segment. Copy vertices, triangles, quads and IDs directly into four validated ranges. Allow zero-length ranges. Return a completion acknowledgement before reading. An empty result needs no payload segment.
+- For a label job, the parent supplies a cancellation/control segment and the independent mesh payload safety threshold. The worker reports a bounded size offer with request ID, resolved backend, vertex/triangle/quad counts and maximum ID. Keep extracted arrays in the worker until the parent accepts or discards the offer. Validate counts, byte arithmetic, current generation and mesh safety thresholds before granting an exact-size parent-owned shared segment. Copy vertices, triangles, quads and IDs directly into four validated ranges. Allow zero-length ranges. Return a completion acknowledgement before reading. An empty result needs no payload segment.
 - Implement offer, grant, discard and completion as nonblocking states in the existing poll loop. Drain or reject stale offers even during supersession. Never leave a worker waiting for a grant after cancellation. Check cancellation between reads and IDs. Keep the timeout/restart path for a stuck native call. Only the parent unlinks segments, including on crash, file load, unregister and shutdown.
 - For anonymous NumPy/Dask arrays, use the existing local planner to assemble the native crop, then hand it to the same worker via shared memory. Do not pickle lazy graphs, silently cast to float32 or mesh on Blender's main thread. Recheck online access before dispatching remote reads.
 - Pass Blender’s bundled OpenVDB module directory to the isolated interpreter alongside installed wheel paths. Verify native dependencies and imports on macOS, Linux and Windows without importing bpy. If a selected library cannot load, report the failure for that job and leave other backends and grid reads usable.
 - Test both backends in the real isolated worker, direct and anonymous reads, malformed headers, early and late cancellation, stale frames, worker death, retry, cleanup and concurrent grid traffic.
 
 ## Phase 4. Bind and persist Blender geometry
+
+### Import Labelmask
+
+Build **Import Labelmask** as an independent `GeometryNodeCustomGroup` alongside [the volume import node](../../microscopynodes/nodes/geometry/import_node.py). A user can add it directly from the Geometry Nodes Add menu in a managed tree, choose a source and connect its Geometry output without creating a grid, a volume channel or a default recipe. The output contains one instance per nonzero ID with the original `oid`.
+
+- Follow the [custom import node design](import_node.md) for File, Channel, Scale, Location, storage details, Include and the editable affine. Reuse source discovery, per-node updates, cancellation, errors and Restart RAM Reader. Keep categorical values intact and omit normalization and intensity controls.
+- Show the meshing algorithm and its active parameters on the node. Seed recipe nodes from **On load**. Read applied settings from each Blender instance thereafter. Duplicates may use different channels, transforms, storage, scales and algorithms while sharing compatible reads and the shared streaming data budget.
+- Apply RAM edits automatically. Require Apply for file exports and keep the previous binding visible until success. A failed or cancelled edit must preserve downstream links and the last usable result.
+
+### Geometry and persistence
 
 - Extend [Import Microscopy Meshes](../../microscopynodes/nodes/geometry/utilities/import_microscopy_meshes.py) with a RAM branch and a hidden object socket for its mesh helper. Keep the file branch and existing Geometry output. Resolve the helper from Blender on every refresh. Keep actual topology out of the holder's vertex-only volume buffer.
 - Create one managed, non-rendering helper per distinct live mesh delivery. Use Object Info in original space, Split to Instances by integer point ID and store the resulting group ID as instance `oid`. Verify dependency graph evaluation while hidden and avoid parenting cycles. Compose the crop origin and level step with the node's affine exactly once. Preserve linked transforms, Include and downstream sockets.
@@ -119,7 +134,11 @@ Extend [ReaderProcess and ReaderPool](../../microscopynodes/streaming/reader_pro
 
 ## Phase 5. Enable GUI and Python together
 
-Use `mesher: Literal["openvdb", "zmesh"] | None = None` on label-specific convenience calls, the label recipe and `import_mesh`. Carry the choice per label channel in dataset configuration. In Blender, store Auto or an explicit selection on the import node and read it back for reload. Auto follows the current storage policy. An explicit choice survives a storage change. Resolve once when preparing a request and include the result in worker jobs and mesh reuse keys. A backend change rebuilds only the affected label product, preserving graph links and shader edits. Treat older file nodes as zmesh. Keep the existing GUI workflow with Auto as the default. Do not introduce a second RAM limit or a backend option on grid-only calls.
+Have the GUI, `micn.recipes.labelmask` and manual scripting create the same custom node. The proposed Python spelling is `obj.import_labelmask(...)`, parallel to `obj.import_grid(...)`. The current file-only method is `obj.import_mesh(...)`. Return a typed nodebpy wrapper with `.o.geometry` and the same source and affine update operations as the grid wrapper. Include the custom class in import discovery, validation and typed lookups.
+
+Test adding a standalone node, duplicating it, changing one copy and reopening the scene. Verify the untouched copy retains its applied settings and geometry, and the same node is discoverable through Python regardless of how it was created.
+
+Use `mesher: Literal["openvdb", "zmesh"] | None = None` on label-specific convenience calls, the label recipe and `import_labelmask`. Carry the choice per label channel in dataset configuration. In Blender, store Auto or an explicit selection on the import node and read it back for reload. Auto follows the current storage policy. An explicit choice survives a storage change. Resolve once when preparing a request and include the result in worker jobs and mesh reuse keys. A backend change rebuilds only the affected label product, preserving graph links and shader edits. Treat older file nodes as zmesh. Keep the existing GUI workflow with Auto as the default. Do not introduce a second streaming data budget or a backend option on grid-only calls.
 
 Remove file-only checks in the models, recipes, editing session, stream constructor and panel once the earlier phases pass. Widen storage and resolution type hints. Update source discovery, request preparation, binding, node updates, restart and reload to discriminate by product rather than assuming every RAM node has grid sockets. In particular, include label recipes in the initial pending view and preserve mixed file and RAM datasets.
 
@@ -138,10 +157,10 @@ Remove file-only checks in the models, recipes, editing session, stream construc
 
 Persist the applied algorithm and active parameters on the import node. Restore them on reload. Include the resolved values in worker requests, cache paths and mesh reuse keys. A settings-only update must leave the applied mesh intact. Test toggling the first and last mask, switching algorithms, changing one parameter at a time and reloading without forcing an overwrite.
 
-Use the current dataset workflow and shared RAM control. Show the effective level, label count and any budget fallback. Keep the separate masked file reload feature unchanged. Cover ordinary loads, settings-only updates, manual graphs, time changes, storage switches, individual affine edits, render waits, cancellation and explicit restart.
+Use the current dataset workflow and shared streaming data control. Show the effective level, label count and the reason for any input or mesh safety fallback. Keep the separate masked file reload feature unchanged. Cover ordinary loads, settings-only updates, manual graphs, time changes, storage switches, individual affine edits, render waits, cancellation and explicit restart.
 
 ## Phase 6. Validate the decision
 
-Run targeted integration tests on generated local pyramids first. Extend the [Dino baseline](labelmask_zmesh.csv) to both reader backends and repeat it manually on s3 and s4 overviews and matched s2/s1 crops. Include EM plus labels, several labels, fast pans and a fragmented high-surface-area input. Record decode, native meshing, extraction, transfer, Blender write and evaluation times separately. Measure reader and Blender peaks independently and account for shared mappings without double counting. Report main-thread stalls and peak overshoot alongside the chosen level.
+Test exact native byte boundaries across dtypes, mixed grid and label consumers, multiple holders, disabled inputs, oversized backing chunks and budget changes. Check safe compact and excessive checkerboard meshes with identical input sizes. Run targeted integration tests on generated local pyramids first. Extend the [Dino baseline](labelmask_zmesh.csv) to both reader backends and repeat it manually on s3 and s4 overviews and matched s2/s1 crops. Include EM plus labels, several labels, fast pans and a fragmented high-surface-area input. Record decode, native meshing, extraction, transfer, Blender write and evaluation times separately. Measure reader and Blender peaks independently and account for shared mappings without double counting. Report main-thread stalls and peak overshoot alongside the chosen level.
 
 Verify the four storage/backend combinations, including explicit overrides, Auto on storage changes and reopening older file caches. Keep chunk-level mesh caching, automated backend selection by performance and removal of zmesh out of scope.

@@ -36,9 +36,15 @@ def is_managed_import(node) -> TypeGuard[ImportGroup]:
 
 def is_stream_input(node, holder) -> TypeGuard[ImportGroup]:
     """Accept also unmarked copies whose file and channel can be matched by the reader."""
-    if not is_import_group(node) or "Grid" not in node.outputs:
+    if not is_import_group(node):
         return False
-    if any(key not in node.inputs for key in ("Vertex Offset", "Include", "Holder", "Source", "Scale Mode")):
+    if "Grid" in node.outputs:
+        required = ("Vertex Offset", "Source", "Scale Mode")
+    elif "Geometry" in node.outputs:
+        required = ("resolution", "original_path", "channel_ix")
+    else:
+        return False
+    if any(key not in node.inputs for key in (*required, "Include", "Holder")):
         return False
     owner = node.inputs["Holder"]
     return not owner.is_linked and owner.default_value == holder

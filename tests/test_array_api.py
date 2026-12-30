@@ -302,7 +302,7 @@ def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
     projection = None
     monkeypatch.setattr(viewport, "_viewport_projection", lambda window: projection)
     model = micn.DatasetModel.from_image(
-        da.ones((2, 48, 48, 48), chunks=(1, 8, 8, 8), dtype="f4"), axes_order="tzyx",
+        da.ones((2, 72, 72, 72), chunks=(1, 8, 8, 8), dtype="f4"), axes_order="tzyx",
     )
     model.dynamic_scale = True
     ds = micn.Dataset(model)
@@ -326,7 +326,7 @@ def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
     # Fixed resolution must still respect the same limit.
     next(iter(ds.volume.sources.values())).node.inputs["Scale Mode"].default_value = "Static Scale"
     handlers._refresh_scene(scene)
-    assert channel.key == () and "RAM Limit" in channel.error
+    assert channel.key == () and "Streaming Data Budget" in channel.error
     projection = away
     handlers._refresh_scene(scene)
     assert channel.view is not None and channel.error is None and stream.last_budget == 0
@@ -336,7 +336,7 @@ def test_auto_culling_without_viewport_and_on_return(sources, monkeypatch):
 def test_dynamic_array_budget_and_undo_rebind(sources, monkeypatch):
     scene = bpy.context.scene
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 1)
-    model = micn.DatasetModel.from_image(da.ones((48, 48, 48), chunks=8, dtype="f4"))
+    model = micn.DatasetModel.from_image(da.ones((72, 72, 72), chunks=8, dtype="f4"))
     model.dynamic_scale = True
     ds = micn.Dataset(model)
     stream = handlers.stream_for_holder(ds.holder.object)
@@ -345,7 +345,7 @@ def test_dynamic_array_budget_and_undo_rebind(sources, monkeypatch):
     node = next(iter(ds.volume.sources.values())).node
     node.inputs["Scale Mode"].default_value = "Static Scale"
     handlers._refresh_scene(scene)
-    assert not channel.key and "RAM Limit" in channel.error
+    assert not channel.key and "Streaming Data Budget" in channel.error
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 8)
     handlers._history_changed()
     handlers._refresh_scene(scene)

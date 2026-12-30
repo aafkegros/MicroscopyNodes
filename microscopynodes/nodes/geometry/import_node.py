@@ -27,7 +27,7 @@ def _channels(node, context):
     return _choices(node, "_MiN_channels", "channel")
 
 
-_DYNAMIC = ("DYNAMIC", "Dynamic", "Choose a level using the view and shared RAM budget", -1)
+_DYNAMIC = ("DYNAMIC", "Dynamic", "Choose a level using the view and streaming data budget", -1)
 _REQUIRE_FIXED = ("DYNAMIC", "Select a fixed level", "File caches require a fixed level", -1)
 
 

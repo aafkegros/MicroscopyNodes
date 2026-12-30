@@ -138,7 +138,7 @@ def test_evaluated_affines_and_visibility(sources, monkeypatch):
 
 
 def test_custom_matrix_forces_full_view_with_budget(sources, monkeypatch):
-    ds = micn.Dataset(paired_model(48))
+    ds = micn.Dataset(paired_model(72))
     stream = handlers.stream_for_holder(ds.holder.object)
     channel, = stream.channels
     node = ds.surface.sources["DNA"].node
@@ -155,5 +155,5 @@ def test_custom_matrix_forces_full_view_with_budget(sources, monkeypatch):
     assert not requests[ds.volume.sources["DNA"].node].visible
     channel = next(c for c in stream.channels if node in c.nodes)
     assert channel.visible and channel.view is None
-    assert not channel.key and "RAM Limit" in channel.error
+    assert not channel.key and "Streaming Data Budget" in channel.error
     assert node.inputs["Channel Affine Matrix"].links[0].from_node == custom

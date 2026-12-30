@@ -198,8 +198,8 @@ def test_budget_selects_native_level(image):
     stream = handlers.stream_for_holder(ds.holder.object)
     reference = zarr.open_group(image, mode="r")
     requested = {ch: (0, 0, 0) for ch in stream.channels}
-    # The full 24 × 4 × 3 fine view exceeds 4096 bytes. The native coarse view fits.
-    stream.refresh(interactive=False, budget=4096)
+    # The full 24 × 4 × 3 uint16 view exceeds 512 bytes. The native coarse view fits.
+    stream.refresh(interactive=False, budget=512)
     for channel in stream.channels:
         assert channel.step == (2, 2, 2)
     verify(stream, requested, reference, level="1")

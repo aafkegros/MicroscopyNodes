@@ -57,8 +57,8 @@ def test_level_selection_and_budget():
     levels = [Level(str(n), da.ones((1, n, n, n), chunks=(1, 4, 4, 4)),
                     (16/n,)*3, (0,)*3, 512) for n in (16, 8, 4)]
     assert plan_view(levels, view(16), 1 << 20).level.name == "16"
-    assert plan_view(levels, view(16), 32 << 10).level.name == "8"
-    assert plan_view(levels, view(16), 4096).level.name == "4"
+    assert plan_view(levels, view(16), 4096).level.name == "8"
+    assert plan_view(levels, view(16), 512).level.name == "4"
     with pytest.raises(ViewBudgetExceeded):
         plan_view(levels, view(16), 256)
 
@@ -599,27 +599,28 @@ def test_dynamic_uses_finest_visible_level_that_fits():
                           (128/n, 128/n, 1.), (0,)*3, 512) for n in (128, 64)]
     levels = [fine, coarse]
     assert plan_dynamic(levels, view(128), 8 << 20).level is fine
-    assert plan_dynamic(levels, view(128), 2 << 20).level is coarse
-    assert plan_dynamic(levels, view(32), 2 << 20).level is fine
-    assert plan_dynamic(levels, view(128), 512 << 10).level.stride == (2, 2, 2)
-    assert plan_dynamic(levels, view(128), 64 << 10).level.stride == (4, 4, 4)
+    assert plan_dynamic(levels, view(128), 256 << 10).level is coarse
+    assert plan_dynamic(levels, view(32), 256 << 10).level is fine
+    assert plan_dynamic(levels, view(128), 32 << 10).level.stride == (2, 2, 2)
+    assert plan_dynamic(levels, view(128), 4 << 10).level.stride == (4, 4, 4)
 
 
 def test_dynamic_budget_caps_decode_batch_and_preserves_static():
     from microscopynodes.streaming.multiscale import plan_dynamic
 
-    level = Level("tiff", da.zeros((1, 512, 512, 32), chunks=(1, 512, 512, 1)),
+    level = Level("tiff", da.zeros((1, 512, 512, 32), chunks=(1, 512, 512, 1), dtype="u2"),
                   (1,)*3, (0,)*3, 512*512*2)
-    budget = 16 << 20
+    budget = 8 << 20
     with pytest.raises(ViewBudgetExceeded):
         plan_view([level], None, budget)
     plan = plan_dynamic([level], None, budget)
-    assert plan.level.stride == (4, 4, 4)
+    assert plan.level.stride == (2, 2, 2)
     assert plan.level.block_bytes == level.block_bytes
-    assert plan.batch_size == 18
-    assert np.prod(plan.hi)*24 + plan.batch_size*level.block_bytes <= budget*3//4
-    with pytest.raises(ViewBudgetExceeded):
-        plan_dynamic([level], None, level.block_bytes)
+    assert plan.batch_size == 16
+    # A sampled view may be smaller than one chunk. Decode one at a time.
+    tiny = plan_dynamic([level], None, level.block_bytes // 2)
+    assert tiny.batch_size == 1
+    assert np.prod(tiny.hi) * level.array.dtype.itemsize <= level.block_bytes // 2
 
 
 @pytest.mark.parametrize("kind", ["tif", "zarr"])
@@ -642,7 +643,7 @@ def test_dynamic_strides_match_worker_on_ragged_chunks(tmp_path, kind):
     level = Level.from_channel(data, data)
     reader = ReaderProcess()
     try:
-        for budget, stride in [(16384, 4), (4096, 8), (1 << 20, 1), (16384, 4)]:
+        for budget, stride in [(1024, 4), (256, 8), (1 << 20, 1), (1024, 4)]:
             plan = plan_dynamic([level], view(64), budget)
             expected = raw[::stride, ::stride, ::stride].T
             assert plan.level.stride == (stride,)*3
@@ -668,7 +669,7 @@ def test_dynamic_pan_keeps_global_sample_alignment():
     for pos in (12, 24, 40):
         camera = view(16)
         camera.clip[0, 3] -= 2*pos/16
-        plan = plan_dynamic([level], camera, 6144)
+        plan = plan_dynamic([level], camera, 384)
         assert plan.level.stride == (4, 4, 4)
         assert plan.level.offset == level.offset
         roi = tuple(slice(a, b) for a, b in zip(plan.lo, plan.hi))

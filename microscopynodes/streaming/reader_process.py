@@ -268,6 +268,23 @@ def _same_view(left, right):
                     for k in ("source", "path", "axes", "channel", "stride")))
 
 
+@dataclass(frozen=True)
+class MeshJob:
+    """One extraction, shared only by equivalent consumers of the same holder."""
+    client: object
+    consumers: tuple
+
+    @property
+    def current(self):
+        return any(channel in self.client.channels and channel.pending is pending
+                   for channel, pending in self.consumers)
+
+    def arguments(self):
+        _, (key, _, _) = self.consumers[0]
+        backend, detail = key[-1]
+        return dict(frame=key[0], backend=backend, detail=detail)
+
+
 class ReaderPool:
     """One bounded worker transfer, with separate waiters for each registration."""
 
@@ -279,6 +296,49 @@ class ReaderPool:
         self.tickets: dict[object, _Ticket] = {}
         self.inflight = {}
         self._registrations = set()
+        self.mesh_job = None
+        self.mesh_queue = {}
+
+    def queue_meshes(self, client):
+        """Refresh queued work from live plans. A superseded job retains its slot until drained."""
+        jobs = []
+        for group in client._pending_groups("label_mesh"):
+            if group[0].pending[2] is None:
+                continue
+            consumers = tuple((c, c.pending) for c in group)
+            if self.mesh_job and any(c is old and pending is token
+                                     for c, pending in consumers for old, token in self.mesh_job.consumers):
+                continue
+            jobs.append(MeshJob(client, consumers))
+        if jobs:
+            self.mesh_queue[client] = jobs
+        else:
+            self.mesh_queue.pop(client, None)
+
+    def admit_mesh(self):
+        """Never overlap native jobs or a draining transfer. Give grid reads priority."""
+        if self.mesh_job or self.owner or self.waiting or not self.reader.drain():
+            return None
+        if any(ticket.local or isinstance(ticket.result, list) for ticket in self.tickets.values()):
+            return None
+        while self.mesh_queue:
+            client = next(iter(self.mesh_queue))
+            jobs = self.mesh_queue.pop(client)
+            job = jobs.pop(0)
+            if jobs:
+                self.mesh_queue[client] = jobs
+            if job.current:
+                self.mesh_job = job
+                return job
+        return None
+
+    def finish_mesh(self, job, *, exceeded=False):
+        if self.mesh_job is not job:
+            return
+        self.mesh_job = None
+        if exceeded:
+            for channel, pending in job.consumers:
+                channel.reject_mesh(pending)
 
     def configure(self, limits):
         if limits != self.limits:
@@ -291,7 +351,7 @@ class ReaderPool:
         if current and current.matches(batch):
             return
         if current:
-            self.release(client)
+            self.release_grid(client)
         if not batch:
             return
         if self.owner is not None and not self.inflight:
@@ -311,7 +371,7 @@ class ReaderPool:
         self.waiting[client] = None
 
     def _start(self, *, blocking):
-        if self.owner is not None or not self.waiting or not self.reader.drain():
+        if self.mesh_job or self.owner is not None or not self.waiting or not self.reader.drain():
             return
         reads: list = []
         registrations: list[int] = []
@@ -421,27 +481,25 @@ class ReaderPool:
                 ticket.local[stream] = output
         return current.local[channel]
 
-    def unbudgeted_bytes(self, budgets):
-        """Transfer ranges no longer covered by an unchanged consumer's plan."""
-        if self.reader.buffer is None:
-            return 0
-        if not self.inflight:
-            return self.reader.buffer.size  # draining or histogram
-        covered = {index for client, ticket in self.inflight.items()
-                   if budgets.get(client) and budgets[client] == client.last_budget
-                   for index in ticket.indices}
-        return sum(prod(shape) * 4 for i, shape in enumerate(self.reader.shapes) if i not in covered)
-
     def acquire(self, client):
         """Histograms run only while no volume transfers are waiting."""
         if self.owner is client:
             return True
-        if self.waiting or self.owner is not None or not self.reader.drain():
+        if self.mesh_job or self.mesh_queue or self.waiting or self.owner is not None or not self.reader.drain():
             return False
         self.owner = client
         return True
 
     def release(self, client):
+        self.mesh_queue.pop(client, None)
+        if self.mesh_job and self.mesh_job.client is client:
+            # Keep the native worker busy until its cancellation is acknowledged.
+            for channel, pending in self.mesh_job.consumers:
+                if channel.pending is pending:
+                    channel.pending = channel.last_view = None
+        self.release_grid(client)
+
+    def release_grid(self, client):
         self.waiting.pop(client, None)
         self.tickets.pop(client, None)
         self.inflight.pop(client, None)
@@ -457,6 +515,8 @@ class ReaderPool:
             self.reader.flush_controls()
 
     def clear(self):
+        self.mesh_queue.clear()
+        self.mesh_job = None
         self.waiting.clear()
         self.tickets.clear()
         self.inflight.clear()

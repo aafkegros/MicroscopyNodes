@@ -89,7 +89,7 @@ def get_array_options(scene, context):
         return [('0', '', '', '', 0)]
     items = []
     if scene.MiN_cache_option == "IN_RAM":
-        items.append((DYNAMIC, "Dynamic Data Scale", "Choose a level using the view and RAM limit", "VIEW_PERSPECTIVE", -1))
+        items.append((DYNAMIC, "Dynamic Data Scale", "Choose a level using the view and streaming data budget", "VIEW_PERSPECTIVE", -1))
     # Keep stored numeric IDs stable when Dynamic is hidden.
     return items + [
         (

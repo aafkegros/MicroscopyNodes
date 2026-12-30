@@ -166,33 +166,16 @@ def _demand(stream):
 
 
 def _budgets(streams):
-    """Split the limit fairly across active holders, then unique visible views."""
+    """Split the limit fairly across active holders, then distinct visible inputs."""
     counts = {s: _demand(s) for s in streams}
     share = (addon_preferences().ram_limit_mib << 20) // max(1, sum(bool(n) for n in counts.values()))
     return {s: share // n if n else 0 for s, n in counts.items()}
 
 
 def _limits(budgets):
-    # Each visible view contributes its share to the worker's bounded cache.
+    # The decoded-block cache is additional to the selected native samples.
     return {s.registration: {i: budget // 4 for i in _views(s)}
             for s, budget in budgets.items()}
-
-
-def _reserve(budgets):
-    """Charge each old mesh once, including a holder awaiting replacement."""
-    active = sum(bool(b) for b in budgets.values())
-    if not active:
-        return
-    # Inactive holders can still contain the previous frame until the clear commits.
-    idle = sum(s.resident_bytes() for s, b in budgets.items() if not b)
-    idle += pool.unbudgeted_bytes(budgets)
-    for stream in budgets:
-        count = _demand(stream)
-        if count:
-            held = stream.resident_bytes() + (idle + active - 1) // active
-            stream.resident_per_view = (held + count - 1) // count
-        else:
-            stream.resident_per_view = 0
 
 
 def budget_for(stream):
@@ -200,7 +183,6 @@ def budget_for(stream):
     # allocating the incoming transfer, without registering an uncommitted job.
     others = [s for s in _streams if s.holder != stream.holder]
     budgets = _budgets([*others, stream])
-    _reserve(budgets)
     if stream.holder_uid is None and stream.last_budget != budgets[stream]:
         pool.reader.configure(_limits(budgets))
     return budgets[stream]
@@ -208,7 +190,6 @@ def budget_for(stream):
 
 def _rebalance():
     budgets = _budgets(_streams)
-    _reserve(budgets)
     pool.configure(_limits(budgets))
     return budgets
 

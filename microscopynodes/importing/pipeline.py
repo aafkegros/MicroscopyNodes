@@ -243,6 +243,9 @@ def _prepare_ram(job, context, *, modal):
     request, model = job.request, job.model
     if not any(ch.in_ram for ch in model.channels):
         return True
+    # Keep the user-facing gate until variable-size transfer and mesh binding exist.
+    if any(ch.in_ram and "label_mesh" in ch.products for ch in model.channels):
+        raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
     retained, missing = [], {}
     origin = None
     if request.holder is not None:
@@ -262,7 +265,7 @@ def _prepare_ram(job, context, *, modal):
     planned = tuple((ch.binding_id, kind)
                     for ch, viz in zip(model.channels, request.visualization)
                     if ch.in_ram
-                    for kind in ("volume", "surface") if getattr(viz, kind))
+                    for kind in ("volume", "surface", "labelmask") if getattr(viz, kind))
     job.stream = StreamingDataset(context, model, retained=retained, origin=origin)
     job.stream.unavailable.update(missing)
     # Placement and animation must span the whole edit, including the file subset.

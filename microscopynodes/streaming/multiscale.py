@@ -180,11 +180,12 @@ class Plan:
     blocks: tuple
     batch_size: int = 32
 
-    def read(self, frame, cache, cache_bytes, *, labels=False):
+    def read(self, frame, cache, cache_bytes, *, labels=False, cancelled=None):
         """Assemble XYZ samples, preserving categorical IDs before label meshing."""
         values = np.zeros(tuple(b-a for a, b in zip(self.lo, self.hi)),
                           dtype=self.level.array.dtype if labels else "f4", order="F")
-        read_plans([(self, frame, cache, cache_bytes, values)])
+        if not read_plans([(self, frame, cache, cache_bytes, values)], cancelled=cancelled):
+            return None
         return values
 
     def copy_block(self, values, index, block):
@@ -262,7 +263,9 @@ def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
     return True
 
 
-def _candidate(level, view, budget, resident):
+def _candidate(level, view, budget, *, rejected=()):
+    if (level.name, level.stride) in rejected:
+        raise ViewBudgetExceeded(level.name)
     transform = np.diag([*level.step, 1.])
     transform[:3, 3] = level.offset
     local = Frustum(view.clip @ transform) if view else None
@@ -285,52 +288,40 @@ def _candidate(level, view, budget, resident):
             pending.extend(((first, left), (right, stop)))
             continue
         lower, upper = np.minimum(lower, a), np.maximum(upper, b)
-        # Reserve 1/4 for the LRU. The dense staging/transfer/mesh buffers
-        # stay resident, but only one batch of decoded source chunks does.
-        dense_bytes = prod(map(int, upper-lower)) * 24
-        remaining = budget * 3 // 4 - dense_bytes
-        if remaining < level.block_bytes:
+        # Charge the dense sampled XYZ crop at the native dtype. Storage chunks
+        # can span other frames/channels and are decoded separately.
+        if prod(map(int, upper - lower)) * level.array.dtype.itemsize > budget:
             raise ViewBudgetExceeded(level.name)
         # Entirely visible ranges need no more per-block plane tests.
         blocks.extend(product(*(range(i, j) for i, j in zip(first, stop))))
     if not blocks:
         return None
-    # Check the selected extent, including XYZ padding and the previous mesh.
-    # A partial repack copies the old positions before resizing the holder.
-    voxels = prod(map(int, upper - lower))
-    output = voxels * 4
-    packed = ((voxels + 2) // 3) * 12
-    available = budget * 3 // 4
-    repack = resident + max(resident, packed) + packed + output
-    # Worker transfer and detached float32 output overlap before the mapping
-    # closes. Reserve both cancellation flags and bound the decode batch too.
-    remaining = min(remaining, available - resident - 2 * output - 2)
-    if repack > available or remaining < level.block_bytes:
-        raise ViewBudgetExceeded(level.name)
-    return Plan(level, tuple(map(int, lower)), tuple(map(int, upper)), tuple(blocks),
-                min(32, remaining // max(level.block_bytes, 1)))
+    # Limit concurrent decoding independently. Even a single oversized source
+    # chunk can supply a small crop or many strided views.
+    batch_size = max(1, min(32, min(budget, 64 << 20) // max(level.block_bytes, 1)))
+    return Plan(level, tuple(map(int, lower)), tuple(map(int, upper)), tuple(blocks), batch_size)
 
 
-def plan_view(levels, view, budget, *, resident=0):
+def plan_view(levels, view, budget, *, rejected=()):
     """Return the finest visible native level within the channel budget."""
     exceeded = False
     for level in levels:
         try:
-            plan = _candidate(level, view, budget, resident)
+            plan = _candidate(level, view, budget, rejected=rejected)
         except ViewBudgetExceeded:
             exceeded = True
             continue
         if plan is not None:
             return plan
     if exceeded:
-        raise ViewBudgetExceeded("No visible level fits. Increase RAM Limit or narrow the view.")
+        raise ViewBudgetExceeded("No visible level fits. Increase the Streaming Data Budget or narrow the view.")
     return None
 
 
-def plan_dynamic(levels, view, budget, *, resident=0):
+def plan_dynamic(levels, view, budget, *, rejected=()):
     """Only subsample when even the coarsest native level is too large."""
     try:
-        return plan_view(levels, view, budget, resident=resident)
+        return plan_view(levels, view, budget, rejected=rejected)
     except ViewBudgetExceeded:
         pass
 
@@ -341,7 +332,7 @@ def plan_dynamic(levels, view, budget, *, resident=0):
     while factor <= max(caps):
         stride = tuple(min(factor, cap) for cap in caps)
         try:
-            return _candidate(base.sampled(stride), view, budget, resident)
+            return _candidate(base.sampled(stride), view, budget, rejected=rejected)
         except ViewBudgetExceeded:
             factor *= 2
-    raise ViewBudgetExceeded("No visible level fits. Increase RAM Limit or narrow the view.")
+    raise ViewBudgetExceeded("No visible level fits. Increase the Streaming Data Budget or narrow the view.")

@@ -4,6 +4,11 @@ from typing import Literal, NamedTuple
 
 import numpy as np
 
+if __package__:
+    from .mesh_safety import MeshSafety, MeshWorkspace
+else:  # standalone reader
+    from mesh_safety import MeshSafety, MeshWorkspace
+
 Backend = Literal["zmesh", "openvdb"]
 _INT_MAX = np.iinfo(np.int32).max
 
@@ -61,18 +66,23 @@ class LabelMesher:
         self.backend = backend
         self.mesh_resolution = mesh_resolution
 
-    def mesh(self, labels_xyz: np.ndarray) -> LabelMesh:
+    def mesh(self, labels_xyz: np.ndarray, *, safety: MeshSafety | None = None, cancelled=None) -> LabelMesh:
         """Combine surfaces for RAM with signed int32 indices and point IDs."""
         labels = _labels(labels_xyz, ram=True)
+        work = MeshWorkspace(safety, labels, self.backend, cancelled) if safety else None
+        if work and work.empty:
+            return _empty()
         if self.backend == "openvdb":
-            mesh = self._openvdb(labels)
+            mesh = self._openvdb(labels, work)
             return mesh._replace(oid=mesh.oid.astype("i4", copy=False))
 
         vertices, triangles, ids = [], [], []
         offset = loops = 0
-        for oid, points, faces, _ in self._zmesh(labels):
+        for oid, points, faces, _ in self._zmesh(labels, work):
             loops += faces.size
             _check_size(offset + len(points), loops)
+            if work:
+                work.output(offset + len(points), loops // 3, 0)
             vertices.append(points)
             triangles.append(faces + offset)
             ids.append(np.full(len(points), oid, "i4"))
@@ -90,14 +100,18 @@ class LabelMesher:
         else:
             yield from _objects(self._openvdb(labels))
 
-    def _zmesh(self, labels):
+    def _zmesh(self, labels, work=None):
         if not labels.size:
             return
         import zmesh
 
         mesher = zmesh.Mesher((1, 1, 1))
         mesher.mesh(labels, close=True)
+        if work:
+            work.check(work.native, "zmesh extraction")
         for oid in mesher.ids():
+            if work:
+                work.check(work.native, "zmesh object")
             part = mesher.get(oid, normals=False, reduction_factor=self.mesh_resolution * 30,
                               max_error=self.mesh_resolution * 3, voxel_centered=False)
             mesher.erase(oid)
@@ -106,8 +120,8 @@ class LabelMesher:
             yield ObjectMesh(int(oid), np.ascontiguousarray(part.vertices - 1, "f4"),
                              np.ascontiguousarray(part.faces, "i4"), np.empty((0, 4), "i4"))
 
-    def _openvdb(self, labels):
-        boxes = _boxes(labels)
+    def _openvdb(self, labels, work=None):
+        boxes = _boxes(labels, work)
         if not boxes:
             return _empty()
         if max(labels.shape) > 2**20:
@@ -116,13 +130,20 @@ class LabelMesher:
 
         ids = np.asarray(list(boxes), dtype=labels.dtype)
         lower, upper = np.asarray(list(boxes.values())).transpose(1, 0, 2)
+        if work:
+            work.tables = len(ids) * 768
+            work.check(work.native, "label tables")
         shape, step = _layout(upper - lower + 1)
         origins = np.column_stack(np.unravel_index(np.arange(len(ids)), shape)) * step + 2
         grid = openvdb.FloatGrid()
         for oid, lo, hi, origin in zip(ids, lower, upper, origins):
             crop = labels[tuple(slice(a, b + 1) for a, b in zip(lo, hi))]
+            if work:
+                work.grid(grid.memUsage(), crop)
             grid.copyFromArray(np.ascontiguousarray(crop == oid, "f4"), ijk=tuple(map(int, origin)))
 
+        if work:
+            work.grid(grid.memUsage())
         if self.mesh_resolution:
             # Fine, medium and coarse adaptivity. Higher settings saturate at coarse.
             adaptivity = (0.05, 0.3, 0.7)[min(self.mesh_resolution, 3) - 1]
@@ -131,6 +152,8 @@ class LabelMesher:
             vertices, quads = grid.convertToQuads(0.5)
             triangles = np.empty((0, 3), "i4")
         _check_size(len(vertices), triangles.size + quads.size)
+        if work:
+            work.output(len(vertices), len(triangles), len(quads))
         del grid
         slots = np.ravel_multi_index(tuple((vertices.astype(np.int64) // step).T), shape)
         vertices += (lower - origins)[slots]
@@ -142,15 +165,17 @@ class LabelMesher:
                          np.ascontiguousarray(quads[:, ::-1], "i4"), ids[slots])
 
 
-def _boxes(labels):
+def _boxes(labels, work=None):
     """Merge XYZ bounds of constant-label X runs, bounding scratch space per slab."""
     boxes = {}
     if not labels.size:
         return boxes
     zyx = labels.T
     width = labels.shape[0]
-    slab = 1 << 19
+    slab = work.slab if work else 1 << 19
     for base in range(0, labels.size, slab):
+        if work:
+            work.scan(min(slab, labels.size - base), len(boxes))
         values = zyx.flat[base:base + slab]
         ends = np.empty(len(values), bool)
         ends[:-1] = values[1:] != values[:-1]
@@ -165,6 +190,8 @@ def _boxes(labels):
         for positions, bounds, reduce in ((starts, lo, np.minimum), (stops, hi, np.maximum)):
             xyz = np.unravel_index(base + positions[keep], zyx.shape)[::-1]
             reduce.at(bounds, index, np.column_stack(xyz))
+        if work:
+            work.scan(len(values), len(boxes) + len(ids))
         for oid, first, last in zip(ids, lo, hi):
             if oid in boxes:
                 a, b = boxes[oid]

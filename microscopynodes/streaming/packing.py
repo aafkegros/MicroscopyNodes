@@ -15,7 +15,7 @@ def compact_saved(dataset):
     holder = dataset.holder.object
     if not holder.get(Holder.PACKED):
         return
-    nodes = list(dataset._ram_imports())
+    nodes = [node for node in dataset._ram_imports() if "Grid" in node.outputs]
     if not nodes:
         dataset.holder.enable_packed_volume_data(False)
     else:

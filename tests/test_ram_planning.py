@@ -45,11 +45,11 @@ def test_one_projection_and_all_plans_before_dispatch(sources, monkeypatch, mode
 
 def test_equal_views_and_independent_scale_choices(sources, monkeypatch):
     monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 1)
-    ds = micn.Dataset(paired_model(28))
+    ds = micn.Dataset(paired_model(56))
     reader = handlers.stream_for_holder(ds.holder.object)
     assert len(reader.channels) == 1 and reader.last_budget == 1 << 20
     vertices = len(reader.holder.data.vertices)
-    assert vertices == (28**3 + 2) // 3
+    assert vertices == (56**3 + 2) // 3
     volume = ds.volume.sources["DNA"].node
     surface = ds.surface.sources["DNA"].node
     ds.surface.channels["DNA"].inputs["Include"].value = False
@@ -60,16 +60,16 @@ def test_equal_views_and_independent_scale_choices(sources, monkeypatch):
     handlers._refresh_scene(bpy.context.scene)
     assert reader.last_budget == 1 << 19
     plans = {g.requests[0].node: g for g in reader.channels}
-    assert not plans[volume].key and "RAM Limit" in plans[volume].error
+    assert not plans[volume].key and "Streaming Data Budget" in plans[volume].error
     assert tuple(surface.inputs["Voxel Size"].default_value) == (2, 2, 2)
-    assert surface.inputs["Size X"].default_value == 14
+    assert surface.inputs["Size X"].default_value == 28
     assert volume.inputs["Scale Mode"].default_value == "Static Scale"
     assert surface.inputs["Scale Mode"].default_value == "Multiscale"
     ds.volume.channels["DNA"].inputs["Include"].value = False
     handlers._refresh_scene(bpy.context.scene)
     assert reader.last_budget == 1 << 20
     channel, = reader.channels
-    assert not channel.error and channel.shape == (28, 28, 28)
+    assert not channel.error and channel.shape == (56, 56, 56)
 
 
 def test_different_crops_have_separate_plans(sources, monkeypatch):
@@ -93,51 +93,19 @@ def test_different_crops_have_separate_plans(sources, monkeypatch):
         assert node.inputs["Size X"].default_value == g.shape[0] < 24
 
 
-def test_previous_mesh_and_repack_constrain_plan():
-    data = da.ones((1, 16, 16, 16), chunks=(1, 4, 4, 4), dtype="f4")
-    level = Level("fine", data, (1, 1, 1), (0, 0, 0), 256)
-    budget = 144 << 10
-    assert plan_view([level], None, budget).level is level
-    # The previous holder and the snapshot used during partial repacking
-    # coexist with the new float32 range and the aligned XYZ staging array.
-    old = 48 << 10
-    with pytest.raises(ViewBudgetExceeded, match="RAM Limit"):
-        plan_view([level], None, budget, resident=old)
-    plan = plan_dynamic([level], None, budget, resident=old)
-    assert plan.level.stride == (2, 2, 2)
-    voxels = int(np.prod(np.subtract(plan.hi, plan.lo)))
-    packed = (voxels + 2) // 3 * 12
-    assert 2 * old + packed + voxels * 4 + budget // 4 <= budget
-    assert old + 2 * voxels * 4 + 2 + plan.batch_size * level.block_bytes + budget // 4 <= budget
+@pytest.mark.parametrize("dtype", ["u1", "u2", "f4", "f8"])
+def test_native_sample_size_is_inclusive(dtype):
+    data = da.ones((2, 16, 16, 16), chunks=(2, 16, 16, 16), dtype=dtype)
+    level = Level("fine", data, (1,)*3, (0,)*3, data.nbytes)
+    # The source chunk spans two frames. Only the requested frame counts.
+    size = 16**3 * np.dtype(dtype).itemsize
+    assert plan_view([level], None, size).level is level
+    with pytest.raises(ViewBudgetExceeded, match="Streaming Data Budget"):
+        plan_view([level], None, size - 1)
+    assert plan_dynamic([level], None, size - 1).level.stride == (2,)*3
 
 
-def test_replacement_and_draining_transfer_are_charged_once(monkeypatch):
-    from types import SimpleNamespace
-
-    class Reader:
-        def __init__(self, count, size):
-            self.channels = [SimpleNamespace(visible=True, demand=i) for i in range(count)]
-            self.last_budget = 4096
-            self.resident_bytes = lambda: size
-
-    active = Reader(2, 1200)
-    inactive = Reader(0, 120)
-    budgets = {active: 4096, inactive: 0}
-    from microscopynodes.streaming.reader_process import ReaderPool
-    pool = ReaderPool()
-    pool.reader = SimpleNamespace(buffer=SimpleNamespace(size=480), shapes=[(120,)])
-    pool.inflight[active] = SimpleNamespace(indices=(0,))
-    monkeypatch.setattr(handlers, "pool", pool)
-    handlers._reserve(budgets)
-    assert active.resident_per_view == (1200 + 120) // 2
-
-    # A replacement has a separate registration but the same packed mesh.
-    replacement = Reader(2, 1200)
-    handlers._reserve({replacement: 4096, inactive: 0})
-    assert replacement.resident_per_view == (1200 + 120 + 480) // 2
-    pool.reader.shapes = [(60,), (60,)]
-    handlers._reserve(budgets)
-    assert active.resident_per_view == (1200 + 120 + 240) // 2
-    pool.inflight.clear()
-    handlers._reserve(budgets)
-    assert active.resident_per_view == replacement.resident_per_view
+def test_half_gib_budget_fits_two_512_cubed_uint16_channels():
+    data = da.zeros((1, 512, 512, 512), chunks=(1, 128, 128, 128), dtype="u2")
+    level = Level("fine", data, (1,)*3, (0,)*3, 128**3 * 2)
+    assert plan_dynamic([level], None, (512 << 20) // 2).level is level

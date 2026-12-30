@@ -155,7 +155,7 @@ def _storage(node, context, layout):
             layout.prop(prefs, "ram_view", text="Shared culling")
             layout.prop(prefs, "ram_slice_cube", text="Shared slice culling")
         else:
-            layout.label(text=f"Shared RAM limit: {prefs.ram_limit_mib} MiB")
+            layout.label(text=f"Streaming Data Budget: {prefs.ram_limit_mib} MiB")
     elif node.cache_option == "PATH":
         layout.prop(node, "cache_path", text="")
     elif node.cache_option == "WITH_PROJECT" and not bpy.data.filepath:

@@ -61,8 +61,8 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
     )
 
     ram_limit_mib: bpy.props.IntProperty(
-        name="Shared RAM Limit (MiB)", default=512, min=1, soft_max=8192,
-        description="Shared streaming budget across all RAM datasets and their channels, excluding Blender and GPU allocations",
+        name="Streaming Data Budget (MiB)", default=512, min=1, soft_max=8192,
+        description="Shared size of uncompressed samples at their native dtype. The decoded cache uses up to 25% extra. Processing and Blender geometry use additional memory",
     )
     ram_slice_cube: BoolProperty(
         name="Cull by Slice Cube", default=False,

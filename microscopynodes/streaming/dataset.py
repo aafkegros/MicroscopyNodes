@@ -23,7 +23,7 @@ from ..io.histogram import HISTOGRAM_SAMPLE_SIZE, NR_HIST_BINS, normalize_volume
 from ..ui.preferences import addon_preferences
 from . import handlers
 from .packing import pack_samples
-from .grid_requests import GridRequest, collect
+from .grid_requests import StreamRequest, collect
 from .viewport import scene_view
 
 
@@ -53,10 +53,12 @@ def _clip_key(view):
 class ChannelStream:
     """A delivery shared only while consumers agree on their view and normalization."""
 
-    requests: list[GridRequest]
+    requests: list[StreamRequest]
 
-    def __init__(self, channel, options, dynamic):
+    def __init__(self, channel, options, dynamic, product="grid"):
         self.channel = channel
+        self.product = product
+        self.rejected = set()
         data = channel.data
         reference = next(item for item in options
                          if item.dataset_resolution == data.dataset_resolution)
@@ -81,13 +83,12 @@ class ChannelStream:
         self.key = None
         self.scale_label = None
         self.last_view = None
-        self.last_resident = 0
         self.scale = None
         self.refine = None
         self.error = None
 
     @classmethod
-    def from_source(cls, channel, dynamic, options_by_source):
+    def from_source(cls, channel, dynamic, options_by_source, product="grid"):
         """Resolve this channel's levels, sharing discovery only within one source."""
         data = channel.data
         key = (data.source, data.source_axes_order or data.axes_order)
@@ -96,7 +97,7 @@ class ChannelStream:
             if key not in options_by_source:
                 options_by_source[key] = read_source_options(data.source, addon_preferences(), axes_order=key[1])
             choices = [option.sources[data.ix] for option in options_by_source[key]]
-        return cls(channel, choices, dynamic)
+        return cls(channel, choices, dynamic, product)
 
     def _sampling(self, level):
         # The worker opens each file/path once per registration. Local arrays
@@ -110,17 +111,23 @@ class ChannelStream:
     @property
     def demand(self):
         levels = self.levels if self.mode == "Multiscale" else (self.static_level,)
-        return self.requests[0].demand, self.scale, tuple(self._sampling(level) for level in levels)
+        # Products, normalization and mesher settings affect outputs only.
+        return self.requests[0].sampling, tuple(self._sampling(level) for level in levels)
 
     @property
     def binding(self) -> str:
         """All split views retain this opening's reference level until replacement."""
         return self.channel.binding_id
 
+    @property
+    def delivery(self):
+        return self.binding, self.product
+
     def for_replacement(self):
         """Reuse packed samples by offset without modifying the running stream."""
         staged = copy(self)
-        products = {"grid": self.channel.products["grid"].model_copy(deep=True)}
+        staged.rejected = set()
+        products = {self.product: self.channel.products[self.product].model_copy(deep=True)}
         staged.channel = self.channel.model_copy(update={"products": products})
         staged.nodes = []
         staged.requests = self.requests.copy()
@@ -143,35 +150,51 @@ class ChannelStream:
                 self.inputs_dirty = True
             self.nodes = nodes
 
-    def _select(self, mode, view, budget, resident):
-        if mode == "Multiscale":
-            return plan_dynamic(self.levels, view, budget, resident=resident)
-        return plan_view([self.static_level], view, budget, resident=resident)
+    def _select(self, mode, view, budget):
+        select = plan_dynamic if mode == "Multiscale" else plan_view
+        levels = self.levels if mode == "Multiscale" else [self.static_level]
+        return select(levels, view, budget, rejected=self.rejected)
 
-    def plan(self, view, frame, budget, *, resident=0):
+    def reject_mesh(self, pending):
+        """Handle a mesh complexity refusal only for the still-current generation."""
+        if pending is not self.pending or self.product != "label_mesh":
+            return
+        key, budget, plan = pending
+        self.rejected.add((plan.level.name, plan.level.stride))
+        self.pending = None
+        self.plan(self.view, key[0], budget, retry=True)
+
+    def plan(self, view, frame, budget, *, retry=False):
         """Keep pending work when a pan still selects the same blocks."""
         crop = _clip_key(view)
-        state = (self.mode, frame, budget, crop) if self.visible else ()
-        # A committed view needs no allocation on an idle tick. Recheck the
-        # footprint while work is pending or a previous plan could not fit.
-        if state == self.last_view and (resident == self.last_resident or (self.key and self.pending is None)):
+        mesh = self.requests[0].mesh if self.visible and self.product == "label_mesh" else None
+        state = (self.mode, frame, budget, crop, mesh) if self.visible else ()
+        if state != self.last_view:
+            self.rejected.clear()
+        elif not retry:
             return
-        self.last_resident = resident
         self.error = None
         plan = None
         if not self.visible:
             self.refine = None
         else:
             try:
-                plan = self._select(self.mode, view, budget, resident)
+                plan = self._select(self.mode, view, budget)
             except ViewBudgetExceeded as exc:
-                self.error = str(exc)
+                self.error = ("Label mesh too complex. Choose a coarser scale or narrow the view."
+                              if self.rejected else str(exc))
+                if mesh:
+                    # No clear on overflow. Keep the last complete helper visible.
+                    self.pending = None
+                    self.last_view = state
+                    return
         key = (frame, plan.level.name, plan.blocks) if plan else ()
+        if mesh and plan:
+            key += (plan.level.stride, plan.lo, plan.hi, mesh)
         self.last_view = state
         if self.key == key:
             self.pending = None
-        elif (self.pending is None or self.pending[:2] != (key, budget)
-              or (plan and self.pending[2].batch_size > plan.batch_size)):
+        elif self.pending is None or self.pending[:2] != (key, budget):
             # Small pans within the same blocks do not invalidate useful work.
             self.pending = (key, budget, plan)
             self.ready_at = time.monotonic() + 0.04 if plan else 0.
@@ -205,6 +228,8 @@ class ChannelStream:
             self.next_label = f"t={key[0]} · {self.next_label}"
 
     def apply_inputs(self, nodes=None):
+        if self.product != "grid":
+            return
         if nodes is None:
             self.inputs_dirty = False
         for node in self.nodes if nodes is None else nodes:
@@ -269,7 +294,6 @@ class StreamingDataset:
         self.reader = handlers.pool.reader
         self.retrying_read = False
         self.last_budget = None
-        self.resident_per_view = 0
         self.fast_until = 0.
         self.channels = list(retained)
         self.repack = False
@@ -278,12 +302,10 @@ class StreamingDataset:
             for ch in model.channels:
                 if not ch.in_ram:
                     continue
-                if "label_mesh" in ch.products:
-                    raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
-                if "grid" in ch.products:
-                    self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source))
+                for product in ch.products:
+                    self.channels.append(ChannelStream.from_source(ch, model.dynamic_scale, options_by_source, product))
         if not self.channels:
-            raise ValueError("Enable a volume or surface for In RAM")
+            raise ValueError("Enable a volume, surface or label mask for In RAM")
 
     def begin_load(self, holder, model, *, interactive=True, pending_imports=(), recipes=(), append=False):
         """Plan without changing an existing holder or creating a placeholder."""
@@ -354,9 +376,9 @@ class StreamingDataset:
     def sync_imports(self, render_graph=None, *, projection=None):
         """Discover consumers without writing to the graph or starting any reads."""
         requests = self._snapshot(render_graph, projection)
-        bindings: dict[str, list] = {}
+        bindings: dict[tuple, list] = {}
         for channel in self.channels:
-            bindings.setdefault(channel.binding, []).append(channel)
+            bindings.setdefault(channel.delivery, []).append(channel)
         deliveries = []
         for binding, siblings in bindings.items():
             if self.holder_uid is not None and binding not in requests:
@@ -374,13 +396,13 @@ class StreamingDataset:
             siblings[0].bind([], self.holder_uid is not None)
             return siblings[:1]
         previous = {r.instance: c for c in siblings for r in c.requests}
-        groups: dict[tuple, list[GridRequest]] = {}
+        groups: dict[tuple, list[StreamRequest]] = {}
         for request in requests:
             prior = previous.get(request.instance)
             peak = (prior or siblings[0]).scale
             # A hidden import can rejoin after its former range has been freed.
             # Its first signal peak lives on the Blender instance.
-            if prior is None and request.node is not None and self.holder_uid is not None:
+            if request.mesh is None and prior is None and request.node is not None and self.holder_uid is not None:
                 maximum = request.node.inputs["Original Maximum"].default_value
                 if maximum != 1. or peak is not None:
                     peak = maximum or None
@@ -420,7 +442,7 @@ class StreamingDataset:
         if self.needs_rebind or handlers.stream_for_holder(self.holder) is not self:
             return False
         current = self._snapshot(render_graph, projection)
-        expected = {(c.binding, r.instance, r.demand) for c in self.channels for r in c.requests}
+        expected = {(c.delivery, r.instance, r.demand) for c in self.channels for r in c.requests}
         return expected == {(binding, r.instance, r.demand) for binding, group in current.items() for r in group}
 
     def rebind(self):
@@ -456,7 +478,9 @@ class StreamingDataset:
     def store_volume_data(self):
         if not self.repack and not any(channel.values is not None for channel in self.channels):
             return
-        pack_samples(self.holder, self.channels, self.offline_nodes() if self.unavailable else ())
+        grids = [c for c in self.channels if c.product == "grid"]
+        offline = (n for n in self.offline_nodes() if "Grid" in n.outputs) if self.unavailable else ()
+        pack_samples(self.holder, grids, offline)
         self.repack = False
         if REQUESTED_FRAME in self.holder:
             _, frame = holder_frame_socket(self.holder)
@@ -464,7 +488,7 @@ class StreamingDataset:
                 frame.value = self.frame_offset
         for channel in self.channels:
             channel.apply_inputs()
-        for channel in self.channels:
+        for channel in grids:
             if channel.values is not None:
                 if channel.key:  # A cleared grid can still have a budget error.
                     channel.error = None
@@ -476,7 +500,7 @@ class StreamingDataset:
         pool = handlers.pool
         channel = next((c for c in self.channels if c.refine is not None), None)
         if pool.owner is self and self.reader.active is not channel:
-            pool.release(self)  # The consumer of a running histogram disappeared.
+            pool.release_grid(self)  # The consumer of a running histogram disappeared.
         if channel is None or (pool.owner is not self and (pool.waiting or pool.owner)):
             return
         if not pool.acquire(self):
@@ -492,7 +516,7 @@ class StreamingDataset:
             raise
         if hist is None:
             return
-        pool.release(self)
+        pool.release_grid(self)
         channel.refine = None
         meta = volume_metadata(hist, lower, 1., channel.scale)
         ch = channel.channel
@@ -502,11 +526,11 @@ class StreamingDataset:
         for obj in Dataset._from_scene(self.scene, self.holder).objects.values():
             recipes.refresh_histogram(obj, ch, channel.nodes)
 
-    def _pending_groups(self):
+    def _pending_groups(self, product="grid"):
         """Share a dense output only for the same sampling and normalization."""
         groups: dict[tuple, list[ChannelStream]] = {}
         for channel in self.channels:
-            if channel.pending is None:
+            if channel.product != product or channel.pending is None:
                 continue
             key, _, plan = channel.pending
             if plan is None:
@@ -568,25 +592,7 @@ class StreamingDataset:
             results = pool.read_sync(self, reads) if reads else []
             return self._apply_batch(batch, results, render_graph, projection)
         finally:
-            pool.release(self)
-
-    def resident_bytes(self):
-        """Actual packed positions and arrays retained across a refresh."""
-        packed = len(self.holder.data.vertices) * 12 if self.holder is not None else 0
-        # A deferred histogram can retain the same array as a staged result.
-        arrays: dict[int, int] = {}
-        ticket = handlers.pool.tickets.get(self)
-        if ticket:
-            arrays.update((id(a), a.nbytes) for a in ticket.local.values())
-            if isinstance(ticket.result, list):
-                arrays.update((id(a), a.nbytes) for a in ticket.result)
-        for channel in self.channels:
-            if channel.values is not None:
-                arrays[id(channel.values)] = channel.values.nbytes
-            if channel.refine is not None:
-                values = channel.refine[0]
-                arrays[id(values)] = values.nbytes
-        return packed + sum(arrays.values())
+            pool.release_grid(self)
 
     def refresh(self, *, interactive=True, budget=None, render_graph=None, defer=False):
         projection = None
@@ -598,9 +604,11 @@ class StreamingDataset:
         for channel in self.channels:
             previous_view = channel.last_view
             frame = channel.requests[0].frame if channel.requests else None
-            channel.plan(channel.view, frame, budget, resident=self.resident_per_view)
+            channel.plan(channel.view, frame, budget)
             if previous_view != channel.last_view:
                 self.fast_until = time.monotonic() + .5
+        if self in handlers.pool.mesh_queue or any(c.product == "label_mesh" for c in self.channels):
+            handlers.pool.queue_meshes(self)
         return defer or self.pump(interactive=interactive, render_graph=render_graph, projection=projection)
 
     def pump(self, *, interactive=True, render_graph=None, projection=None):
@@ -636,16 +644,16 @@ class StreamingDataset:
                 return False
             applied = self._apply_batch(batch, results, render_graph, projection)
         except ConnectionError:
-            pool.release(self)
+            pool.release_grid(self)
             if self.retrying_read:
                 self.retrying_read = False
                 raise
             self.retrying_read = True
             return False
         except Exception:
-            pool.release(self)
+            pool.release_grid(self)
             raise
-        pool.release(self)
+        pool.release_grid(self)
         self.retrying_read = False
         return applied
 

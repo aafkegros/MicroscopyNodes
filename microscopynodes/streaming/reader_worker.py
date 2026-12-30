@@ -57,6 +57,34 @@ def _block_keys(source, path, axes, array, registration):
     return fallback
 
 
+def extract_labels(plan, frame, cache, cache_limit, *, backend, detail, safety=None,
+                   cancelled=None, samples=None):
+    """Run one admitted job in the reader, before offering a variable-sized result."""
+    if __package__:
+        from ..io.mesher import LabelMesher
+        from ..io.mesh_safety import MeshSafety, MeshCancelled
+    else:
+        from mesher import LabelMesher
+        from mesh_safety import MeshSafety, MeshCancelled
+
+    limits = safety or MeshSafety()
+    if cancelled and cancelled():
+        raise MeshCancelled()
+    shape = tuple(b - a for a, b in zip(plan.lo, plan.hi))
+    if samples is None:
+        samples = plan.read(frame, cache, cache_limit, labels=True, cancelled=cancelled)
+        if samples is None:
+            raise MeshCancelled()
+    else:
+        if samples.shape != shape or samples.dtype != plan.level.array.dtype:
+            raise ValueError("Anonymous label samples do not match the requested crop")
+    mesh = LabelMesher(backend, detail).mesh(samples, safety=limits, cancelled=cancelled)
+    if cancelled and cancelled():
+        raise MeshCancelled()
+    limits.result(len(mesh.vertices), len(mesh.triangles), len(mesh.quads))
+    return mesh
+
+
 def main():
     # Use Blender's bundled interpreter and installed wheels without importing bpy.
     here = Path(__file__).resolve().parent

@@ -1,4 +1,4 @@
-"""Read one refresh's grid consumers from Blender on the main thread."""
+"""Read one refresh's grid and label consumers from Blender on the main thread."""
 from dataclasses import dataclass
 
 import bpy
@@ -14,7 +14,7 @@ from ..objects.sources import binding_id, is_stream_input
 
 
 @dataclass(frozen=True, eq=False)
-class GridRequest:
+class StreamRequest:
     """One enabled import, or a recipe awaiting its Blender node. Never sent to a worker."""
     node: bpy.types.Node | None
     recipe: str | None
@@ -24,11 +24,16 @@ class GridRequest:
     view: Frustum | None
     visible: bool
     instance: int | str | None
+    mesh: tuple[str, int] | None = None
+
+    @property
+    def sampling(self):
+        clip = self.view.clip.tobytes() if self.view is not None else None
+        return self.frame, self.mode, clip
 
     @property
     def demand(self):
-        clip = self.view.clip.tobytes() if self.view is not None else None
-        return self.frame, self.mode, clip
+        return self.sampling, self.mesh
 
 
 def _required_trees(holder, deps, render):
@@ -58,18 +63,19 @@ def _required_trees(holder, deps, render):
 
 
 def _channel(node, sources, pending):
+    product = "grid" if "Grid" in node.outputs else "label_mesh"
     if node in pending:
         # None masks an existing recipe during staging, even if a retained
         # copy still needs that recipe's previous opening.
-        return sources.get(pending[node])
+        return sources.get((pending[node], product))
     if not is_ram(node):
         return None
-    channel = sources.get(binding_id(node))
+    channel = sources.get((binding_id(node), product))
     if channel is None and "_MiN_source_id" not in node and "_MiN_binding_id" not in node:
         # Only adopt manually added groups when the file and index are unambiguous.
         path, index = node.inputs.get("original_path"), node.inputs.get("channel_ix")
         if path and index:
-            matches = [c for c in sources.values() if c.channel.data.source == path.default_value
+            matches = [c for c in sources.values() if c.product == product and c.channel.data.source == path.default_value
                        and c.channel.data.ix == index.default_value]
             if len(matches) == 1:
                 return matches[0]
@@ -90,7 +96,7 @@ def _instances(holder, deps, render, sources, pending, requests):
                 continue
             # An empty list means the import exists but is hidden or excluded.
             # A missing binding has no RAM node left and can release its range.
-            requests.setdefault(channel.binding, [])
+            requests.setdefault(channel.delivery, [])
             if not required:
                 continue
             current = current_tree.nodes.get(node.name, node) if current_tree != tree else node
@@ -104,10 +110,10 @@ def _instances(holder, deps, render, sources, pending, requests):
 
 def collect(channels, *, holder, deps, render, placement, clips, offset, origin, pending, recipes):
     """Snapshot controls and transforms. Binding, budgeting and delivery happen elsewhere."""
-    sources = {c.binding: c for c in channels}
-    requests: dict[str, list[GridRequest]] = {}
+    sources = {c.delivery: c for c in channels}
+    requests: dict[tuple, list[StreamRequest]] = {}
 
-    def add(channel, node, recipe, world, mode, affine):
+    def add(channel, node, recipe, world, mode, affine, current=None):
         data = channel.channel.data
         frame = min(data.frame_start + offset, data.frame_end)
         view = None
@@ -117,8 +123,16 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
             levels = channel.levels if mode == "Multiscale" else [channel.static_level]
             visible = any(view.classify(*level.bounds) >= 0 for level in levels)
         instance = node.as_pointer() if node is not None else recipe
-        requests.setdefault(channel.binding, []).append(
-            GridRequest(node, recipe, frame, mode, affine, view, visible, instance))
+        mesh = None
+        if channel.product == "label_mesh":
+            backend, detail = channel.channel.mesher, channel.channel.mesh_resolution
+            if current is not None and node not in pending:
+                if "Mesher" in current.inputs:
+                    backend = current.inputs["Mesher"].default_value
+                detail = current.inputs["resolution"].default_value
+            mesh = backend, detail
+        requests.setdefault(channel.delivery, []).append(
+            StreamRequest(node, recipe, frame, mode, affine, view, visible, instance, mesh))
 
     if holder is not None:
         instances = _instances(holder, deps, render, sources, pending, requests)
@@ -133,9 +147,9 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
                 except ValueError:
                     affine = None  # Custom links require an uncropped view within budget.
             mode = channel.mode if node in pending else scale_mode(current)
-            add(channel, node, None, world, mode, affine)
+            add(channel, node, None, world, mode, affine, current)
 
     for key, recipe in recipes:
-        channel = sources[key]
+        channel = sources[key, "label_mesh" if recipe == "labelmask" else "grid"]
         add(channel, None, recipe, placement, channel.mode, channel.channel.data.holder_affine(origin))
     return requests
