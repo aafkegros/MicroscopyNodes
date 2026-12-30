@@ -1,0 +1,204 @@
+"""Label surfaces in local XYZ voxel coordinates, independent of Blender and storage."""
+from collections.abc import Iterator
+from typing import Literal, NamedTuple
+
+import numpy as np
+
+Backend = Literal["zmesh", "openvdb"]
+_INT_MAX = np.iinfo(np.int32).max
+
+
+class LabelMesh(NamedTuple):
+    vertices: np.ndarray
+    triangles: np.ndarray
+    quads: np.ndarray
+    oid: np.ndarray  # one ID per vertex
+
+
+class ObjectMesh(NamedTuple):
+    oid: int
+    vertices: np.ndarray
+    triangles: np.ndarray
+    quads: np.ndarray
+
+
+def _empty():
+    return LabelMesh(np.empty((0, 3), "f4"), np.empty((0, 3), "i4"),
+                     np.empty((0, 4), "i4"), np.empty(0, "i4"))
+
+
+def _labels(data, *, ram):
+    data = np.asarray(data)
+    if data.ndim != 3:
+        raise ValueError("Expected a 3D XYZ label array")
+    kind = data.dtype.kind
+    if kind == "f":
+        if not np.all(np.isfinite(data) & (data >= 0) & (data < 2**64)):
+            raise ValueError("Labelmask IDs must be finite non-negative integers below 2**64")
+        if not np.all(data == np.floor(data)):
+            raise ValueError("Labelmask IDs must be whole numbers")
+    elif kind not in "uib" or (kind == "i" and np.any(data < 0)):
+        raise ValueError("Labelmask IDs must be non-negative integers")
+    if ram and data.size and int(data.max()) > _INT_MAX:
+        raise ValueError("RAM label IDs must fit Blender's signed int32 attributes")
+    # zmesh interprets the input bytes as native unsigned integers.
+    return data.astype("u8" if kind == "f" else f"u{data.itemsize}", copy=False)
+
+
+def _check_size(vertices, loops):
+    if vertices > _INT_MAX or loops > _INT_MAX:
+        raise OverflowError("Label mesh exceeds Blender's vertex or loop limit")
+
+
+class LabelMesher:
+    """Extract one closed surface per nonzero ID, including disconnected islands."""
+
+    def __init__(self, backend: Backend, mesh_resolution: int = 0):
+        if backend not in ("openvdb", "zmesh"):
+            raise ValueError(f"Unknown label mesher {backend!r}")
+        if type(mesh_resolution) is not int or mesh_resolution < 0:
+            raise ValueError("mesh_resolution must be a non-negative integer")
+        self.backend = backend
+        self.mesh_resolution = mesh_resolution
+
+    def mesh(self, labels_xyz: np.ndarray) -> LabelMesh:
+        """Combine surfaces for RAM with signed int32 indices and point IDs."""
+        labels = _labels(labels_xyz, ram=True)
+        if self.backend == "openvdb":
+            mesh = self._openvdb(labels)
+            return mesh._replace(oid=mesh.oid.astype("i4", copy=False))
+
+        vertices, triangles, ids = [], [], []
+        offset = loops = 0
+        for oid, points, faces, _ in self._zmesh(labels):
+            loops += faces.size
+            _check_size(offset + len(points), loops)
+            vertices.append(points)
+            triangles.append(faces + offset)
+            ids.append(np.full(len(points), oid, "i4"))
+            offset += len(points)
+        if not vertices:
+            return _empty()
+        return LabelMesh(np.concatenate(vertices), np.concatenate(triangles),
+                         np.empty((0, 4), "i4"), np.concatenate(ids))
+
+    def iter_objects(self, labels_xyz: np.ndarray) -> Iterator[ObjectMesh]:
+        """Yield locally indexed objects for file export, preserving uint64 IDs."""
+        labels = _labels(labels_xyz, ram=False)
+        if self.backend == "zmesh":
+            yield from self._zmesh(labels)
+        else:
+            yield from _objects(self._openvdb(labels))
+
+    def _zmesh(self, labels):
+        if not labels.size:
+            return
+        import zmesh
+
+        mesher = zmesh.Mesher((1, 1, 1))
+        mesher.mesh(labels, close=True)
+        for oid in mesher.ids():
+            part = mesher.get(oid, normals=False, reduction_factor=self.mesh_resolution * 30,
+                              max_error=self.mesh_resolution * 3, voxel_centered=False)
+            mesher.erase(oid)
+            _check_size(len(part.vertices), part.faces.size)
+            # close=True adds one background voxel on each side.
+            yield ObjectMesh(int(oid), np.ascontiguousarray(part.vertices - 1, "f4"),
+                             np.ascontiguousarray(part.faces, "i4"), np.empty((0, 4), "i4"))
+
+    def _openvdb(self, labels):
+        boxes = _boxes(labels)
+        if not boxes:
+            return _empty()
+        if max(labels.shape) > 2**20:
+            raise OverflowError("Label positions exceed safe float32 coordinates")
+        import openvdb
+
+        ids = np.asarray(list(boxes), dtype=labels.dtype)
+        lower, upper = np.asarray(list(boxes.values())).transpose(1, 0, 2)
+        shape, step = _layout(upper - lower + 1)
+        origins = np.column_stack(np.unravel_index(np.arange(len(ids)), shape)) * step + 2
+        grid = openvdb.FloatGrid()
+        for oid, lo, hi, origin in zip(ids, lower, upper, origins):
+            crop = labels[tuple(slice(a, b + 1) for a, b in zip(lo, hi))]
+            grid.copyFromArray(np.ascontiguousarray(crop == oid, "f4"), ijk=tuple(map(int, origin)))
+
+        if self.mesh_resolution:
+            # Fine, medium and coarse adaptivity. Higher settings saturate at coarse.
+            adaptivity = (0.05, 0.3, 0.7)[min(self.mesh_resolution, 3) - 1]
+            vertices, triangles, quads = grid.convertToPolygons(0.5, adaptivity)
+        else:
+            vertices, quads = grid.convertToQuads(0.5)
+            triangles = np.empty((0, 3), "i4")
+        _check_size(len(vertices), triangles.size + quads.size)
+        del grid
+        slots = np.ravel_multi_index(tuple((vertices.astype(np.int64) // step).T), shape)
+        vertices += (lower - origins)[slots]
+        for faces in (triangles, quads):
+            if np.any(slots[faces] != slots[faces[:, :1]]):
+                raise ValueError("OpenVDB polygon spans multiple label slots")
+        # A binary mask is positive inside, opposite to a signed distance field.
+        return LabelMesh(vertices, np.ascontiguousarray(triangles[:, ::-1], "i4"),
+                         np.ascontiguousarray(quads[:, ::-1], "i4"), ids[slots])
+
+
+def _boxes(labels):
+    """Merge XYZ bounds of constant-label X runs, bounding scratch space per slab."""
+    boxes = {}
+    if not labels.size:
+        return boxes
+    zyx = labels.T
+    width = labels.shape[0]
+    slab = 1 << 19
+    for base in range(0, labels.size, slab):
+        values = zyx.flat[base:base + slab]
+        ends = np.empty(len(values), bool)
+        ends[:-1] = values[1:] != values[:-1]
+        ends[width - 1 - base % width::width] = True
+        ends[-1] = True
+        stops = np.flatnonzero(ends)
+        starts = np.r_[0, stops[:-1] + 1]
+        keep = values[stops] != 0
+        ids, index = np.unique(values[stops[keep]], return_inverse=True)
+        lo = np.full((len(ids), 3), labels.shape, dtype=np.int64)
+        hi = np.zeros_like(lo)
+        for positions, bounds, reduce in ((starts, lo, np.minimum), (stops, hi, np.maximum)):
+            xyz = np.unravel_index(base + positions[keep], zyx.shape)[::-1]
+            reduce.at(bounds, index, np.column_stack(xyz))
+        for oid, first, last in zip(ids, lo, hi):
+            if oid in boxes:
+                a, b = boxes[oid]
+                first, last = np.minimum(a, first), np.maximum(b, last)
+            boxes[oid] = first, last
+    return boxes
+
+
+def _layout(sizes):
+    """Grow the shortest side first. Align slots to VDB leaves with zero guards."""
+    step = (sizes.max(axis=0) + 4 + 7) // 8 * 8
+    shape = np.ones(3, dtype=np.int64)
+    while np.prod(shape) < len(sizes):
+        shape[np.argmin(shape * step)] *= 2
+    # Keep subvoxel precision (at least 1/16 voxel) in float32 world positions.
+    if np.any(shape * step > 2**20):
+        raise OverflowError("OpenVDB label layout exceeds safe float32 coordinates")
+    return shape, step
+
+
+def _objects(mesh):
+    """Group vertices and faces once, then remap each object's indices locally."""
+    order = np.argsort(mesh.oid, kind="stable")
+    ids, starts, counts = np.unique(mesh.oid[order], return_index=True, return_counts=True)
+    local = np.empty(len(order), "i4")
+    local[order] = np.arange(len(order)) - np.repeat(starts, counts)
+
+    def grouped(faces):
+        owners = mesh.oid[faces[:, 0]]
+        face_order = np.argsort(owners, kind="stable")
+        sorted_faces = faces[face_order]
+        offsets = np.searchsorted(owners[face_order], ids, side="right")
+        return np.split(sorted_faces, offsets[:-1])
+
+    for oid, start, count, triangles, quads in zip(ids, starts, counts, grouped(mesh.triangles),
+                                                   grouped(mesh.quads)):
+        yield ObjectMesh(int(oid), mesh.vertices[order[start:start + count]], local[triangles], local[quads])

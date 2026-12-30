@@ -4,6 +4,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from ..io.cache.artifacts import ChannelImportModel, Products
+from ..io.mesher import Backend
 from ..models.dataset import _Dataset
 from ..models.source import SourceModel
 from ..models.types import CacheOption
@@ -20,6 +21,7 @@ class SourceImport(BaseModel):
     # Keys describe requested products. Preparation fills the constructors and metadata.
     products: Products
     mesh_resolution: int = 0
+    mesher: Backend = "zmesh"
     # Effective policy on the node. cache_path is the resolved artifact directory.
     cache_option: CacheOption = "IN_RAM"
     cache_root: str = ""
@@ -29,15 +31,21 @@ class SourceImport(BaseModel):
     @classmethod
     def plan(cls, source: SourceModel, *, slot: int, name: str, cache_option: CacheOption = "IN_RAM",
              cache_root: str = "", grid: bool = True, mesh_resolution: int | None = None,
-             force_remaking_files: bool = False):
-        """Describe one binding without copying its lazy data or touching Blender."""
+             mesher: Backend | None = None, force_remaking_files: bool = False):
+        """Snapshot the requested products and backend before dispatching any work."""
         products: Products = {}
         if grid:
             products["grid"] = ChannelImportModel()
         if mesh_resolution is not None:
             products["label_mesh"] = ChannelImportModel()
+            if mesher is None and cache_option != "IN_RAM":
+                from ..ui.preferences import addon_preferences
+                mesher = addon_preferences().label_mesher
+        if mesher is None:
+            mesher = "openvdb" if cache_option == "IN_RAM" else "zmesh"
         data = source.model_copy(update={"affine": [row[:] for row in source.affine]})
-        return cls(data=data, slot=slot, name=name, products=products, mesh_resolution=mesh_resolution or 0,
+        return cls(data=data, slot=slot, name=name, products=products, mesher=mesher,
+                   mesh_resolution=mesh_resolution or 0,
                    cache_option=cache_option, cache_root=cache_root if cache_option == "PATH" else "",
                    force_remaking_files=force_remaking_files)
 

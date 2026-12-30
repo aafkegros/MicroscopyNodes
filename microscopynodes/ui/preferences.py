@@ -80,6 +80,15 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
 
     channels : bpy.props.CollectionProperty(type=ChannelDescriptor)
     
+    label_mesher: EnumProperty(
+        name="Labelmasking",
+        description="Mesher for file-backed label masks. Import or reload data to apply",
+        items=[
+            ("zmesh", "Marching Cubes", "Generate triangle meshes with zmesh on import or data reload"),
+            ("openvdb", "Dual Contouring", "Mesh all labels in one OpenVDB pass on import or data reload"),
+        ],
+        default="zmesh",
+    )
     surf_resolution : bpy.props.EnumProperty(
         name = "Meshing density of surfaces and masks",
         items=[
@@ -115,6 +124,9 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         col = layout.column()
         # col.label(text="Transformations upon import:")
         col.prop(self, "surf_resolution")
+        row = col.row()
+        row.label(text="Labelmasking:")
+        row.prop(self, "label_mesher", text="")
         col.prop(self, "rescale_trigger_gib")
         col.prop(self, "ram_view", text="RAM Culling")
         col.prop(self, "invert_color")
@@ -133,6 +145,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
         if DEFAULT_PREFERENCES is None:
             DEFAULT_PREFERENCES = SimpleNamespace(
                 surf_resolution="0",
+                label_mesher="zmesh",
                 invert_color=False,
                 always_show_xyz_pixel_sizes=False,
                 n_default_channels=8,

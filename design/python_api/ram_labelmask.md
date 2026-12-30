@@ -1,6 +1,6 @@
 # Streaming label meshes with a shared mesher
 
-**Status** Proposed. This extends the [RAM reader design](ram_rewrite.md). Only the isolated [zmesh benchmark](labelmask_zmesh.md), [Geometry Nodes prototype](labelmask_gn.md) and follow-up OpenVDB experiment have run. The class, settings and streaming integration below are planned.
+**Status** Phase 1 implemented. The [shared mesher](../../microscopynodes/io/mesher.py) supports both backends and the file exporter uses it. RAM delivery and public selection remain planned in the following phases of this extension to the [RAM reader design](ram_rewrite.md).
 
 ## Decision and scope
 

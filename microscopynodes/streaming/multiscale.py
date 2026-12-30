@@ -180,9 +180,10 @@ class Plan:
     blocks: tuple
     batch_size: int = 32
 
-    def read(self, frame, cache, cache_bytes):
-        """Read a single plan directly for comparison with worker results."""
-        values = np.zeros(tuple(b-a for a, b in zip(self.lo, self.hi)), dtype="f4", order="F")
+    def read(self, frame, cache, cache_bytes, *, labels=False):
+        """Assemble XYZ samples, preserving categorical IDs before label meshing."""
+        values = np.zeros(tuple(b-a for a, b in zip(self.lo, self.hi)),
+                          dtype=self.level.array.dtype if labels else "f4", order="F")
         read_plans([(self, frame, cache, cache_bytes, values)])
         return values
 
