@@ -1,6 +1,9 @@
 """One persistent Dask reader shared by all RAM imports."""
 import atexit
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from importlib.util import find_spec
+from itertools import count
 import json
 from math import prod
 from multiprocessing.shared_memory import SharedMemory
@@ -15,6 +18,29 @@ import numpy as np
 import zarr
 
 from ..io.readers.zarr import check_source_access
+from ..io.mesh_safety import MeshSafety, MeshComplexityExceeded, MeshCancelled
+from ..io.mesher import LabelMesh
+from .mesh_protocol import MeshLayout
+
+
+@dataclass
+class _MeshTransfer:
+    request: int
+    backend: str
+    limit: int
+    deadline: float
+    current: Callable[[], bool] | None
+    layout: MeshLayout | None = None
+    segment: SharedMemory | None = None
+
+
+def _read_job(plan, frame, limit, registration):
+    level = plan.level
+    check_source_access(level.source["source"])
+    return dict(**level.source, dataset=registration, layout=level.layout, name=level.name,
+                lo=plan.lo, hi=plan.hi, blocks=plan.blocks, frame=frame, limit=limit,
+                batch_size=plan.batch_size)
+
 
 
 class ReaderProcess:
@@ -22,6 +48,8 @@ class ReaderProcess:
         self.process = None
         self.active = None
         self.retired = []
+        self.mesh = None
+        self._ids = count(1)
         self.discard_until = None
         self.buffer = None
         self.request = None
@@ -48,6 +76,26 @@ class ReaderProcess:
 
     def _launch(self):
         wheels = dict.fromkeys(str(Path(m.__file__).resolve().parents[1]) for m in (dask, zarr) if m.__file__)
+        # Blender may keep its bundled site-packages off the host import path.
+        # The child never needs to import bpy or register the extension.
+        import bpy
+        for module in ("zmesh", "openvdb"):
+            try:
+                spec = find_spec(module)
+            except (ImportError, ValueError):
+                continue  # Report a missing backend only when a mesh requests it.
+            if spec and spec.origin:
+                path = Path(spec.origin).parent
+                wheels[str(path.parent if spec.submodule_search_locations else path)] = None
+        version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+        for root in ("LOCAL", "SYSTEM"):
+            resource = bpy.utils.resource_path(root)
+            if not resource:
+                continue
+            python = Path(resource) / "python"
+            for site in (python / "lib" / version / "site-packages", python / "Lib" / "site-packages"):
+                if site.is_dir():
+                    wheels[str(site)] = None
         script = Path(__file__).with_name("reader_worker.py")
         self.process = subprocess.Popen(
             [str(self._python()), "-I", str(script), *wheels],
@@ -85,14 +133,72 @@ class ReaderProcess:
         self.shapes = []
         registrations = dataset if isinstance(dataset, list) else [dataset] * len(reads)
         for registration, (plan, frame, limit) in zip(registrations, reads, strict=True):
-            level = plan.level
-            check_source_access(level.source["source"])
             shape = tuple(b-a for a, b in zip(plan.lo, plan.hi))
             self.shapes.append(shape)
-            jobs.append(dict(**level.source, dataset=registration, layout=level.layout, name=level.name, lo=plan.lo, hi=plan.hi,
-                             blocks=plan.blocks, frame=frame, limit=limit, batch_size=plan.batch_size))
+            jobs.append(_read_job(plan, frame, limit, registration))
         size = sum(prod(shape) for shape in self.shapes) * np.dtype("f4").itemsize
         self._submit(owner, size, dict(dataset=dataset, jobs=jobs, ready_at=ready_at))
+
+    def start_mesh(self, owner, plan, *, frame, backend, detail=0, dataset=0, limit=0,
+                   current=None, payload_limit=MeshSafety().payload):
+        """Submit one label crop. Allocate the output only after a validated offer."""
+        from .multiscale import BlockCache
+
+        job = _read_job(plan, frame, limit, dataset)
+        dtype = plan.level.array.dtype
+        if dtype.kind not in "biuf":
+            raise ValueError("Expected numeric label samples")
+        local = job["source"].startswith("array://")
+        values = None
+        if local:
+            values = plan.read(frame, BlockCache(), 0, labels=True).ravel(order="F")
+        payload_limit = min(payload_limit, MeshSafety().payload)
+        transfer = _MeshTransfer(next(self._ids), backend, payload_limit, time.monotonic() + 120, current)
+        batch = dict(mesh=transfer.request, jobs=[job], backend=backend, detail=detail,
+                     dtype=dtype.str, local=local, payload=payload_limit)
+        self._submit(owner, values.nbytes if local else 0, batch, values)
+        self.mesh = transfer
+
+    def _mesh_reply(self, message):
+        transfer = self.mesh
+        if not isinstance(message, dict) or type(message.get("mesh")) is not int or message["mesh"] != transfer.request:
+            raise ValueError("Mismatched mesh request")
+        state = message.get("state")
+        if state == "error":
+            # A job error is terminal for this request only. Keep the worker and its cache.
+            return RuntimeError(message["error"])
+        if state == "cancelled":
+            return MeshCancelled()
+        if state == "complexity":
+            return MeshComplexityExceeded("Label mesh exceeds the safety limit")
+        if state == "offer" and transfer.layout is None:
+            if message.get("backend") != transfer.backend:
+                raise ValueError("Mismatched mesh backend")
+            try:
+                layout = MeshLayout(**message["counts"])
+            except (KeyError, TypeError) as error:
+                raise ValueError("Malformed mesh counts") from error
+            layout.validate(transfer.limit)
+            transfer.layout = layout
+            if self.active is None or (transfer.current and not transfer.current()):
+                grant = dict(mesh=transfer.request, discard=True)
+            else:
+                if layout.size:
+                    transfer.segment = SharedMemory(create=True, size=layout.size, track=False)
+                grant = dict(mesh=transfer.request, size=layout.size,
+                             segment=transfer.segment.name if transfer.segment else None)
+            self.request = memoryview(json.dumps(grant).encode() + b"\n")
+            self._send()
+            return None
+        if state != "done" or transfer.layout is None:
+            raise ValueError("Unexpected mesh response")
+        if self.active is None or (transfer.current and not transfer.current()):
+            return MeshCancelled()
+        buf = transfer.segment.buf if transfer.segment else b""
+        mesh = LabelMesh(*(a.copy() for a in transfer.layout.arrays(buf)))
+        if int(mesh.oid.max(initial=0)) != transfer.layout.max_id:
+            raise ValueError("Inconsistent mesh IDs")
+        return mesh
 
     def start_histogram(self, channel, values, lower, bins):
         # Reuse the input mapping for the small output after counting.
@@ -126,6 +232,11 @@ class ReaderProcess:
             raise
 
     def _release(self):
+        if self.mesh is not None:
+            if self.mesh.segment is not None:
+                self.mesh.segment.unlink()
+                self.mesh.segment.close()
+            self.mesh = None
         if self.buffer is not None:
             atexit.unregister(self._release)
             self.buffer.unlink()
@@ -180,6 +291,8 @@ class ReaderProcess:
     def poll(self):
         """Pipes carry only the request and a completion or error line."""
         try:
+            if self.mesh and time.monotonic() > self.mesh.deadline:
+                raise TimeoutError("Timed out meshing labels")
             deadline = time.monotonic() + 0.004
             while time.monotonic() < deadline:
                 if self.request:
@@ -198,6 +311,19 @@ class ReaderProcess:
                         raise ConnectionError("RAM worker exited during a read")
                     raise RuntimeError("RAM worker sent an invalid response")
                 if self.header.endswith(b"\n"):
+                    if self.mesh is not None:
+                        result = self._mesh_reply(json.loads(self.header))
+                        self.header.clear()
+                        if result is None:
+                            return
+                        self._release()
+                        self.active = None
+                        if self.discard_until is not None:
+                            self.discard_until = None
+                            return
+                        if isinstance(result, Exception):
+                            raise result
+                        return result
                     if self.discard_until is not None:
                         self._release()
                         self.discard_until = None
@@ -209,8 +335,9 @@ class ReaderProcess:
                     self.active = None
                     return results
         except Exception as error:
-            self.failed |= isinstance(error, ConnectionError)
-            self.cancel()
+            if self.buffer is not None:
+                self.failed |= isinstance(error, ConnectionError)
+                self.cancel()
             raise
 
     def cancel(self):
@@ -298,6 +425,8 @@ class ReaderPool:
         self._registrations = set()
         self.mesh_job = None
         self.mesh_queue = {}
+        self.mesh_retry = False
+        self.mesh_blocking = False
 
     def queue_meshes(self, client):
         """Refresh queued work from live plans. A superseded job retains its slot until drained."""
@@ -315,11 +444,11 @@ class ReaderPool:
         else:
             self.mesh_queue.pop(client, None)
 
-    def admit_mesh(self):
+    def admit_mesh(self, *, blocking=False):
         """Never overlap native jobs or a draining transfer. Give grid reads priority."""
         if self.mesh_job or self.owner or self.waiting or not self.reader.drain():
             return None
-        if any(ticket.local or isinstance(ticket.result, list) for ticket in self.tickets.values()):
+        if not blocking and any(ticket.local or isinstance(ticket.result, list) for ticket in self.tickets.values()):
             return None
         while self.mesh_queue:
             client = next(iter(self.mesh_queue))
@@ -336,9 +465,82 @@ class ReaderPool:
         if self.mesh_job is not job:
             return
         self.mesh_job = None
-        if exceeded:
+        if exceeded and job.current:
             for channel, pending in job.consumers:
                 channel.reject_mesh(pending)
+
+    def _dispatch_mesh(self, job):
+        _, (_, budget, plan) = job.consumers[0]
+
+        def current():
+            # A competing grid waiter may be polling this transfer. Check the
+            # Blender snapshot again at the grant and completion boundaries.
+            return job.current and (self.mesh_blocking or job.client._current(None, None))
+
+        self.reader.start_mesh(job, plan, **job.arguments(), dataset=job.client.registration,
+                               limit=budget // 4, current=current)
+
+    def _advance_mesh(self, *, blocking=False):
+        """One pipe step. Grid waiters can also advance a preceding mesh."""
+        job = self.mesh_job
+        try:
+            if job is None:
+                job = self.admit_mesh(blocking=blocking)
+                if job is None:
+                    return
+                self.mesh_retry = False
+                self.mesh_blocking = blocking
+                self._dispatch_mesh(job)
+                return
+            if not job.current:
+                self.reader.supersede()
+                if self.reader.drain():
+                    self.finish_mesh(job)
+                return
+            try:
+                result = self.reader.poll()
+            except ConnectionError:
+                if self.mesh_retry:
+                    raise
+                self.mesh_retry = True
+                self._dispatch_mesh(job)
+                return
+            if result is None:
+                return
+        except MeshComplexityExceeded:
+            self.finish_mesh(job, exceeded=True)
+            return
+        except Exception as error:
+            if job is None:
+                raise
+            result = error
+        self.finish_mesh(job)
+        if job.current:
+            job.client.receive_mesh(job, result)
+
+    def pump_meshes(self, client, *, blocking):
+        """Allow grids between extractions, including during synchronous loads."""
+        deadline = time.monotonic() + 120
+        while client in self.mesh_queue or (self.mesh_job and self.mesh_job.client is client):
+            if self.owner is not None and not self.inflight:
+                self.release_grid(self.owner)  # preempt histogram refinement
+            if self.mesh_job is None and (self.waiting or self.inflight):
+                if not blocking:
+                    return False
+                if self.inflight:
+                    self._poll_inflight()
+                else:
+                    self._start(blocking=True)
+            else:
+                self._advance_mesh(blocking=blocking)
+            if time.monotonic() >= deadline:
+                self.reader.cancel()
+                self.mesh_job = None
+                raise TimeoutError("Timed out waiting for label meshes")
+            if not blocking:
+                break
+            time.sleep(.002)
+        return client not in self.mesh_queue and not (self.mesh_job and self.mesh_job.client is client)
 
     def configure(self, limits):
         if limits != self.limits:
@@ -355,7 +557,7 @@ class ReaderPool:
         if not batch:
             return
         if self.owner is not None and not self.inflight:
-            self.release(self.owner)  # Volume reads take priority over histogram refinement.
+            self.release_grid(self.owner)  # Volume reads take priority over histogram refinement.
         ticket = self.tickets[client] = _Ticket(client.registration, batch, reads)
         if not reads:
             return
@@ -418,17 +620,22 @@ class ReaderPool:
         self._registrations.clear()
         self.owner = None
 
+    def _poll_inflight(self):
+        try:
+            results = self.reader.poll()
+        except Exception as error:
+            self._finish(error)
+        else:
+            if results is not None:
+                self._finish(results)
+
     def poll(self, client, *, blocking=False):
         ticket = self.tickets[client]
         if ticket.result is None:
+            if self.mesh_job:
+                self._advance_mesh(blocking=blocking)
             if self.inflight and (blocking or client in self.inflight):
-                try:
-                    results = self.reader.poll()
-                except Exception as error:
-                    self._finish(error)
-                else:
-                    if results is not None:
-                        self._finish(results)
+                self._poll_inflight()
             if ticket.result is None:
                 self._start(blocking=blocking)
         if isinstance(ticket.result, Exception):
@@ -438,7 +645,7 @@ class ReaderPool:
     def read_sync(self, client, reads):
         """Renders and imports wait for their own results, including any queued peers."""
         if self.owner is not None and not self.inflight:
-            self.release(self.owner)  # low priority histogram
+            self.release_grid(self.owner)  # low priority histogram
         # Standalone callers can submit plans without a Blender stream.
         standalone = not any(c is client for c in self.tickets)
         if standalone:
@@ -493,6 +700,7 @@ class ReaderPool:
     def release(self, client):
         self.mesh_queue.pop(client, None)
         if self.mesh_job and self.mesh_job.client is client:
+            self.reader.supersede()
             # Keep the native worker busy until its cancellation is acknowledged.
             for channel, pending in self.mesh_job.consumers:
                 if channel.pending is pending:
@@ -511,6 +719,8 @@ class ReaderPool:
 
     def tick(self):
         self.reader.reap()
+        if self.mesh_job and not self.mesh_job.current:
+            self._advance_mesh()
         if self.owner is None and self.reader.drain():
             self.reader.flush_controls()
 

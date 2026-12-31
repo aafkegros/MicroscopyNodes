@@ -15,7 +15,7 @@ from microscopynodes.io.mesh_safety import (
 from microscopynodes.io.mesher import LabelMesher
 from microscopynodes.streaming import handlers
 from microscopynodes.streaming.dataset import StreamingDataset
-from microscopynodes.streaming.multiscale import BlockCache, Level
+from microscopynodes.streaming.multiscale import BlockCache, Level, plan_dynamic
 from microscopynodes.streaming.reader_process import ReaderPool
 from microscopynodes.streaming.reader_worker import extract_labels
 from microscopynodes.ui.preferences import addon_preferences
@@ -233,3 +233,119 @@ def test_temporary_reply_delays_admission_without_downsampling(pool):
     assert not job.current and pool.admit_mesh() is None
     pool.finish_mesh(job)
     assert pool.mesh_job is None
+
+
+@pytest.mark.parametrize("interactive", [True, False])
+def test_stream_stages_shared_mesh_and_grid(pool, interactive):
+    import time
+    labels = np.ones((8, 8, 8), "u2")
+    stream = stream_for(labels, grid=True, copies=2)
+    try:
+        stream.refresh(budget=labels.nbytes, defer=True)
+        deadline = time.monotonic() + 30
+        while not stream.pump(interactive=interactive):
+            assert interactive and time.monotonic() < deadline
+            time.sleep(.002)
+        grid, mask, _, duplicate = stream.channels
+        assert mask.values is duplicate.values
+        assert mask.values.quads.shape == (6 * 8**2, 4)
+        assert grid.values.size == labels.size
+        assert all(c.pending is None for c in stream.channels)
+    finally:
+        pool.close()
+
+
+def test_worker_death_retries_once(pool):
+    import time
+    stream = stream_for(np.ones((8,)*3, "u2"))
+    try:
+        stream.refresh(budget=4096, defer=True)
+        assert not stream.pump()
+        first = pool.reader.process
+        first.kill()
+        first.wait(timeout=10)
+        deadline = time.monotonic() + 30
+        while not stream.pump():
+            assert time.monotonic() < deadline
+            time.sleep(.002)
+        assert pool.reader.process is not first
+        assert stream.channels[0].values.quads.size
+    finally:
+        pool.close()
+
+
+def test_grid_interleaves_between_mesh_jobs(pool, tmp_path):
+    import tifffile
+
+    stream = stream_for(np.ones((8,)*3, "u2"), copies=2)
+    first, second = stream.channels
+    second.channel.mesher = "zmesh"
+    stream.prepare_view()
+    path = tmp_path / "grid.tif"
+    image = np.full((8,)*3, 5, "u2")
+    tifffile.imwrite(path, image, metadata={"axes": "ZYX"}, photometric="minisblack")
+    data = micn.SourceModel.from_file(path)
+    plan = plan_dynamic([Level.from_channel(data, data)], None, image.nbytes)
+    try:
+        stream.refresh(budget=4096, defer=True)
+        assert not stream.pump()
+        process = pool.reader.process
+        grid, = pool.read_sync(stream, [(plan, 0, image.nbytes)])
+        assert np.all(grid == 5)
+        assert first.values.quads.size and second.values is None
+        assert stream.pump(interactive=False)
+        assert second.values.triangles.size
+        assert pool.reader.process is process
+    finally:
+        pool.close()
+
+
+def test_superseded_stream_only_stages_latest_frame(pool):
+    import time
+    labels = np.zeros((2, 8, 8, 8), "u2")
+    labels[0] = 2
+    labels[1] = 7
+    source = micn.SourceModel.from_array(labels, axes_order="txyz")
+    item = SourceImport.plan(source, slot=0, name="Labels", grid=False, mesh_resolution=0)
+    model = ImportBatch(name="Time", channels=[item])
+    stream = StreamingDataset(bpy.context, model)
+    stream.holder = None
+    stream.frame_start, stream.frame_end = 0, 1
+    stream.placement = Matrix.Identity(4)
+    stream._recipes = [(item.binding_id, "labelmask")]
+    try:
+        bpy.context.scene.frame_set(0)
+        stream.prepare_view()
+        assert not stream.refresh(budget=4096)
+        bpy.context.scene.frame_set(1)
+        stream.prepare_view()
+        stream.refresh(budget=4096, defer=True)
+        deadline = time.monotonic() + 30
+        while not stream.pump():
+            assert time.monotonic() < deadline
+            time.sleep(.002)
+        channel, = stream.channels
+        assert channel.key[0] == 1
+        assert np.all(channel.values.oid == 7)
+    finally:
+        pool.close()
+
+
+def test_changed_blender_snapshot_at_grant_is_discarded(pool, monkeypatch):
+    import time
+    stream = stream_for(np.ones((8,)*3, "u2"))
+    channel, = stream.channels
+    try:
+        stream.refresh(budget=4096, defer=True)
+        assert not stream.pump()
+        monkeypatch.setattr(stream, "_current", lambda *_: False)
+        # Another client polls before this holder has collected its next view.
+        deadline = time.monotonic() + 30
+        while pool.mesh_job:
+            pool._advance_mesh()
+            assert time.monotonic() < deadline
+            assert not pool.reader.mesh or not pool.reader.mesh.segment
+            time.sleep(.002)
+        assert channel.pending is channel.values is channel.last_view is None
+    finally:
+        pool.close()

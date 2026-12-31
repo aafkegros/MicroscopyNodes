@@ -70,14 +70,11 @@ def extract_labels(plan, frame, cache, cache_limit, *, backend, detail, safety=N
     limits = safety or MeshSafety()
     if cancelled and cancelled():
         raise MeshCancelled()
-    shape = tuple(b - a for a, b in zip(plan.lo, plan.hi))
     if samples is None:
         samples = plan.read(frame, cache, cache_limit, labels=True, cancelled=cancelled)
         if samples is None:
             raise MeshCancelled()
-    else:
-        if samples.shape != shape or samples.dtype != plan.level.array.dtype:
-            raise ValueError("Anonymous label samples do not match the requested crop")
+
     mesh = LabelMesher(backend, detail).mesh(samples, safety=limits, cancelled=cancelled)
     if cancelled and cancelled():
         raise MeshCancelled()
@@ -91,9 +88,20 @@ def main():
     sys.path.extend([*sys.argv[1:], str(here), str(here.parent / "io")])
     output = sys.stdout.buffer
     sys.stdout = sys.stderr
+    if sys.platform == "win32":
+        # Bundled extension modules can depend on DLLs next to Blender or
+        # inside the bpy wheel. Keep handles alive for lazy backend imports.
+        import os
+        roots = [Path(p) for p in sys.argv[1:]]
+        directories = {path for root in roots for path in
+                       (root / "bpy", root / "bpy" / "lib", root.parent.parent.parent.parent)
+                       if path.is_dir() and (path.name in {"bpy", "lib"} or (path / "blender.exe").exists())}
+        _dll_handles = [os.add_dll_directory(str(path)) for path in directories]
     import numpy as np
     from multiscale import BlockCache, Level, Plan, read_plans
     from readers import open_source_array
+    from mesh_protocol import MeshLayout
+    from mesh_safety import MeshSafety, MeshCancelled, MeshComplexityExceeded
 
     # Keep graphs only as long as their registration. Cache entries hold
     # immutable storage keys and decoded native blocks, never open readers.
@@ -126,6 +134,64 @@ def main():
         if level.layout != job["layout"]:
             raise ValueError("Source chunk layout changed. Reload the dataset.")
         return Plan(level, job["lo"], job["hi"], tuple(map(tuple, job["blocks"])), job["batch_size"])
+
+    def mesh_transfer(batch, buffer):
+        request = batch["mesh"]
+        job = batch["jobs"][0]
+        limit = cache_limit or job["limit"]
+        safety = MeshSafety(payload=min(batch["payload"], MeshSafety().payload))
+
+        def cancelled():
+            return bool(buffer.buf[batch["cancel_offset"]])
+
+        def reply(state, **fields):
+            output.write(json.dumps(dict(mesh=request, state=state, **fields)).encode() + b"\n")
+            output.flush()
+
+        buffer.buf[batch["cancel_offset"] + 1] = 1
+        if cancelled():
+            return "cancelled"
+        samples = plan = None
+        if batch["local"]:
+            shape = tuple(b - a for a, b in zip(job["lo"], job["hi"], strict=True))
+            dtype = np.dtype(batch["dtype"])
+            if dtype.kind not in "biuf" or int(np.prod(shape)) * dtype.itemsize != batch["cancel_offset"]:
+                raise ValueError("Invalid anonymous label crop")
+            samples = np.ndarray(shape, dtype=dtype, buffer=buffer.buf, order="F")
+        else:
+            plan = prepare(job, job["dataset"])
+            if plan.level.array.dtype.str != batch["dtype"]:
+                raise ValueError("Label dtype changed. Reload the dataset.")
+        mesh = extract_labels(plan, job["frame"], cache, limit, backend=batch["backend"],
+                              detail=batch["detail"], safety=safety, cancelled=cancelled, samples=samples)
+        del samples
+        layout = MeshLayout(len(mesh.vertices), len(mesh.triangles), len(mesh.quads),
+                            int(mesh.oid.max(initial=0)))
+        layout.validate(safety.payload)
+        reply("offer", backend=batch["backend"], counts=vars(layout))
+        # Controls can already be in the pipe. Always consume the grant or
+        # discard, even if cancellation arrives after sending the offer.
+        while True:
+            grant = json.loads(sys.stdin.buffer.readline())
+            if "limits" not in grant:
+                break
+            configure(grant["limits"])
+        if grant.get("mesh") != request:
+            raise ValueError("Mismatched mesh grant")
+        if grant.get("discard") or cancelled():
+            return "cancelled"
+        if grant["size"] != layout.size:
+            raise ValueError("Inconsistent mesh grant size")
+        if layout.size:
+            segment = SharedMemory(name=grant["segment"], track=False)
+            try:
+                for target, source in zip(layout.arrays(segment.buf), mesh, strict=True):
+                    if cancelled():
+                        return "cancelled"
+                    np.copyto(target, source, casting="no")
+            finally:
+                segment.close()
+        return "done"
 
     def transfer(batch, buffer):
         def cancelled():
@@ -160,6 +226,7 @@ def main():
         read_plans(reads, workers=workers, cancelled=cancelled, ready_at=batch["ready_at"])
 
     for line in sys.stdin.buffer:
+        batch = {}
         try:
             batch = json.loads(line)
             if "limits" in batch:
@@ -167,14 +234,28 @@ def main():
                 continue
             buffer = SharedMemory(name=batch["buffer"], track=False)
             try:
-                transfer(batch, buffer)
+                if "mesh" in batch:
+                    try:
+                        state = mesh_transfer(batch, buffer)
+                    except MeshCancelled:
+                        state = "cancelled"
+                    except MeshComplexityExceeded:
+                        state = "complexity"
+                else:
+                    transfer(batch, buffer)
             finally:
                 buffer.close()
-            output.write(b"OK\n")
+            if "mesh" in batch:
+                output.write(json.dumps(dict(mesh=batch["mesh"], state=state)).encode() + b"\n")
+            else:
+                output.write(b"OK\n")
         except BrokenPipeError:
             return
         except Exception as exc:
-            output.write(json.dumps(str(exc)[:1024]).encode() + b"\n")
+            error = str(exc)[:1024]
+            if "mesh" in batch:
+                error = dict(mesh=batch["mesh"], state="error", error=error)
+            output.write(json.dumps(error).encode() + b"\n")
         output.flush()
 
 

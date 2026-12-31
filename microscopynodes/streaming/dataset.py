@@ -21,6 +21,7 @@ from .multiscale import (
 from ..io.cache.artifacts import ChannelImportModel
 from ..io.histogram import HISTOGRAM_SAMPLE_SIZE, NR_HIST_BINS, normalize_volume, volume_metadata
 from ..ui.preferences import addon_preferences
+from ..io.mesh_safety import MeshCancelled
 from . import handlers
 from .packing import pack_samples
 from .grid_requests import StreamRequest, collect
@@ -208,12 +209,7 @@ class ChannelStream:
 
     def apply(self, key, plan, normalized):
         values, self.scale, metadata, sample = normalized
-        if plan:
-            self.step = plan.level.step
-            self.origin = tuple(np.asarray(plan.lo) * self.step + plan.level.offset)
-        else:
-            self.step = (1., 1., 1.)
-            self.origin = (0., 0., 0.)
+        self.set_selection(key, plan)
 
         if metadata is not None:
             self.channel.products["grid"] = ram_import(self.channel.data, self.mode, metadata)
@@ -222,6 +218,15 @@ class ChannelStream:
         if metadata and sample and self.scale:
             self.refine = (self.values, -1. if values.min() < 0 else 0.)
         self.shape = values.shape
+
+    def set_selection(self, key, plan):
+        if plan:
+            self.step = plan.level.step
+            self.origin = tuple(np.asarray(plan.lo) * self.step + plan.level.offset)
+        else:
+            self.step = (1., 1., 1.)
+            self.origin = (0., 0., 0.)
+
         self.key = key
         self.next_label = _scale_label(self.channel.data, plan.level) if plan else "culled"
         if plan and "t" in self.channel.data.axes_order:
@@ -476,9 +481,9 @@ class StreamingDataset:
                 yield node
 
     def store_volume_data(self):
-        if not self.repack and not any(channel.values is not None for channel in self.channels):
-            return
         grids = [c for c in self.channels if c.product == "grid"]
+        if not grids or not self.repack and not any(c.values is not None for c in grids):
+            return
         offline = (n for n in self.offline_nodes() if "Grid" in n.outputs) if self.unavailable else ()
         pack_samples(self.holder, grids, offline)
         self.repack = False
@@ -611,6 +616,41 @@ class StreamingDataset:
             handlers.pool.queue_meshes(self)
         return defer or self.pump(interactive=interactive, render_graph=render_graph, projection=projection)
 
+    def receive_mesh(self, job, result):
+        """Stage detached arrays for current consumers. Never write into the grid holder."""
+        for channel, pending in job.consumers:
+            if channel not in self.channels or channel.pending is not pending:
+                continue
+            channel.pending = None
+            if isinstance(result, MeshCancelled):
+                channel.last_view = None
+                continue
+            if isinstance(result, Exception):
+                channel.error = str(result)
+                continue
+            key, _, plan = pending
+            channel.set_selection(key, plan)
+            channel.values = result
+            channel.scale_label = channel.next_label
+
+    def _pump_meshes(self, interactive, render_graph, projection):
+        pool = handlers.pool
+        while True:
+            if not self._current(render_graph, projection):
+                pool.release(self)
+                return False
+            for channel in self.channels:
+                if channel.product == "label_mesh" and channel.pending and channel.pending[2] is None:
+                    channel.set_selection((), None)
+                    channel.pending = channel.values = None
+            pool.queue_meshes(self)
+            if not pool.pump_meshes(self, blocking=not interactive):
+                return False
+            if not any(c.product == "label_mesh" and c.pending for c in self.channels):
+                return True
+            if interactive:
+                return False
+
     def pump(self, *, interactive=True, render_graph=None, projection=None):
         """Stage a complete batch. Only attached streams can update the holder."""
         if interactive:
@@ -618,6 +658,9 @@ class StreamingDataset:
                 return False
         elif not self._read_now(render_graph, projection):
             return False
+        if any(c.product == "label_mesh" and c.pending for c in self.channels):
+            if not self._pump_meshes(interactive, render_graph, projection):
+                return False
         if self.holder_uid is not None:
             self.store_volume_data()
             for channel in self.channels:

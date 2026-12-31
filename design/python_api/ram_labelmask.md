@@ -1,6 +1,6 @@
 # Streaming label meshes with a shared mesher
 
-**Status** Phases 1 and 2 cover the [shared mesher](../../microscopynodes/io/mesher.py), file export, native input budgeting and mesh safety checks. The [RAM reader](ram_rewrite.md) still delivers grids only. The worker extraction function and queue are tested independently pending the phase 3 transfer protocol. Blender binding and public RAM label imports follow in phases 4 and 5.
+**Status** Phases 1–3 are implemented. The [RAM reader](ram_rewrite.md) transfers label meshes from both backends and stages the results as detached arrays. Blender geometry binding follows in phase 4. Public RAM label imports remain disabled until phase 5.
 
 ## Decision and scope
 
@@ -105,7 +105,9 @@ Recheck estimates with real pyramids and the complete transfer path. A rejected 
 
 ## Phase 3. Transfer variable-sized results
 
-Extend [ReaderProcess and ReaderPool](../../microscopynodes/streaming/reader_process.py) and [the worker](../../microscopynodes/streaming/reader_worker.py) without importing bpy into the worker.
+[ReaderProcess and ReaderPool](../../microscopynodes/streaming/reader_process.py) and [the worker](../../microscopynodes/streaming/reader_worker.py) share the [mesh layout](../../microscopynodes/streaming/mesh_protocol.py). The parent validates the offer, acknowledges or discards it, and detaches the arrays after completion. The worker imports no bpy. Staging uses the current request generation and preserves the existing grid holder.
+
+The [transfer tests](../../tests/test_ram_mesh_transfer.py) and [stream tests](../../tests/test_ram_label_planning.py) exercise the real isolated reader on macOS. Linux and Windows native library loading still need verification on those platforms.
 
 - Keep fixed-size grid replies and histogram refinement intact. Start with one label delivery per transfer. Use the same queue, cancellation flags, cache and registration lifetimes. Interleave pending grids between label jobs. Reuse cached native blocks for compatible reads.
 - For a label job, the parent supplies a cancellation/control segment and the independent mesh payload safety threshold. The worker reports a bounded size offer with request ID, resolved backend, vertex/triangle/quad counts and maximum ID. Keep extracted arrays in the worker until the parent accepts or discards the offer. Validate counts, byte arithmetic, current generation and mesh safety thresholds before granting an exact-size parent-owned shared segment. Copy vertices, triangles, quads and IDs directly into four validated ranges. Allow zero-length ranges. Return a completion acknowledgement before reading. An empty result needs no payload segment.
