@@ -363,7 +363,7 @@ class Dataset:
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self)
 
-    def _apply_batch(self, request, stream):
+    def _apply_batch(self, request, stream, *, helpers=None):
         """Create or update this dataset's Blender objects and their node links.
 
         For a data update, prepare_data has already supplied file paths and
@@ -411,12 +411,11 @@ class Dataset:
 
         origin = -self.holder.dataset_intermediate_bbox[0]
         from .streaming import handlers
-        previous = handlers.stream_for_holder(self.holder.object)
-        # Keep the existing packing until the new sockets have been bound.
-        saved_ram = stream is None and previous is None and any(
-            n not in targets and (append or n in independent) for n in self._ram_imports()
-        )
-        self.holder.enable_packed_volume_data(stream is not None or previous is not None or saved_ram)
+        # Label helpers live outside the holder. Only grid imports need a packed buffer.
+        saved_grids = any("Grid" in n.outputs and n not in targets and (append or n in independent)
+                          for n in self._ram_imports())
+        incoming_grids = stream is not None and any(c.product == "grid" for c in stream.channels)
+        self.holder.enable_packed_volume_data(incoming_grids or saved_grids)
         if stream is not None:
             stream.holder = self.holder.object
             stream.dataset_origin = origin
@@ -430,7 +429,7 @@ class Dataset:
                                 append=append, update_settings=update_settings)
 
         if stream is not None:
-            stream.attach(self)
+            stream.attach(self, helpers=helpers)
         else:
             handlers.reconcile_imports(self)
         # Commit only after the data update succeeds, including modal exports.

@@ -13,13 +13,15 @@ else:
 
 
 class ImportSettings(NamedTuple):
-    """One read of a volume import's controls or applied sockets. No data is opened."""
+    """One read of an import's controls or applied sockets. No data is opened."""
 
     path: str
     channel: int
     resolution: Resolution
     cache_option: CacheOption | None
     cache_path: str | None
+    mesher: Literal["zmesh", "openvdb"] | None = None
+    mesh_resolution: int | None = None
 
 
 def is_bound(node) -> bool:
@@ -89,11 +91,70 @@ def applied_settings(node) -> ImportSettings:
     else:
         option, root = _legacy_storage(node)
     return ImportSettings(inputs["original_path"].default_value, inputs["channel_ix"].default_value,
-                          resolution, option, root or None)
+                          resolution, option, root or None,
+                          inputs["Mesher"].default_value if "Mesher" in inputs and not node.get("_MiN_auto_mesher") else None,
+                          inputs["resolution"].default_value if "Geometry" in node.outputs else None)
 
 
 class _ImportAccess:
     node: bpy.types.GeometryNodeGroup | bpy.types.GeometryNodeCustomGroup
+
+    @property
+    def is_ram(self) -> bool:
+        """Whether this binding uses RAM data, including saved offline samples."""
+        return is_ram(self.node)
+
+    @property
+    def applied_settings(self) -> ImportSettings:
+        """Read path, channel, resolution, cache_option and cache_path from the live binding."""
+        return applied_settings(self.node)
+
+    @property
+    def requested_settings(self) -> ImportSettings:
+        """Read the editor controls. Ordinary groups only have applied settings."""
+        settings = getattr(self.node, "requested_settings", None)
+        return settings if settings is not None else self.applied_settings
+
+    @property
+    def cache_option(self) -> CacheOption | None:
+        """Applied storage, or None if a legacy group has no identifiable cache location."""
+        return self.applied_settings.cache_option
+
+    @property
+    def cache_path(self) -> str | None:
+        """Custom cache root for PATH storage, otherwise None."""
+        return self.applied_settings.cache_path
+
+    @property
+    def resolution(self) -> Resolution:
+        """Applied zero-based level or `"dynamic"` for adaptive RAM sampling."""
+        return self.applied_settings.resolution
+
+    def apply_settings(self) -> Self:
+        """Apply pending node edits synchronously, including any required file export.
+
+        Returns this wrapper. Unchanged settings leave the current binding in place.
+        """
+        from ....importing.pipeline import run_import
+        from ....importing.node_updates import settings_request
+
+        if self.requested_settings != self.applied_settings:
+            run_import(settings_request(self.node))
+        return self
+
+    def update_storage(
+        self, *, cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
+        resolution: Resolution | Literal["current"] | None = "current",
+    ) -> Self:
+        """Rebind one managed import in place, keeping downstream links and calibration.
+
+        Omit a setting to keep it. For RAM, `None` and `"dynamic"` select adaptive
+        sampling. Moving a dynamic import to files uses its reference level unless
+        a specific level is supplied. PATH needs an existing cache directory.
+        """
+        from ....importing.node_updates import update_storage
+        update_storage(self.node, cache_option, cache_path, resolution)
+        return self
 
     @property
     def is_bound(self) -> bool:
@@ -153,7 +214,7 @@ class _ImportAccess:
 
         Keep applied storage and sampling mode by default. A fixed file level must exist in the
         new file. Arrays use level 0 and models use their configured level. In RAM, `None` and
-        `"dynamic"` request adaptive sampling. File caches and label meshes require fixed levels.
+        `"dynamic"` request adaptive sampling. File caches require fixed levels.
         """
         from ....importing.node_updates import update_source
         update_source(self.node, source, channel=channel, name=name, axes_order=axes_order,

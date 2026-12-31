@@ -21,7 +21,7 @@ from ..io.cache import generate
 from ..io.cache.generate import channel_cache_path, generate_local_files
 from ..io.cache.process import LocalFileProcess
 from ..io.readers.zarr import check_source_access
-from ..nodes.geometry.utilities._import_access import is_bound
+from ..nodes.geometry.utilities._import_access import applied_settings, is_bound
 from ..dataset import Dataset
 from ..scene import set_background_color, set_render_settings
 from ..objects.sources import binding_id, graph_key
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 def _binding(node, source):
     """Job-local guard against applying a late export over a newer Blender edit."""
     # RAM delivery may change the packed offsets and sample dimensions during export.
-    keys = {"Source", "Scale Mode", "original_path", "channel_ix", "scale", "resolution",
+    keys = {"Source", "Scale Mode", "original_path", "channel_ix", "scale", "resolution", "Mesher",
             "template_str", "cache_dir", "dataset_hash", "masked"}
     inputs = tuple((s.name, s.default_value, s.is_linked) for s in node.inputs
                    if s.name in keys or s.name.startswith("Affine "))
@@ -89,9 +89,13 @@ def build_request(
         raise ValueError("Dynamic resolution requires IN_RAM storage")
     used: set[int] = set()
     recipe_slots: dict[int, set[int]] = {}
+    meshers = {}
     if holder is not None:
         ds = Dataset.from_holder(holder)
         used, recipe_slots, independent = reload.reload_layout(ds)
+        if update_data:
+            meshers = {graph_key(node): applied_settings(node).mesher for node in reload.dataset_imports(ds)
+                       if "Mesher" in node.inputs}
         if independent and update_data:
             check_units(ds, config.channels[0].source)
     imports = []
@@ -108,6 +112,7 @@ def build_request(
             source, slot=slot, name=name, cache_option=config.cache_option, cache_root=config.cache_path,
             grid=ch.viz.volume or ch.viz.surface,
             mesh_resolution=ch.viz.surf_resolution if ch.viz.labelmask else None,
+            mesher=meshers.get(f"ch_id{slot}") if ch.viz.labelmask else None,
             force_remaking_files=ch.force_remaking_files,
         ))
     batch = ImportBatch(name=config.name, channels=imports, cache_option=config.cache_option,
@@ -192,7 +197,7 @@ class ImportJob:
 
     Once ready, use job.model for the update. A file worker returns generated
     imports for the reopenable sources. RAM samples live on job.stream until
-    the dataset writes them to the holder.
+    the dataset binds the grid buffer and mesh helpers.
     """
 
     request: ImportRequest
@@ -243,9 +248,6 @@ def _prepare_ram(job, context, *, modal):
     request, model = job.request, job.model
     if not any(ch.in_ram for ch in model.channels):
         return True
-    # Keep the user-facing gate until variable-size transfer and mesh binding exist.
-    if any(ch.in_ram and "label_mesh" in ch.products for ch in model.channels):
-        raise ValueError("In RAM supports volumes and surfaces. Deselect label masks.")
     retained, missing = [], {}
     origin = None
     if request.holder is not None:
@@ -396,6 +398,10 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     if job.stream is not None:
         # Fail before touching applied settings, binding IDs or packed samples.
         from ..streaming import handlers
+        incoming = {item.binding_id for item in job.model.channels}
+        for channel in job.stream.channels:
+            if channel.product == "label_mesh" and channel.error and channel.binding in incoming:
+                raise ValueError(channel.error)
         handlers._ensure_timer()
     if request.update_settings:
         if request.overwrite_background_color:
@@ -405,7 +411,9 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     with _preserve_selection(context):
         if dataset is None:
             dataset = Dataset._from_scene(request.scene)
-        dataset._apply_batch(request, job.stream)
+        from ..streaming.label_meshes import stage_helpers
+        with stage_helpers(request.scene, job.stream.channels if job.stream else ()) as helpers:
+            dataset._apply_batch(request, job.stream, helpers=helpers)
         # Blender now owns the attached stream and any newly bound VDB paths.
         job.stream = None
         job.reload_cache = None

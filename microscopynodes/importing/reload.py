@@ -141,5 +141,7 @@ def refresh_imports(obj: "MultiChannelObject", model, holder, origin, *, enabled
         elif key in enabled:
             continue
         # Omitted imports must never sample a recycled RAM offset.
+        from ..streaming.label_meshes import clear_helper
+        clear_helper(node)
         node["_MiN_unloaded"] = True
         set_included(obj, node, False)

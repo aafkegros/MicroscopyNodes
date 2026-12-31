@@ -1,4 +1,4 @@
-"""Live, session-only streams for MicroscopyNodes volume and surface objects."""
+"""Live, session-only streams for microscopy grids and label meshes."""
 from copy import copy
 import time
 
@@ -22,7 +22,7 @@ from ..io.cache.artifacts import ChannelImportModel
 from ..io.histogram import HISTOGRAM_SAMPLE_SIZE, NR_HIST_BINS, normalize_volume, volume_metadata
 from ..ui.preferences import addon_preferences
 from ..io.mesh_safety import MeshCancelled
-from . import handlers
+from . import handlers, label_meshes
 from .packing import pack_samples
 from .grid_requests import StreamRequest, collect
 from .viewport import scene_view
@@ -139,7 +139,6 @@ class ChannelStream:
     def bind(self, requests, attached):
         if self.pending and not {r.instance for r in self.requests}.intersection(r.instance for r in requests):
             self.pending = self.last_view = None
-        self.requests = requests
         self.enabled = bool(requests)
         self.visible = self.enabled and requests[0].visible
         self.view = requests[0].view if requests else None
@@ -147,9 +146,14 @@ class ChannelStream:
             self.mode = requests[0].mode
         if attached:
             nodes = [r.node for r in requests]
+            if self.product == "label_mesh":
+                # Prefer the resident consumer when two views converge.
+                resident = {r.instance for r in self.requests}
+                nodes.sort(key=lambda node: node.as_pointer() not in resident)
             if nodes != self.nodes:
                 self.inputs_dirty = True
             self.nodes = nodes
+        self.requests = requests
 
     def _select(self, mode, view, budget):
         select = plan_dynamic if mode == "Multiscale" else plan_view
@@ -254,18 +258,18 @@ def recover_channels(nodes, previous, *, retry=False):
     from ..models import SourceModel
     from ..objects.sources import binding_id, graph_key
 
-    bindings = {binding_id(node): node for node in nodes}
+    bindings = {(binding_id(node), "grid" if "Grid" in node.outputs else "label_mesh"): node for node in nodes}
     channels = []
     missing = {}
     if previous is not None:
-        channels = [c.for_replacement() for c in previous.channels if c.binding in bindings]
+        channels = [c.for_replacement() for c in previous.channels if c.delivery in bindings]
         for channel in channels:
-            bindings.pop(channel.binding, None)
+            bindings.pop(channel.delivery, None)
         if not retry:
-            missing = {key: error for key, error in previous.unavailable.items() if key in bindings}
+            missing = {key: previous.unavailable[key] for key, _ in bindings if key in previous.unavailable}
 
     options = {}
-    for key, node in bindings.items():
+    for (key, product), node in bindings.items():
         if key in missing:
             continue
         path = node.label or node.name
@@ -276,9 +280,11 @@ def recover_channels(nodes, previous, *, retry=False):
                 raise ValueError("The original array is unavailable. Supply a replacement source.")
             data = SourceModel.from_file(bpy.path.abspath(path), channel=settings.channel,
                                          resolution=reference_level(node), axes_order=node.get("_MiN_axes"))
-            item = SourceImport.plan(data, slot=int(graph_key(node)[5:]), name=node.label)
+            item = SourceImport.plan(data, slot=int(graph_key(node)[5:]), name=node.label,
+                                     grid=product == "grid", mesh_resolution=settings.mesh_resolution,
+                                     mesher=settings.mesher)
             item.binding_id = key
-            channels.append(ChannelStream.from_source(item, settings.resolution == "dynamic", options))
+            channels.append(ChannelStream.from_source(item, settings.resolution == "dynamic", options, product))
         except Exception as exc:
             missing[key] = (path, f"{node.label or node.name}: {exc}")
     return channels, missing
@@ -346,7 +352,7 @@ class StreamingDataset:
         else:
             handlers.pool.close()
 
-    def attach(self, dataset, *, resume=False):
+    def attach(self, dataset, *, resume=False, helpers=None):
         self._staging_holder = None
         self._pending_imports.clear()
         self._recipes = ()
@@ -357,6 +363,7 @@ class StreamingDataset:
         # Reopening starts from the saved sockets. Write offsets only after
         # the first complete frame has replaced the saved samples.
         if not resume:
+            label_meshes.bind_helpers(self.channels, helpers or {})
             for channel in self.channels:
                 channel.apply_inputs()
         handlers.register(self)
@@ -393,6 +400,8 @@ class StreamingDataset:
             if len(groups) < len(siblings):
                 self.repack = True
             deliveries.extend(groups)
+        if self.holder_uid is not None and any(c.product == "label_mesh" and c not in deliveries for c in self.channels):
+            label_meshes.release_unused()
         self.channels = deliveries
 
     def _deliveries(self, siblings, requests):
@@ -482,7 +491,14 @@ class StreamingDataset:
 
     def store_volume_data(self):
         grids = [c for c in self.channels if c.product == "grid"]
-        if not grids or not self.repack and not any(c.values is not None for c in grids):
+        if not grids:
+            if self.repack and self.holder.get(Holder.PACKED):
+                from ..dataset import Dataset
+                from .packing import compact_saved
+                compact_saved(Dataset._from_scene(self.scene, self.holder))
+            self.repack = False
+            return
+        if not self.repack and not any(c.values is not None for c in grids):
             return
         offline = (n for n in self.offline_nodes() if "Grid" in n.outputs) if self.unavailable else ()
         pack_samples(self.holder, grids, offline)
@@ -631,6 +647,10 @@ class StreamingDataset:
             key, _, plan = pending
             channel.set_selection(key, plan)
             channel.values = result
+            if self.holder_uid is None:
+                # Seed the recipe once. A later crop must not change shader ranges.
+                channel.channel.products["label_mesh"] = ram_import(
+                    channel.channel.data, channel.mode, {"max": int(result.oid.max(initial=1))})
             channel.scale_label = channel.next_label
 
     def _pump_meshes(self, interactive, render_graph, projection):
@@ -643,6 +663,9 @@ class StreamingDataset:
                 if channel.product == "label_mesh" and channel.pending and channel.pending[2] is None:
                     channel.set_selection((), None)
                     channel.pending = channel.values = None
+                    channel.inputs_dirty = True
+                    if self.holder_uid is None:
+                        channel.channel.products["label_mesh"] = ram_import(channel.channel.data, channel.mode, {"max": 1})
             pool.queue_meshes(self)
             if not pool.pump_meshes(self, blocking=not interactive):
                 return False
@@ -662,6 +685,14 @@ class StreamingDataset:
             if not self._pump_meshes(interactive, render_graph, projection):
                 return False
         if self.holder_uid is not None:
+            if any(c.product == "label_mesh" and (c.values is not None or c.inputs_dirty) for c in self.channels):
+                with label_meshes.stage_helpers(self.scene, self.channels) as helpers:
+                    if not self._current(render_graph, projection):
+                        for channel in self.channels:
+                            if channel.product == "label_mesh" and channel.values is not None:
+                                channel.key = channel.last_view = channel.values = None
+                        return False
+                    label_meshes.bind_helpers(self.channels, helpers)
             self.store_volume_data()
             for channel in self.channels:
                 # A new consumer can join a resident range without another read.

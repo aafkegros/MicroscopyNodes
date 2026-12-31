@@ -5,7 +5,7 @@ from typing import TypeAlias
 import bpy
 
 from ...blender.constants import CACHE_OPTIONS
-from . import ImportMicroscopyVolume
+from . import ImportMicroscopyVolume, ImportMicroscopyMeshes
 from .utilities._import_access import ImportSettings, applied_settings
 
 
@@ -45,11 +45,9 @@ def _edited(node, context):
     queue_ram_edit(node)
 
 
-class MicroscopyVolumeNode(bpy.types.GeometryNodeCustomGroup):
-    """Edit a source without disturbing its live grid until the import succeeds."""
+class _ImportNode:
+    """Shared controls for a single live import."""
 
-    bl_idname = "MicroscopyVolumeNode"
-    bl_label = ImportMicroscopyVolume._name
     bl_width_default = 300
 
     file_path: bpy.props.StringProperty(name="File", subtype="FILE_PATH", options=set(), update=_edited)  # type: ignore[valid-type]
@@ -67,7 +65,7 @@ class MicroscopyVolumeNode(bpy.types.GeometryNodeCustomGroup):
     import_error: bpy.props.StringProperty(options={'SKIP_SAVE'})  # type: ignore[valid-type]
 
     def init(self, context):
-        self.node_tree = ImportMicroscopyVolume.create_group()
+        self.node_tree = self.group.create_group()
         self.inputs["Include"].default_value = True
         self["resolution"] = -1
 
@@ -108,4 +106,39 @@ class MicroscopyVolumeNode(bpy.types.GeometryNodeCustomGroup):
         draw_import(self, context, layout)
 
 
-ImportGroup: TypeAlias = bpy.types.GeometryNodeGroup | MicroscopyVolumeNode
+class MicroscopyVolumeNode(_ImportNode, bpy.types.GeometryNodeCustomGroup):
+    bl_idname = "MicroscopyVolumeNode"
+    group = ImportMicroscopyVolume
+    bl_label = group._name
+
+
+class MicroscopyLabelmaskNode(_ImportNode, bpy.types.GeometryNodeCustomGroup):
+    bl_idname = "MicroscopyLabelmaskNode"
+    group = ImportMicroscopyMeshes
+    bl_label = group._name
+
+    mesher: bpy.props.EnumProperty(  # type: ignore[valid-type]
+        name="Labelmasking", options=set(), update=_edited,
+        items=[("auto", "Auto", "Use the storage default"),
+               ("openvdb", "Dual Contouring", "OpenVDB"),
+               ("zmesh", "Marching Cubes", "zmesh")],
+    )
+    mesh_resolution: bpy.props.IntProperty(  # type: ignore[valid-type]
+        name="Simplification", min=0, soft_max=3, options=set(), update=_edited,
+    )
+
+    @property
+    def requested_settings(self) -> ImportSettings:
+        return super().requested_settings._replace(
+            mesher=None if self.mesher == "auto" else self.mesher, mesh_resolution=self.mesh_resolution,
+        )
+
+    def bound(self, source):
+        self["_MiN_auto_mesher"] = source.auto_mesher
+        super().bound(source)
+        self.mesher = self.applied_settings.mesher or "auto"
+        self.mesh_resolution = self.applied_settings.mesh_resolution
+
+
+CustomImport: TypeAlias = MicroscopyVolumeNode | MicroscopyLabelmaskNode
+ImportGroup: TypeAlias = bpy.types.GeometryNodeGroup | CustomImport

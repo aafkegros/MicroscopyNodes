@@ -66,6 +66,18 @@ class LabelMesher:
         self.backend = backend
         self.mesh_resolution = mesh_resolution
 
+    @property
+    def adaptivity(self) -> float:
+        return (0., 0.05, 0.3, 0.7)[min(self.mesh_resolution, 3)]
+
+    @property
+    def reduction_factor(self) -> int:
+        return self.mesh_resolution * 30
+
+    @property
+    def max_error(self) -> int:
+        return self.mesh_resolution * 3
+
     def mesh(self, labels_xyz: np.ndarray, *, safety: MeshSafety | None = None, cancelled=None) -> LabelMesh:
         """Combine surfaces for RAM with signed int32 indices and point IDs."""
         labels = _labels(labels_xyz, ram=True)
@@ -112,8 +124,8 @@ class LabelMesher:
         for oid in mesher.ids():
             if work:
                 work.check(work.native, "zmesh object")
-            part = mesher.get(oid, normals=False, reduction_factor=self.mesh_resolution * 30,
-                              max_error=self.mesh_resolution * 3, voxel_centered=False)
+            part = mesher.get(oid, normals=False, reduction_factor=self.reduction_factor,
+                              max_error=self.max_error, voxel_centered=False)
             mesher.erase(oid)
             _check_size(len(part.vertices), part.faces.size)
             # close=True adds one background voxel on each side.
@@ -144,10 +156,8 @@ class LabelMesher:
 
         if work:
             work.grid(grid.memUsage())
-        if self.mesh_resolution:
-            # Fine, medium and coarse adaptivity. Higher settings saturate at coarse.
-            adaptivity = (0.05, 0.3, 0.7)[min(self.mesh_resolution, 3) - 1]
-            vertices, triangles, quads = grid.convertToPolygons(0.5, adaptivity)
+        if self.adaptivity:
+            vertices, triangles, quads = grid.convertToPolygons(0.5, self.adaptivity)
         else:
             vertices, quads = grid.convertToQuads(0.5)
             triangles = np.empty((0, 3), "i4")

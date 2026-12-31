@@ -10,7 +10,7 @@ from ..models import SourceModel
 from ..models.source import source_model
 from ..models.names import unique_channel_name, validate_channel_name
 from ..models.types import Affine
-from ..nodes.geometry.import_node import MicroscopyVolumeNode
+from ..nodes.geometry.import_node import CustomImport
 from ..nodes.geometry.utilities._import_access import ImportSettings, applied_settings, is_bound, reference_level
 from ..nodes.geometry import affine as calibration
 from ..streaming import handlers
@@ -48,10 +48,10 @@ def update_affine(node: bpy.types.Node, affine: Affine) -> None:
 def update_source(node: bpy.types.Node, source, *, name, resolution, **options) -> None:
     """Resolve the replacement against the applied binding, ignoring pending UI edits."""
     ds = _dataset_for(node)
-    settings = applied_settings(node) if "Grid" in node.outputs else None
-    ram = settings is not None and settings.cache_option == "IN_RAM"
+    settings = applied_settings(node)
+    ram = settings.cache_option == "IN_RAM"
     if resolution == "current":
-        dynamic = settings is not None and settings.resolution == "dynamic"
+        dynamic = settings.resolution == "dynamic"
         # Fixed file inputs retain their level. Models and arrays carry their own.
         resolution = reference_level(node) if not dynamic and isinstance(source, (str, PathLike)) else None
     else:
@@ -63,12 +63,11 @@ def update_source(node: bpy.types.Node, source, *, name, resolution, **options) 
         name = node.label or model.name
     if name is not None:
         model = model.model_copy(update={"name": name})
-    if settings:
-        settings = settings._replace(resolution="dynamic" if dynamic else model.dataset_resolution)
+    settings = settings._replace(resolution="dynamic" if dynamic else model.dataset_resolution)
     run_import(_replacement_request(ds, node, model, settings), dataset=ds)
 
 
-def _replacement_request(ds, node, source, settings: ImportSettings | None, *, reload=False):
+def _replacement_request(ds, node, source, settings: ImportSettings, *, reload=False):
     """Validate a replacement before either the modal or synchronous preparation path."""
     calibration.check_writable(node)
     for socket in node.inputs:
@@ -81,18 +80,17 @@ def _replacement_request(ds, node, source, settings: ImportSettings | None, *, r
     names = {n.label for n in node.id_data.nodes if n != node and "_MiN_source_id" in n}
     slot = int(key.removeprefix("ch_id"))
     name = unique_channel_name(validate_channel_name(source.name), names)
-    storage = settings or applied_settings(node)
-    location = storage.cache_option
+    location = settings.cache_option
     if location is None:
         raise ValueError("Choose a cache_option with update_storage() before replacing this source")
     item = SourceImport.plan(
-        source, slot=slot, name=name, grid=settings is not None,
-        mesh_resolution=None if settings else node.inputs["resolution"].default_value,
+        source, slot=slot, name=name, grid="Grid" in node.outputs,
+        mesh_resolution=settings.mesh_resolution, mesher=settings.mesher,
         cache_option=location,
-        cache_root=storage.cache_path or "",
+        cache_root=settings.cache_path or "",
         force_remaking_files=reload,
     )
-    return node_request(ds, {node: item}, dynamic_scale=bool(settings and settings.resolution == "dynamic"))
+    return node_request(ds, {node: item}, dynamic_scale=settings.resolution == "dynamic")
 
 
 def _read_options(node, path=None):
@@ -109,7 +107,7 @@ def _read_options(node, path=None):
     return options
 
 
-def refresh_choices(node: MicroscopyVolumeNode):
+def refresh_choices(node: CustomImport):
     """Refresh menu metadata explicitly. A redraw must never open the source."""
     from ..io.metadata import source_choices
 
@@ -191,7 +189,7 @@ def update_storage(node, cache_option, cache_path, resolution):
     run_import(_request_from_settings(ds, node, settings), dataset=ds)
 
 
-def settings_request(node: MicroscopyVolumeNode, *, reload=False):
+def settings_request(node: CustomImport, *, reload=False):
     """Use the editor's requested settings for both modal and synchronous Apply."""
     ds = _dataset_for(node, allow_empty=not node.inputs["original_path"].default_value)
     options = None

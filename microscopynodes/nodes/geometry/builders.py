@@ -4,7 +4,7 @@ from nodebpy import TreeBuilder, geometry as g
 from nodebpy.builder import FloatSocketGrid, GeometrySocket
 
 from ...importing.preparation import SourceImport
-from .import_node import ImportGroup, MicroscopyVolumeNode
+from .import_node import ImportGroup, CustomImport, MicroscopyVolumeNode, MicroscopyLabelmaskNode
 from . import affine
 from . import ImportMicroscopyMeshes, ImportMicroscopyVolume, JoinMicroscopyGridsAndMeshes, MaskGrid, MaskMesh
 
@@ -38,11 +38,7 @@ def create_import(tree: bpy.types.GeometryNodeTree, frame: bpy.types.NodeFrame, 
     fixed = {"Group Input", "Group Output", "Channel Bundle", "Join", "Set Material", frame.name}
     x = origin.x + 400
     y = min([origin.y + 300] + [n.location.y for n in tree.nodes if n.name not in fixed]) - 300
-    if mesh:
-        with TreeBuilder.geometry(tree, clear=False, arrange=None, split_inputs=False):
-            node = ImportMicroscopyMeshes(include=True).node
-    else:
-        node = tree.nodes.new(MicroscopyVolumeNode.bl_idname)
+    node = tree.nodes.new((MicroscopyLabelmaskNode if mesh else MicroscopyVolumeNode).bl_idname)
     node.name = f"IMPORT_{identifier}"
     node["_MiN_unloaded"] = True
     node["_MiN_source_id"] = identifier
@@ -95,10 +91,16 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     affine.bind(node, group, source.data.holder_affine(origin))
     if grid:
         bind_grid_data(node, artifact)
-        if isinstance(node, MicroscopyVolumeNode):
-            node.bound(source)
     else:
-        _write_import_inputs(node, artifact.constructors[0])
+        _write_import_inputs(node, {"Source": "Files", "Scale Mode": "Static Scale",
+                                    "Mesher": source.mesher, "resolution": source.mesh_resolution,
+                                    **artifact.constructors[0]})
+        if not source.in_ram:
+            from ...streaming.label_meshes import clear_helper
+            clear_helper(node)
+    if isinstance(node, CustomImport):
+        node.bound(source)
+    else:
         node["_MiN_location"] = source.cache_option
         node["_MiN_cache_root"] = source.cache_root
     node["_MiN_source_id"] = source.identifier

@@ -10,6 +10,13 @@ from ..models.source import SourceModel
 from ..models.types import CacheOption
 
 
+def default_mesher(cache_option: CacheOption) -> Backend:
+    if cache_option == "IN_RAM":
+        return "openvdb"
+    from ..ui.preferences import addon_preferences
+    return addon_preferences().label_mesher
+
+
 class SourceImport(BaseModel):
     """One source and its requested grid or label mesh, shared by every consumer."""
     data: SourceModel
@@ -21,6 +28,7 @@ class SourceImport(BaseModel):
     # Keys describe requested products. Preparation fills the constructors and metadata.
     products: Products
     mesh_resolution: int = 0
+    auto_mesher: bool = True
     mesher: Backend = "zmesh"
     # Effective policy on the node. cache_path is the resolved artifact directory.
     cache_option: CacheOption = "IN_RAM"
@@ -36,15 +44,13 @@ class SourceImport(BaseModel):
         products: Products = {}
         if grid:
             products["grid"] = ChannelImportModel()
+        auto_mesher = mesher is None
         if mesh_resolution is not None:
             products["label_mesh"] = ChannelImportModel()
-            if mesher is None and cache_option != "IN_RAM":
-                from ..ui.preferences import addon_preferences
-                mesher = addon_preferences().label_mesher
-        if mesher is None:
-            mesher = "openvdb" if cache_option == "IN_RAM" else "zmesh"
+            mesher = mesher or default_mesher(cache_option)
         data = source.model_copy(update={"affine": [row[:] for row in source.affine]})
-        return cls(data=data, slot=slot, name=name, products=products, mesher=mesher,
+        return cls(data=data, slot=slot, name=name, products=products,
+                   mesher=mesher or "zmesh", auto_mesher=auto_mesher,
                    mesh_resolution=mesh_resolution or 0,
                    cache_option=cache_option, cache_root=cache_root if cache_option == "PATH" else "",
                    force_remaking_files=force_remaking_files)

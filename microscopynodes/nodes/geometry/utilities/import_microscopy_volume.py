@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Literal
 
 from nodebpy import geometry as g
 from nodebpy.builder import (
@@ -17,9 +17,8 @@ from nodebpy.types import (
 )
 
 from ..._menus import MenuLink
-from ....models.types import CacheOption, FilePath, Resolution
 from .. import affine
-from ._import_access import ImportSettings, _ImportAccess, applied_settings, is_ram
+from ._import_access import _ImportAccess
 from .packed_volume import PackedVolume
 from .holder_bundle_inputs import HolderBundleInputs
 
@@ -28,63 +27,6 @@ class ImportMicroscopyVolume(CustomGeometryGroup, _ImportAccess):
     """Read a grid from VDB files or packed RAM data and apply its channel transform."""
 
     _name = "Import Microscopy Volume"
-
-    @property
-    def is_ram(self) -> bool:
-        """Whether this binding uses packed RAM samples, including saved offline samples."""
-        return is_ram(self.node)
-
-    @property
-    def applied_settings(self) -> ImportSettings:
-        """Read path, channel, resolution, cache_option and cache_path from the live binding."""
-        return applied_settings(self.node)
-
-    @property
-    def requested_settings(self) -> ImportSettings:
-        """Read the editor controls. Ordinary groups only have applied settings."""
-        settings = getattr(self.node, "requested_settings", None)
-        return settings if settings is not None else self.applied_settings
-
-    @property
-    def cache_option(self) -> CacheOption | None:
-        """Applied storage, or None if a legacy group has no identifiable cache location."""
-        return self.applied_settings.cache_option
-
-    @property
-    def cache_path(self) -> str | None:
-        """Custom cache root for PATH storage, otherwise None."""
-        return self.applied_settings.cache_path
-
-    @property
-    def resolution(self) -> Resolution:
-        """Applied zero-based level or `"dynamic"` for adaptive RAM sampling."""
-        return self.applied_settings.resolution
-
-    def apply_settings(self) -> Self:
-        """Apply pending node edits synchronously, including any required file export.
-
-        Returns this wrapper. Unchanged settings leave the current binding in place.
-        """
-        from ....importing.pipeline import run_import
-        from ....importing.node_updates import settings_request
-
-        if self.requested_settings != self.applied_settings:
-            run_import(settings_request(self.node))
-        return self
-
-    def update_storage(
-        self, *, cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
-        resolution: Resolution | Literal["current"] | None = "current",
-    ) -> Self:
-        """Rebind one managed import in place, keeping downstream links and calibration.
-
-        Omit a setting to keep it. For RAM, `None` and `"dynamic"` select adaptive
-        sampling. Moving a dynamic import to files uses its reference level unless
-        a specific level is supplied. PATH needs an existing cache directory.
-        """
-        from ....importing.node_updates import update_storage
-        update_storage(self.node, cache_option, cache_path, resolution)
-        return self
 
     def _group_name(self) -> str:
         return affine.group_name(self._name)

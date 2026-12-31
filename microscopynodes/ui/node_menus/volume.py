@@ -1,4 +1,4 @@
-"""Controls and explicit jobs for one volume import in the Geometry Nodes editor."""
+"""Controls and explicit jobs for one volume or label import in the Geometry Nodes editor."""
 from time import monotonic
 
 import bpy
@@ -9,7 +9,7 @@ from ...streaming import handlers
 from ...importing.pipeline import apply_import
 from ...objects.sources import binding_id
 from ...blender.constants import CACHE_OPTIONS
-from ...nodes.geometry.import_node import MicroscopyVolumeNode
+from ...nodes.geometry.import_node import CustomImport
 from ...nodes.geometry.utilities._import_access import is_bound, is_ram
 from ..operators import ImportOperator
 from ..preferences import addon_preferences
@@ -54,7 +54,7 @@ def _flush_edits():
     uid, pointer = key
     tree = next((t for t in bpy.data.node_groups if t.session_uid == uid), None)
     node = next((n for n in tree.nodes if n.as_pointer() == pointer), None) if tree else None
-    if (isinstance(node, MicroscopyVolumeNode) and node.cache_option == "IN_RAM"
+    if (isinstance(node, CustomImport) and node.cache_option == "IN_RAM"
             and node.file_path and node.requested_settings != node.applied_settings):
         try:
             with context.temp_override(window=context.window or wm.windows[0], microscopy_import=node):
@@ -77,7 +77,7 @@ class MIN_OT_Refresh_Import(bpy.types.Operator):
 
     def execute(self, context):
         node = _target(context)
-        if not isinstance(node, MicroscopyVolumeNode):
+        if not isinstance(node, CustomImport):
             return {'CANCELLED'}
         try:
             node_updates.refresh_choices(node)
@@ -101,7 +101,7 @@ class MIN_OT_Apply_Import(ImportOperator, bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return isinstance(_target(context), MicroscopyVolumeNode) and not context.window_manager.MiN_load_running
+        return isinstance(_target(context), CustomImport) and not context.window_manager.MiN_load_running
 
     def _request(self, context):
         self.target = _target(context)
@@ -142,7 +142,7 @@ def _actions(layout, node):
 
 def context_menu(self, context):
     node = getattr(context, "active_node", None)
-    if isinstance(node, MicroscopyVolumeNode):
+    if isinstance(node, CustomImport):
         self.layout.separator()
         _actions(self.layout, node)
 
@@ -185,6 +185,19 @@ def draw_import(node, context, layout):
         layout.prop(node, "channel")
         layout.prop(node, "resolution")
     layout.prop(node, "cache_option")
+    if "Mesher" in node.inputs:
+        from ...io.mesher import LabelMesher
+        from ...importing.preparation import default_mesher
+        layout.prop(node, "mesher")
+        layout.prop(node, "mesh_resolution")
+        backend = node.requested_settings.mesher or default_mesher(node.cache_option)
+        mesher = LabelMesher(backend, node.mesh_resolution)
+        if backend == "openvdb":
+            layout.label(text=f"Dual Contouring · Adaptivity {mesher.adaptivity:g}")
+        else:
+            layout.label(text=f"Marching Cubes · Reduction Factor {mesher.reduction_factor}")
+            if mesher.reduction_factor:
+                layout.label(text=f"Max Error {mesher.max_error} voxels")
     layout.prop(node, "show_storage", emboss=False,
                 icon="TRIA_DOWN" if node.show_storage else "TRIA_RIGHT")
     if node.show_storage:
@@ -198,8 +211,11 @@ def draw_import(node, context, layout):
                 layout.label(text="Showing saved data", icon="INFO")
                 layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
             for c in stream.channels:
-                if node in c.nodes and c.scale_label:
-                    layout.label(text=f"Loaded: {c.scale_label}")
+                if node in c.nodes:
+                    if c.scale_label:
+                        layout.label(text=f"Loaded: {c.scale_label}")
+                    if c.error:
+                        layout.label(text=c.error, icon="ERROR")
                     break
     if node.import_error:
         layout.label(text=node.import_error, icon="ERROR")

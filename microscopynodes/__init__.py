@@ -44,7 +44,7 @@ from . import ui
 from .ui.preferences import addon_preferences
 
 from . import nodes
-from .nodes.geometry.import_node import MicroscopyVolumeNode as _VolumeNode
+from .nodes.geometry.import_node import MicroscopyVolumeNode as _VolumeNode, MicroscopyLabelmaskNode as _LabelNode
 from . import api, recipes
 from .io.readers import zarr as _zarr_reader
 from .api import *  # Re-export the same typed API in either Blender namespace.
@@ -76,6 +76,8 @@ def register() -> None:
     Call before constructing datasets with the standalone package. Blender registers enabled
     extensions automatically.
     """
+    if not _LabelNode.is_registered:
+        bpy.utils.register_class(_LabelNode)
     if not _VolumeNode.is_registered:
         bpy.utils.register_class(_VolumeNode)
     for op in all_classes:
@@ -110,5 +112,7 @@ def unregister() -> None:
             bpy.utils.unregister_class(op)
         except Exception:
             pass
+    if _LabelNode.is_registered:
+        bpy.utils.unregister_class(_LabelNode)
     if _VolumeNode.is_registered:
         bpy.utils.unregister_class(_VolumeNode)

@@ -75,8 +75,8 @@ class MIN_OT_Add_Geometry_Node_Group(Operator):
 
     def execute(self, context):
         from ...nodes import GEOMETRY_GROUPS
-        from ...nodes.geometry import ImportMicroscopyVolume, MaskGrid
-        from ...nodes.geometry.import_node import MicroscopyVolumeNode
+        from ...nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes, MaskGrid
+        from ...nodes.geometry.import_node import MicroscopyVolumeNode, MicroscopyLabelmaskNode
 
         group = GEOMETRY_GROUPS.get(self.node_name)
         if group is None:
@@ -84,22 +84,22 @@ class MIN_OT_Add_Geometry_Node_Group(Operator):
             return {"CANCELLED"}
 
         try:
-            volume = group is ImportMicroscopyVolume
-            node_type = MicroscopyVolumeNode.bl_idname if volume else "GeometryNodeGroup"
+            custom = {ImportMicroscopyVolume: MicroscopyVolumeNode, ImportMicroscopyMeshes: MicroscopyLabelmaskNode}.get(group)
+            node_type = custom.bl_idname if custom else "GeometryNodeGroup"
             bpy.ops.node.add_node("INVOKE_DEFAULT", type=node_type, use_transform=True)
             node = context.active_node
             if node is None or node.bl_idname != node_type:
                 raise RuntimeError("No active node created")
-            if not volume:
+            if not custom:
                 node.node_tree = group.create_group()
             holder_input = node.inputs.get("Holder")
-            if holder_input is not None and not volume:
+            if holder_input is not None and not custom:
                 _set_holder_input(context, holder_input)
             if group is MaskGrid:
                 node.width = node.node_tree.default_group_node_width
-            node.show_options = volume
+            node.show_options = bool(custom)
             node.name = node.node_tree.name
-            if volume:
+            if custom:
                 _initialize_import(node)
         except (AttributeError, RuntimeError, TypeError):
             self.report(

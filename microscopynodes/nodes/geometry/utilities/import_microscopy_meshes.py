@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from nodebpy import geometry as g
 from nodebpy.builder import (
     BooleanSocket, CustomGeometryGroup, FloatSocket, GeometrySocket, IntegerSocket, MatrixSocket,
-    ObjectSocket, SocketAccessor, StringSocket,
+    MenuSocket, ObjectSocket, SocketAccessor, StringSocket, VectorSocket,
 )
 from nodebpy.types import (
     InputBoolean,
@@ -19,14 +19,20 @@ from .holder_bundle_inputs import HolderBundleInputs
 
 
 class ImportMicroscopyMeshes(CustomGeometryGroup, _ImportAccess):
-    """Load microscopy meshes using the holder and prepared file bindings."""
+    """Read label instances from cached files or a streamed mesh."""
 
-    _name = "Import Microscopy Meshes"
+    _name = "Import Labelmask"
 
     def _group_name(self) -> str:
         return affine.group_name(self._name)
 
     class _Inputs(SocketAccessor):
+        source: MenuSocket
+        scale_mode: MenuSocket
+        mesh_helper: ObjectSocket
+        grid_origin: VectorSocket
+        voxel_size: VectorSocket
+        mesher: StringSocket
         holder: ObjectSocket
         include: BooleanSocket
         template_str: StringSocket
@@ -138,8 +144,25 @@ class ImportMicroscopyMeshes(CustomGeometryGroup, _ImportAccess):
             value=oid,
         ).o.geometry
 
+        source = tree.inputs.menu("Source", default_value="Files")
+        mode = tree.inputs.menu("Scale Mode", default_value="Static Scale")
+        g.MenuSwitch.boolean(menu=mode, items={"Static Scale": False, "Multiscale": True})
+        in_ram = g.MenuSwitch.boolean(menu=source, items={"Files": False, "In RAM": True}).o.output
+        tree.inputs.string("Mesher", default_value="zmesh")
+        helper = tree.inputs.object("Mesh Helper")
+        origin = tree.inputs.vector("Grid Origin", (0., 0., 0.))
+        step = tree.inputs.vector("Voxel Size", (1., 1., 1.))
+        local = g.ObjectInfo(object=helper, transform_space="ORIGINAL").o.geometry
+        calibrated = g.TransformGeometry(geometry=local, translation=origin, scale=step).o.geometry
+        split = g.SplitToInstances.point(
+            geometry=calibrated, group_id=g.NamedAttribute.integer(name="oid").o.attribute,
+        )
+        instances = g.StoreNamedAttribute.instance.integer(
+            geometry=split.o.instances, name="oid", value=split.o.group_id,
+        ).o.geometry
+        selected = g.Switch.geometry(switch=in_ram, true=instances, false=geometry_with_oid).o.output
         transformed = g.TransformGeometry(
-            geometry=geometry_with_oid,
+            geometry=selected,
             mode="Matrix",
             transform=channel_affine_matrix,
         ).o.geometry
