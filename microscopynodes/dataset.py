@@ -21,9 +21,9 @@ from .blender.keyframes import dataset_frame_bounds
 from .blender.constants import min_keys
 from .blender.modifiers import get_min_gn
 from .nodes.geometry import affine, builders as geometry
-from .nodes.geometry.utilities._import_access import is_bound, is_ram
+from .nodes.geometry.utilities._import_access import is_bound
 from .scene import Scene
-from .objects.sources import ImportGroup, is_stream_input, graph_key
+from .objects.sources import ImportGroup, ram_imports, graph_key
 
 
 class _Objects(Mapping[str, MultiChannelObject]):
@@ -262,8 +262,7 @@ class Dataset:
 
     def _ram_imports(self) -> Iterator[ImportGroup]:
         """Live RAM bindings including hidden or excluded imports and saved samples."""
-        holder = self.holder.object
-        return (node for node in self._imports() if is_stream_input(node, holder) and is_ram(node))
+        return ram_imports(self.holder.object)
 
     def _objects_by_name(self) -> dict[str, bpy.types.Object]:
         children: dict[str, bpy.types.Object] = {}
@@ -363,7 +362,7 @@ class Dataset:
                                 update_data=update_data, update_settings=update_settings)
         run_import(request, dataset=self)
 
-    def _apply_batch(self, request, stream, *, helpers=None):
+    def _apply_batch(self, request, stream):
         """Create or update this dataset's Blender objects and their node links.
 
         For a data update, prepare_data has already supplied file paths and
@@ -411,11 +410,8 @@ class Dataset:
 
         origin = -self.holder.dataset_intermediate_bbox[0]
         from .streaming import handlers
-        # Label helpers live outside the holder. Only grid imports need a packed buffer.
-        saved_grids = any("Grid" in n.outputs and n not in targets and (append or n in independent)
-                          for n in self._ram_imports())
-        incoming_grids = stream is not None and any(c.product == "grid" for c in stream.channels)
-        self.holder.enable_packed_volume_data(incoming_grids or saved_grids)
+        saved = any(n not in targets and (append or n in independent) for n in self._ram_imports())
+        self.holder.enable_packed_volume_data(stream is not None or saved)
         if stream is not None:
             stream.holder = self.holder.object
             stream.dataset_origin = origin
@@ -429,7 +425,7 @@ class Dataset:
                                 append=append, update_settings=update_settings)
 
         if stream is not None:
-            stream.attach(self, helpers=helpers)
+            stream.attach(self)
         else:
             handlers.reconcile_imports(self)
         # Commit only after the data update succeeds, including modal exports.

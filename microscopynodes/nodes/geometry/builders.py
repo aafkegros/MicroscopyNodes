@@ -55,12 +55,12 @@ def _show_import_controls(node):
         socket.hide = socket.name not in ("Include", "Normalized", *affine.COEFFICIENTS)
 
 
-def ensure_grid_group(node: ImportGroup):
+def ensure_stream_group(node: ImportGroup, group):
     """Reconnect pre-streaming imports by name when upgrading their group definition."""
     from nodebpy.live import GroupLinks
 
     links = GroupLinks(node.node_tree)
-    node.node_tree = ImportMicroscopyVolume.create_group()
+    node.node_tree = group.create_group()
     links.restore(node.node_tree)
     _show_import_controls(node)
 
@@ -84,10 +84,11 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
     artifact = prepared_product(node, source)
     if artifact is None:
         return False
-    if grid and "Vertex Offset" not in node.inputs:
-        affine.check_writable(node)
-        ensure_grid_group(node)
     group = ImportMicroscopyVolume if grid else ImportMicroscopyMeshes
+    if (grid and "Vertex Offset" not in node.inputs) or (
+            not grid and source.in_ram and "Mesh Slot" not in node.inputs):
+        affine.check_writable(node)
+        ensure_stream_group(node, group)
     affine.bind(node, group, source.data.holder_affine(origin))
     if grid:
         bind_grid_data(node, artifact)
@@ -95,9 +96,8 @@ def bind_import(node: bpy.types.Node, source: SourceImport, holder: bpy.types.Ob
         _write_import_inputs(node, {"Source": "Files", "Scale Mode": "Static Scale",
                                     "Mesher": source.mesher, "resolution": source.mesh_resolution,
                                     **artifact.constructors[0]})
-        if not source.in_ram:
-            from ...streaming.label_meshes import clear_helper
-            clear_helper(node)
+        if not source.in_ram and "Mesh Slot" in node.inputs:
+            node.inputs["Mesh Slot"].default_value = 0
     if isinstance(node, CustomImport):
         node.bound(source)
     else:

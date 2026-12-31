@@ -58,12 +58,9 @@ def unpack_volume_data(holder, vertex_offset, size, grid_name):
     voxel = g.VoxelIndex().o
     row = g.IntegerMath.add(voxel.y, g.IntegerMath.multiply(voxel.z, size[1]).o.value).o.value
     index = g.IntegerMath.add(voxel.x, g.IntegerMath.multiply(row, size[0]).o.value).o.value
-    bundle = g.GetGeometryBundle(geometry=g.ObjectInfo(object=holder).o.geometry)
-    volume_data = g.SeparateBundle(bundle=bundle.o.bundle, define_signature=True)
-    volume_data.node.bundle_items.new("GEOMETRY", "Packed Volume Data")
     vertex = g.IntegerMath.add(vertex_offset, g.IntegerMath.divide_floor(index, 3).o.value).o.value
     packed = g.SampleIndex.point.vector(
-        geometry=volume_data.node.outputs["Packed Volume Data"],
+        geometry=packed_geometry(holder),
         value=g.Position().o.position,
         index=vertex,
     ).o.value
@@ -73,3 +70,10 @@ def unpack_volume_data(holder, vertex_offset, size, grid_name):
     ).o.output
     grid = g.FieldToGrid.float(topology=topology, items={"Data": value}).node.outputs["Data"]
     return g.StoreNamedGrid.float(name=grid_name, grid=grid).o.volume
+
+
+def packed_geometry(holder):
+    bundle = g.GetGeometryBundle(geometry=g.ObjectInfo(object=holder).o.geometry)
+    volume_data = g.SeparateBundle(bundle=bundle.o.bundle, define_signature=True)
+    volume_data.node.bundle_items.new("GEOMETRY", "Packed Volume Data")
+    return volume_data.node.outputs["Packed Volume Data"]

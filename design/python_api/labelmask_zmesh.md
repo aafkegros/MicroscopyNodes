@@ -14,9 +14,11 @@ Crops from [FIBSEM_dino_masks.zarr](https://s3.embl.de/microscopynodes/FIBSEM_di
 | s3 | 160 nm | 0, 0, 0 | 116 × 178 × 189 | Entire level |
 | s4 | 320 nm | 0, 0, 0 | 58 × 89 × 95 | Entire level |
 
-## What fits at dynamic resolution?
+## Historical dynamic resolution estimates
 
-The current streaming planner divides its 512 MiB default among active holders, then among distinct visible requests within each holder. Compatible repeated uses can share. A separate EM channel also takes a share. A quarter is reserved for the block cache. The fit check estimates 24 bytes per voxel over the selected block extent, plus at least one decoded block. The tables assume a cold start with no previous samples. Blender allocations for evaluated meshes and GPU memory are outside that budget.
+The following estimates predate native input budgeting. See [RAM labelmask validation](labelmask_streaming.md) for the current planner and measured reader costs.
+
+The original streaming planner divided its 512 MiB default among active holders, then among distinct visible requests within each holder. Compatible repeated uses can share. A separate EM channel also takes a share. A quarter is reserved for the block cache. The fit check estimates 24 bytes per voxel over the selected block extent, plus at least one decoded block. The tables assume a cold start with no previous samples. Blender allocations for evaluated meshes and GPU memory are outside that budget.
 
 For an isolated cubic crop, the rough planning minimum before block overhead is 64 MiB for 128³ and 512 MiB for 256³. Their raw uint16 arrays occupy only 4 and 32 MiB respectively. An exact 256³ extent therefore just misses the default budget even for one channel. Frustum selection also rounds out to chunk boundaries.
 

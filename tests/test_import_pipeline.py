@@ -497,13 +497,13 @@ def test_gui_label_parameters_and_reload(scene):
     ds = Dataset.from_holder(scene.MiN_reload)
     mask, = ds.labelmask.sources.values()
     assert mask.is_ram and mask.applied_settings.mesh_parameters == {"adaptivity": .25}
-    helper = mask.node.inputs["Mesh Helper"].default_value
+    helper = mask.node.inputs["Holder"].default_value.data
     scene.MiN_update_data = False
     scene.MiN_label_mesher = "zmesh"
     scene.MiN_label_reduction_factor = 4
     scene.MiN_label_max_error = 1.5
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
-    assert mask.node.inputs["Mesh Helper"].default_value == helper
+    assert mask.node.inputs["Holder"].default_value.data == helper
     scene.MiN_update_data = True
     scene.MiN_update_settings = False
     assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}

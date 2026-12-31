@@ -49,6 +49,8 @@ class ReaderProcess:
         self.active = None
         self.retired = []
         self.mesh = None
+        self.last_batch_at = 0.
+        self._progress = 0
         self._ids = count(1)
         self.discard_until = None
         self.buffer = None
@@ -219,6 +221,7 @@ class ReaderProcess:
         # Separate flags so the worker cannot overwrite an early cancellation.
         self.buffer = SharedMemory(create=True, size=size + 2, track=False)
         assert self.buffer.buf is not None
+        self._progress = 1  # The worker marks startup with 1 before decoding.
         self.cancel_offset = size
         self.buffer.buf[size:size + 2] = b"\x00\x00"
         atexit.register(self._release)
@@ -293,10 +296,19 @@ class ReaderProcess:
                     self.cancel()
         return self.discard_until is None
 
+    def timed_out(self, deadline):
+        """Keep the shared reader alive while it completes batches, even on long downloads."""
+        return time.monotonic() >= max(deadline, self.last_batch_at + 120)
+
     def poll(self):
         """Pipes carry only the request and a completion or error line."""
         try:
-            if self.mesh and time.monotonic() > self.mesh.deadline:
+            if self.buffer is not None:
+                progress = self.buffer.buf[self.cancel_offset + 1]
+                if progress and progress != self._progress:
+                    self._progress = progress
+                    self.last_batch_at = time.monotonic()
+            if self.mesh and self.timed_out(self.mesh.deadline):
                 raise TimeoutError("Timed out meshing labels")
             deadline = time.monotonic() + 0.004
             while time.monotonic() < deadline:
@@ -539,7 +551,7 @@ class ReaderPool:
                     self._start(blocking=True)
             else:
                 self._advance_mesh(blocking=blocking)
-            if time.monotonic() >= deadline:
+            if self.reader.timed_out(deadline):
                 self.reader.cancel()
                 self.mesh_job = None
                 raise TimeoutError("Timed out waiting for label meshes")
@@ -661,7 +673,7 @@ class ReaderPool:
         try:
             deadline = time.monotonic() + 120
             while (result := self.poll(client, blocking=True)) is None:
-                if time.monotonic() >= deadline:
+                if self.reader.timed_out(deadline):
                     self.reader.cancel()
                     error = TimeoutError("Timed out reading volume data")
                     self._finish(error)

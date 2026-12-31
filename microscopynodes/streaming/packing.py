@@ -3,6 +3,7 @@ import databpy as db
 import numpy as np
 
 from ..objects.holder import Holder
+from .label_meshes import SLOT, pack_labels
 
 
 def _saved_range(node):
@@ -15,17 +16,21 @@ def compact_saved(dataset):
     holder = dataset.holder.object
     if not holder.get(Holder.PACKED):
         return
-    nodes = [node for node in dataset._ram_imports() if "Grid" in node.outputs]
+    nodes = list(dataset._ram_imports())
     if not nodes:
         dataset.holder.enable_packed_volume_data(False)
     else:
-        used = {_saved_range(node) for node in nodes}
+        used = {_saved_range(node) for node in nodes if "Grid" in node.outputs}
         if sum((size + 2) // 3 for _, size in used) < len(holder.data.vertices):
             pack_samples(holder, (), nodes)
 
 
 def pack_samples(holder, channels, offline):
     """Reuse unchanged samples from the mesh. Publish offsets only after the write succeeds."""
+    masks = [c for c in channels if c.product == "label_mesh"]
+    channels = [c for c in channels if c.product == "grid"]
+    offline = list(offline)
+    saved_masks = [n for n in offline if "Grid" not in n.outputs]
     previous = None
     ranges = []
     candidates = {}
@@ -63,11 +68,16 @@ def pack_samples(holder, channels, offline):
 
     frozen = []
     for node in offline:
+        if "Grid" not in node.outputs:
+            continue
         offset, size = _saved_range(node)
         index = assign((offset, size), saved(offset, size, node.label))
         frozen.append((node.inputs["Vertex Offset"], index))
 
-    offsets = Holder.pack_volume_data(holder, ranges)
+    if masks or saved_masks or SLOT in holder.data.attributes:
+        offsets = pack_labels(holder, ranges, masks, saved_masks)
+    else:
+        offsets = Holder.pack_volume_data(holder, ranges)
     for channel, index in zip(channels, live):
         channel.vertex_offset = offsets[index]
     for socket, index in frozen:

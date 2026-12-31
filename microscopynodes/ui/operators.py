@@ -125,14 +125,14 @@ class ImportOperator:
         try:
             if bpy.app.is_job_running("RENDER"):
                 return {'RUNNING_MODAL'}
-            if self.job.stream is not None and time.monotonic() >= self.load_deadline:
-                raise TimeoutError("Timed out loading the initial volume data")
             if self.job.worker is not None:
                 progress = self.job.worker.progress()
                 if progress is not None:
                     context.scene.MiN_progress_str = progress
             if self.job.poll(context):
                 return self._finish(context)
+            if self.job.stream is not None and self.job.stream.reader.timed_out(self.load_deadline):
+                raise TimeoutError("Timed out loading the initial volume data")
             return {'RUNNING_MODAL'}
         except Exception as error:
             return self._failed(context, error)

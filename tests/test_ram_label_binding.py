@@ -44,9 +44,10 @@ def test_standalone_label(sources, tmp_path, backend):
     node = add_node(obj, labels(tmp_path), backend)
     assert node.requested_settings == node.applied_settings
     assert "Normalized" not in node.inputs
-    helper = node.inputs["Mesh Helper"].default_value
-    assert helper.hide_get() and helper.hide_render and not helper.parent
-    assert len(helper.data.polygons)
+    holder = node.inputs["Holder"].default_value
+    assert holder == ds.holder.object
+    assert not any(o.get("_MiN_label_helper") for o in bpy.data.objects)
+    assert len(holder.data.polygons)
     points = tree.nodes.new("GeometryNodeInstancesToPoints")
     vertices = tree.nodes.new("GeometryNodePointsToVertices")
     tree.links.new(node.outputs["Geometry"], points.inputs[0])
@@ -58,7 +59,7 @@ def test_standalone_label(sources, tmp_path, backend):
     tree.links.new(node.outputs["Geometry"], realize.inputs["Geometry"])
     tree.links.new(realize.outputs[0], tree.nodes["Group Output"].inputs[0])
     mesh = evaluate(obj.object)
-    assert len(mesh.polygons) == len(helper.data.polygons)
+    assert len(mesh.polygons) == len(holder.data.polygons)
     assert {v.value for v in mesh.attributes["oid"].data} == {17, 900}
     # The crop is calibrated in source coordinates, then the node affine applies once.
     node.inputs["Grid Origin"].default_value = (2, 3, 5)
@@ -67,7 +68,7 @@ def test_standalone_label(sources, tmp_path, backend):
     node.inputs["Affine XT"].default_value = 7
     mesh = evaluate(obj.object)
     x = [v.co.x for v in mesh.vertices]
-    original = [v.co.x for v in helper.data.vertices]
+    original = [v.co.x for v in holder.data.vertices]
     np.testing.assert_allclose([min(x), max(x)], (np.array([min(original), max(original)]) * 3 + 2) * 2 + 7)
     node.inputs["Include"].default_value = False
     assert not evaluate(obj.object).vertices
@@ -85,13 +86,13 @@ def test_saved_mixed_label(sources, tmp_path):
     bpy.ops.wm.open_mainfile(filepath=blend)
     holder = bpy.data.objects[name]
     node = next(n for n in bpy.data.node_groups[tree].nodes if n.bl_idname == "MicroscopyLabelmaskNode")
-    helper = node.inputs["Mesh Helper"].default_value
-    assert len(helper.data.polygons) and len(holder.data.vertices) == count
+    assert node.inputs["Holder"].default_value == holder
+    assert len(holder.data.polygons) and len(holder.data.vertices) == count
     assert handlers.stream_for_holder(holder) is None
     assert not handlers.restart_reader()
     stream = handlers.stream_for_holder(holder)
     assert {c.product for c in stream.channels} == {"grid", "label_mesh"}
-    assert node.inputs["Mesh Helper"].default_value.data.polygons
+    assert node.inputs["Holder"].default_value.data.polygons
     assert len(holder.data.vertices) == count
 
 
@@ -100,18 +101,16 @@ def test_replacement_and_removal(sources, tmp_path):
     with ds.multichannel("Labels") as obj:
         tree = obj.node_tree
     node = add_node(obj, labels(tmp_path))
-    old = node.inputs["Mesh Helper"].default_value
-    old_name = old.name
+    old_name = ds.holder.object.data.name
     node.mesher = "zmesh"
     node.mesh_resolution = 1
     run_import(settings_request(node))
     assert node.applied_settings == node.requested_settings
     assert node.inputs["Mesher"].default_value == "zmesh"
-    assert old_name not in bpy.data.objects
-    current = node.inputs["Mesh Helper"].default_value.name
+    assert old_name not in bpy.data.meshes
     tree.nodes.remove(node)
     handlers._refresh_scene(bpy.context.scene)
-    assert current not in bpy.data.objects
+    assert not ds.holder.object.data.polygons
     assert handlers.stream_for_holder(ds.holder.object) is None
 
 
@@ -123,14 +122,13 @@ def test_file_switch(sources, tmp_path):
     node.cache_option = "PATH"
     node.cache_path = str(tmp_path)
     node["resolution"] = 0
-    helper_name = node.inputs["Mesh Helper"].default_value.name
     run_import(settings_request(node))
-    assert helper_name not in bpy.data.objects
+    assert not ds.holder.object.data.polygons
     assert node.inputs["Source"].default_value == "Files"
     assert node.requested_settings == node.applied_settings
     node.cache_option = "IN_RAM"
     run_import(settings_request(node))
-    assert node.inputs["Mesh Helper"].default_value.data.polygons
+    assert node.inputs["Holder"].default_value.data.polygons
 
 
 def test_label_only_restart_and_offline_array(sources, tmp_path):
@@ -143,20 +141,22 @@ def test_label_only_restart_and_offline_array(sources, tmp_path):
     from microscopynodes.objects.sources import wrap_import
     wrap_import(other).update_source(np.full((8, 8, 8), 3, "u2"))
     name, tree_name, offline = ds.holder.object.name, tree.name, other.name
-    assert not ds.holder.object.get(ds.holder.PACKED)
+    assert ds.holder.object.get(ds.holder.PACKED)
     blend = str(tmp_path / "labels.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend)
     bpy.ops.wm.open_mainfile(filepath=blend)
     tree = bpy.data.node_groups[tree_name]
     other = tree.nodes[offline]
-    helper = other.inputs["Mesh Helper"].default_value
+    holder = other.inputs["Holder"].default_value
     assert handlers.can_restart_reader(bpy.context)
     assert handlers.restart_reader()
     stream = handlers.stream_for_holder(bpy.data.objects[name])
     assert len(stream.channels) == 1
-    assert other.inputs["Mesh Helper"].default_value == helper
+    assert other.inputs["Holder"].default_value == holder
     assert "offline" in other.import_error
-    assert {v.value for v in helper.data.attributes["oid"].data} == {3}
+    slot = other.inputs["Mesh Slot"].default_value
+    assert {v.value for v, i in zip(holder.data.attributes["oid"].data,
+                                     holder.data.attributes["_MiN_label_slot"].data) if i.value == slot} == {3}
 
 
 def test_failure_keeps_geometry(sources, tmp_path):
@@ -167,11 +167,11 @@ def test_failure_keeps_geometry(sources, tmp_path):
     node = add_node(obj, labels(tmp_path))
     sink = tree.nodes.new("GeometryNodeRealizeInstances")
     tree.links.new(node.outputs["Geometry"], sink.inputs[0])
-    helper = node.inputs["Mesh Helper"].default_value
+    holder = node.inputs["Holder"].default_value
     before = node.applied_settings
     with pytest.raises(ValueError, match="non-negative"):
         wrap_import(node).update_source(np.full((8, 8, 8), -1, "i4"))
-    assert helper == node.inputs["Mesh Helper"].default_value
+    assert holder == node.inputs["Holder"].default_value
     assert node.applied_settings == before and sink.inputs[0].is_linked
 
 
@@ -180,7 +180,7 @@ def test_copy_split_and_rejoin(sources, tmp_path):
     with ds.multichannel("Labels") as obj:
         tree = obj.node_tree
     node = add_node(obj, labels(tmp_path))
-    helper = node.inputs["Mesh Helper"].default_value
+    slot = node.inputs["Mesh Slot"].default_value
     other = tree.nodes.new(node.bl_idname)
     for key in ("_MiN_source_id", "_MiN_binding_id"):
         other[key] = node[key]
@@ -188,17 +188,16 @@ def test_copy_split_and_rejoin(sources, tmp_path):
         other.inputs[key].default_value = node.inputs[key].default_value
     stream = handlers.stream_for_holder(ds.holder.object)
     stream.refresh(interactive=False)
-    assert other.inputs["Mesh Helper"].default_value == helper
+    assert other.inputs["Mesh Slot"].default_value == slot
     other.inputs["Mesher"].default_value = "zmesh"
     stream.refresh(interactive=False)
-    assert node.inputs["Mesh Helper"].default_value == helper
-    distinct = other.inputs["Mesh Helper"].default_value
-    assert distinct != helper
-    name = distinct.name
+    assert node.inputs["Mesh Slot"].default_value == slot
+    distinct = other.inputs["Mesh Slot"].default_value
+    assert distinct != slot
     other.inputs["Mesher"].default_value = node.inputs["Mesher"].default_value
     stream.refresh(interactive=False)
-    assert other.inputs["Mesh Helper"].default_value == helper
-    assert name not in bpy.data.objects
+    assert other.inputs["Mesh Slot"].default_value == slot
+    assert {v.value for v in ds.holder.object.data.attributes["_MiN_label_slot"].data} == {slot}
 
 
 def test_frame_changes_and_partial_reload(sources, tmp_path):
@@ -213,33 +212,36 @@ def test_frame_changes_and_partial_reload(sources, tmp_path):
     with ds.multichannel("Independent") as obj:
         pass
     node = add_node(obj, path)
-    helper = node.inputs["Mesh Helper"]
-    assert {v.value for v in helper.default_value.data.attributes["oid"].data} == {900}
+    holder = node.inputs["Holder"]
+    assert {v.value for v in holder.default_value.data.attributes["oid"].data} == {900}
     ds.update(micn.DatasetModel.from_file(sources[0], cache_option="TEMPORARY"))
-    assert not ds.holder.object.get(ds.holder.PACKED)
+    assert ds.holder.object.get(ds.holder.PACKED)
     scene.frame_set(1)
-    assert {v.value for v in helper.default_value.data.attributes["oid"].data} == {17}
+    assert {v.value for v in holder.default_value.data.attributes["oid"].data} == {17}
     scene.frame_set(2)
-    assert not helper.default_value.data.vertices
+    assert not holder.default_value.data.vertices
 
 
 def test_mixed_faces_and_user_data(sources):
     from microscopynodes.io.mesher import LabelMesh
-    from microscopynodes.streaming.label_meshes import _build_mesh, release_unused
+    from microscopynodes.streaming.label_meshes import _build_mesh
     result = LabelMesh(
         np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [2, 0, 0]], "f4"),
         np.array([[1, 4, 2]], "i4"), np.array([[0, 1, 2, 3]], "i4"),
         np.full(5, 2**24 + 1, dtype="i4"),
     )
-    mesh = _build_mesh(result)
+    mesh, _ = _build_mesh([], {1: result})
     assert [tuple(p.vertices) for p in mesh.polygons] == [(1, 4, 2), (0, 1, 2, 3)]
     assert len(mesh.edges) == 6 and mesh.attributes["oid"].data[0].value == 2**24 + 1
+    from microscopynodes.streaming.label_meshes import pack_labels
     user = bpy.data.objects.new("Annotation", mesh)
     bpy.context.scene.collection.objects.link(user)
-    release_unused([user])
-    assert bpy.data.objects["Annotation"].data == mesh
+    mesh.attributes.new("user_data", "FLOAT", "POINT")
+    with pytest.raises(ValueError, match="customized"):
+        pack_labels(user, [], [], [])
+    assert user.data == mesh
     with pytest.raises(ValueError, match="vertex index"):
-        _build_mesh(result._replace(triangles=np.array([[1, 2, 8]], "i4")))
+        _build_mesh([], {1: result._replace(triangles=np.array([[1, 2, 8]], "i4"))})
 
 
 def test_recipe_shares_opening_and_preserves_shader(sources, tmp_path):
@@ -251,7 +253,7 @@ def test_recipe_shares_opening_and_preserves_shader(sources, tmp_path):
     assert mask.node.bl_idname == "MicroscopyLabelmaskNode"
     assert mask.is_ram and raw.is_ram
     assert mask.node["_MiN_binding_id"] == raw.node["_MiN_binding_id"]
-    assert mask.node.inputs["Mesh Helper"].default_value.data.polygons
+    assert mask.node.inputs["Holder"].default_value.data.polygons
     entry, = ds.labelmask.channels.values()
     entry.shader.color_lut.color_ramp.elements[0].color[0] = .42
     mask.node.mesher = "zmesh"
@@ -316,14 +318,14 @@ def test_duplicate_controls_survive_reopen(sources, tmp_path):
         pass
     get_min_gn(second.object).node_group = first.node_tree.copy()
     duplicate = second.sources["Mask"]
-    helper = original.node.inputs["Mesh Helper"].default_value
-    assert duplicate.node.inputs["Mesh Helper"].default_value == helper
+    slot = original.node.inputs["Mesh Slot"].default_value
+    assert duplicate.node.inputs["Mesh Slot"].default_value == slot
     duplicate.node.mesher = "zmesh"
     duplicate.node.reduction_factor = 4
     duplicate.node.max_error = .75
     duplicate.apply_settings()
-    assert original.node.inputs["Mesh Helper"].default_value == helper
-    assert duplicate.node.inputs["Mesh Helper"].default_value != helper
+    assert original.node.inputs["Mesh Slot"].default_value == slot
+    assert duplicate.node.inputs["Mesh Slot"].default_value != slot
     holder = ds.holder.object.name
     blend = str(tmp_path / "duplicate.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend)
@@ -336,7 +338,7 @@ def test_duplicate_controls_survive_reopen(sources, tmp_path):
     assert not handlers.restart_reader()
     for raw in (original, duplicate):
         assert raw.requested_settings == raw.applied_settings
-        assert raw.node.inputs["Mesh Helper"].default_value.data.polygons
+        assert raw.node.inputs["Holder"].default_value.data.polygons
 
 
 def test_label_render_waits_for_current_frame(sources, tmp_path):
@@ -359,8 +361,8 @@ def test_label_render_waits_for_current_frame(sources, tmp_path):
     rendered = []
 
     def capture(scene, *_):
-        helper = source.node.inputs["Mesh Helper"].default_value
-        rendered.append((scene.frame_current, helper.data.attributes["oid"].data[0].value, channel.pending))
+        holder = source.node.inputs["Holder"].default_value
+        rendered.append((scene.frame_current, holder.data.attributes["oid"].data[0].value, channel.pending))
 
     bpy.app.handlers.render_post.append(capture)
     try:
@@ -368,3 +370,56 @@ def test_label_render_waits_for_current_frame(sources, tmp_path):
     finally:
         bpy.app.handlers.render_post.remove(capture)
     assert rendered == [(0, 4, None), (1, 42, None)]
+
+
+def test_holder_keeps_grid_and_other_label_slots(sources, tmp_path):
+    ds = micn.Dataset()
+    path = labels(tmp_path)
+    with ds.multichannel("Mixed") as obj:
+        grid = obj.import_grid(path)
+        first = obj.import_labelmask(path)
+        second = obj.import_labelmask(np.full((8, 8, 8), 42, "u2"))
+    holder = ds.holder.object
+    tree = obj.node_tree
+    realize = tree.nodes.new("GeometryNodeRealizeInstances")
+    tree.links.new(realize.outputs[0], tree.nodes["Group Output"].inputs[0])
+
+    def ids(mask):
+        tree.links.new(mask.node.outputs["Geometry"], realize.inputs[0])
+        return {v.value for v in evaluate(obj.object).attributes["oid"].data}
+
+    assert ids(first) == {17, 900}
+    assert ids(second) == {42}
+    assert grid.node.inputs["Vertex Offset"].default_value == 0
+    before = np.array([v.co[:] for v in holder.data.vertices[:12**3//3]])
+    first.update_source(np.full((6, 6, 6), 13, "u2"))
+    assert ids(first) == {13}
+    assert ids(second) == {42}
+    np.testing.assert_array_equal([v.co[:] for v in holder.data.vertices[:12**3//3]], before)
+    grid.update_source(np.ones((6, 6, 6), "u2"))
+    assert ids(first) == {13}
+    assert ids(second) == {42}
+
+
+def test_reload_pre_holder_label_group(sources, tmp_path):
+    ds = micn.Dataset()
+    path = labels(tmp_path)
+    with ds.multichannel("Labels") as obj:
+        mask = obj.import_labelmask(path)
+    node = mask.node
+    tree = obj.node_tree
+    sink = tree.nodes.new("GeometryNodeRealizeInstances")
+    tree.links.new(node.outputs["Geometry"], sink.inputs[0])
+    old = node.node_tree
+    slot = old.interface.items_tree["Mesh Slot"]
+    old.interface.remove(slot)
+    old.interface.new_socket(name="Mesh Helper", in_out="INPUT", socket_type="NodeSocketObject")
+    try:
+        mask.update_source(path)
+        assert node.node_tree != old
+        assert node.inputs["Mesh Slot"].default_value > 0
+        assert sink.inputs[0].links[0].from_node == node
+        assert ds.holder.object.data.polygons
+    finally:
+        if not old.users:
+            bpy.data.node_groups.remove(old)

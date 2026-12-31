@@ -541,7 +541,8 @@ def test_scale_menu_and_live_mode_switch():
         session = _streams[-1]
         stream, = session.channels
         volume, surface = [node.inputs["Scale Mode"] for node in stream.nodes]
-        assert not volume.hide and not surface.hide
+        # Custom import nodes expose the resolution menu and hide its backing socket.
+        assert volume.hide and surface.hide
         assert volume.default_value == surface.default_value == "Static Scale"
         assert stream.key[1] == "s1" and stream.shape == (3, 3, 3)
         surface.default_value = "Multiscale"

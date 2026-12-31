@@ -75,11 +75,11 @@ def _saved_holders(scene):
     """Discover suspended holders without opening any source or changing Blender."""
     from ..objects.holder import Holder
     from ..importing.reload import valid_reload_object
-    from ..dataset import Dataset
+    from ..objects.sources import ram_imports
 
     for holder in scene.objects:
         if Holder.DATASET_INPUT_SCALE in holder and valid_reload_object(holder, scene):
-            if not holder.get(Holder.PACKED) and not any(Dataset._from_scene(scene, holder)._ram_imports()):
+            if not holder.get(Holder.PACKED) and not any(ram_imports(holder)):
                 continue
             current = stream_for_holder(holder)
             if current is None or current.unavailable:

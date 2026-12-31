@@ -158,6 +158,8 @@ def test_mesh_then_grid_same_reader(reader, tmp_path):
     data, plan = sample(tmp_path, local=False)
     reader.start_mesh(object(), plan, frame=0, backend="openvdb", limit=data.nbytes)
     process = reader.process
+    wait(lambda: reader.poll() or reader.mesh.segment)
+    assert reader.buffer.buf[reader.cancel_offset + 1] > 1  # At least one decoded batch.
     mesh = wait(reader.poll)
     assert mesh.oid.max() == 2**24 + 1
     reader.start(object(), [(plan, 0, data.nbytes)])
@@ -243,3 +245,35 @@ def test_literal_worker_arguments(reader, tmp_path, backend, parameters):
     expected = LabelMesher(backend, **parameters).mesh(data)
     for received, original in zip(actual, expected, strict=True):
         np.testing.assert_array_equal(received, original)
+
+
+def test_mesh_timeout_only_when_no_progress(reader, tmp_path, monkeypatch):
+    monkeypatch.setattr(reader, "_send", lambda: None)  # Keep the worker idle for this clock check.
+    _, plan = sample(tmp_path)
+    reader.start_mesh(object(), plan, frame=0, backend="zmesh")
+    # Simulate another completed batch after a long download.
+    reader.buffer.buf[reader.cancel_offset + 1] = 2
+    reader.mesh.deadline = 0
+    reader.poll()
+    assert not reader.timed_out(0)
+    reader.last_batch_at -= 121
+    with pytest.raises(TimeoutError, match="meshing labels"):
+        reader.poll()
+
+
+def test_modal_timeout_checks_latest_batch(reader):
+    from types import SimpleNamespace
+    from microscopynodes.ui.operators import TifLoadOperator
+
+    def poll(context):
+        reader.last_batch_at = time.monotonic()
+        return False
+
+    job = SimpleNamespace(stream=SimpleNamespace(reader=reader), worker=None, poll=poll,
+                          request=SimpleNamespace(scene=bpy.context.scene))
+    operator = SimpleNamespace(job=job, load_deadline=0, _failed=lambda context, error: error)
+    event = SimpleNamespace(type="TIMER")
+    assert TifLoadOperator.modal(operator, bpy.context, event) == {"RUNNING_MODAL"}
+    job.poll = lambda context: False
+    reader.last_batch_at -= 121
+    assert isinstance(TifLoadOperator.modal(operator, bpy.context, event), TimeoutError)

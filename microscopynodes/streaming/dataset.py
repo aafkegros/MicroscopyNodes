@@ -22,7 +22,7 @@ from ..io.cache.artifacts import ChannelImportModel
 from ..io.histogram import HISTOGRAM_SAMPLE_SIZE, NR_HIST_BINS, normalize_volume, volume_metadata
 from ..ui.preferences import addon_preferences
 from ..io.mesh_safety import MeshCancelled
-from . import handlers, label_meshes
+from . import handlers
 from .packing import pack_samples
 from .grid_requests import StreamRequest, collect
 from .viewport import scene_view
@@ -74,7 +74,9 @@ class ChannelStream:
         self.view = None
         self.visible = True
         self.pending = None
-        self.vertex_offset = 0
+        self.vertex_offset = self.mesh_slot = 0
+        self.step = (1.,)*3
+        self.origin = (0.,)*3
         self.values = None
         self.nodes = []
         self.requests = []
@@ -146,10 +148,6 @@ class ChannelStream:
             self.mode = requests[0].mode
         if attached:
             nodes = [r.node for r in requests]
-            if self.product == "label_mesh":
-                # Prefer the resident consumer when two views converge.
-                resident = {r.instance for r in self.requests}
-                nodes.sort(key=lambda node: node.as_pointer() not in resident)
             if nodes != self.nodes:
                 self.inputs_dirty = True
             self.nodes = nodes
@@ -189,7 +187,7 @@ class ChannelStream:
                 self.error = ("Label mesh too complex. Choose a coarser scale or narrow the view."
                               if self.rejected else str(exc))
                 if mesh:
-                    # No clear on overflow. Keep the last complete helper visible.
+                    # No clear on overflow. Keep the last complete mesh visible.
                     self.pending = None
                     self.last_view = state
                     return
@@ -237,11 +235,14 @@ class ChannelStream:
             self.next_label = f"t={key[0]} · {self.next_label}"
 
     def apply_inputs(self, nodes=None):
-        if self.product != "grid":
-            return
         if nodes is None:
             self.inputs_dirty = False
         for node in self.nodes if nodes is None else nodes:
+            if self.product == "label_mesh":
+                node.inputs["Mesh Slot"].default_value = self.mesh_slot
+                node.inputs["Grid Origin"].default_value = self.origin
+                node.inputs["Voxel Size"].default_value = self.step
+                continue
             if self.metadata_dirty:
                 apply_volume_metadata(node, self.channel.products["grid"].metadata)
             node.inputs["Vertex Offset"].default_value = self.vertex_offset
@@ -274,6 +275,8 @@ def recover_channels(nodes, previous, *, retry=False):
             continue
         path = node.label or node.name
         try:
+            if product == "label_mesh" and "Mesh Slot" not in node.inputs:
+                raise ValueError("Reload the labelmask data to use holder storage.")
             settings = applied_settings(node)
             path = settings.path
             if path.startswith("array://"):
@@ -352,7 +355,7 @@ class StreamingDataset:
         else:
             handlers.pool.close()
 
-    def attach(self, dataset, *, resume=False, helpers=None):
+    def attach(self, dataset, *, resume=False):
         self._staging_holder = None
         self._pending_imports.clear()
         self._recipes = ()
@@ -363,7 +366,6 @@ class StreamingDataset:
         # Reopening starts from the saved sockets. Write offsets only after
         # the first complete frame has replaced the saved samples.
         if not resume:
-            label_meshes.bind_helpers(self.channels, helpers or {})
             for channel in self.channels:
                 channel.apply_inputs()
         handlers.register(self)
@@ -400,8 +402,6 @@ class StreamingDataset:
             if len(groups) < len(siblings):
                 self.repack = True
             deliveries.extend(groups)
-        if self.holder_uid is not None and any(c.product == "label_mesh" and c not in deliveries for c in self.channels):
-            label_meshes.release_unused()
         self.channels = deliveries
 
     def _deliveries(self, siblings, requests):
@@ -490,18 +490,10 @@ class StreamingDataset:
                 yield node
 
     def store_volume_data(self):
-        grids = [c for c in self.channels if c.product == "grid"]
-        if not grids:
-            if self.repack and self.holder.get(Holder.PACKED):
-                from ..dataset import Dataset
-                from .packing import compact_saved
-                compact_saved(Dataset._from_scene(self.scene, self.holder))
-            self.repack = False
+        if not self.repack and not any(c.values is not None for c in self.channels):
             return
-        if not self.repack and not any(c.values is not None for c in grids):
-            return
-        offline = (n for n in self.offline_nodes() if "Grid" in n.outputs) if self.unavailable else ()
-        pack_samples(self.holder, grids, offline)
+        offline = self.offline_nodes() if self.unavailable else ()
+        pack_samples(self.holder, self.channels, offline)
         self.repack = False
         if REQUESTED_FRAME in self.holder:
             _, frame = holder_frame_socket(self.holder)
@@ -509,8 +501,9 @@ class StreamingDataset:
                 frame.value = self.frame_offset
         for channel in self.channels:
             channel.apply_inputs()
-        for channel in grids:
-            if channel.values is not None:
+            if channel.product == "label_mesh":
+                channel.values = None
+            elif channel.values is not None:
                 if channel.key:  # A cleared grid can still have a budget error.
                     channel.error = None
                 channel.scale_label = channel.next_label
@@ -633,7 +626,7 @@ class StreamingDataset:
         return defer or self.pump(interactive=interactive, render_graph=render_graph, projection=projection)
 
     def receive_mesh(self, job, result):
-        """Stage detached arrays for current consumers. Never write into the grid holder."""
+        """Stage detached arrays for the next holder update."""
         for channel, pending in job.consumers:
             if channel not in self.channels or channel.pending is not pending:
                 continue
@@ -670,6 +663,7 @@ class StreamingDataset:
                     channel.set_selection((), None)
                     channel.scale_label = channel.next_label
                     channel.pending = channel.values = None
+                    self.repack = True
                     channel.inputs_dirty = True
                     if self.holder_uid is None:
                         channel.channel.products["label_mesh"] = ram_import(channel.channel.data, channel.mode, {"max": 1})
@@ -692,14 +686,6 @@ class StreamingDataset:
             if not self._pump_meshes(interactive, render_graph, projection):
                 return False
         if self.holder_uid is not None:
-            if any(c.product == "label_mesh" and (c.values is not None or c.inputs_dirty) for c in self.channels):
-                with label_meshes.stage_helpers(self.scene, self.channels) as helpers:
-                    if not self._current(render_graph, projection):
-                        for channel in self.channels:
-                            if channel.product == "label_mesh" and channel.values is not None:
-                                channel.key = channel.last_view = channel.values = None
-                        return False
-                    label_meshes.bind_helpers(self.channels, helpers)
             self.store_volume_data()
             for channel in self.channels:
                 # A new consumer can join a resident range without another read.

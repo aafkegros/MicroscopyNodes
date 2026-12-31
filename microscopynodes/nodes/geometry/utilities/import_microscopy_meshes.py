@@ -15,6 +15,7 @@ from nodebpy.types import (
 
 from .. import affine
 from ._import_access import _ImportAccess
+from .packed_volume import packed_geometry
 from .holder_bundle_inputs import HolderBundleInputs
 
 
@@ -24,12 +25,17 @@ class ImportMicroscopyMeshes(CustomGeometryGroup, _ImportAccess):
     _name = "Import Labelmask"
 
     def _group_name(self) -> str:
-        return affine.group_name(self._name)
+        import bpy
+        name = affine.group_name(self._name)
+        existing = bpy.data.node_groups.get(name)
+        if existing and "Mesh Slot" not in existing.interface.items_tree:
+            return name + " (Packed)"
+        return name
 
     class _Inputs(SocketAccessor):
         source: MenuSocket
         scale_mode: MenuSocket
-        mesh_helper: ObjectSocket
+        mesh_slot: IntegerSocket
         grid_origin: VectorSocket
         voxel_size: VectorSocket
         mesher: StringSocket
@@ -149,12 +155,13 @@ class ImportMicroscopyMeshes(CustomGeometryGroup, _ImportAccess):
         g.MenuSwitch.boolean(menu=mode, items={"Static Scale": False, "Multiscale": True})
         in_ram = g.MenuSwitch.boolean(menu=source, items={"Files": False, "In RAM": True}).o.output
         tree.inputs.string("Mesher", default_value="zmesh")
-        helper = tree.inputs.object("Mesh Helper")
+        slot = tree.inputs.integer("Mesh Slot", 0, min_value=0)
         origin = tree.inputs.vector("Grid Origin", (0., 0., 0.))
         step = tree.inputs.vector("Voxel Size", (1., 1., 1.))
-        local = g.ObjectInfo(object=helper, transform_space="ORIGINAL").o.geometry
+        selection = g.Compare.integer.equal(g.NamedAttribute.integer(name="_MiN_label_slot").o.attribute, slot)
+        local = g.SeparateGeometry.face(geometry=packed_geometry(holder), selection=selection.o.result).o.selection
         calibrated = g.TransformGeometry(geometry=local, translation=origin, scale=step).o.geometry
-        split = g.SplitToInstances.point(
+        split = g.SplitToInstances.face(
             geometry=calibrated, group_id=g.NamedAttribute.integer(name="oid").o.attribute,
         )
         instances = g.StoreNamedAttribute.instance.integer(

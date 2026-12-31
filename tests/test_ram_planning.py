@@ -109,3 +109,23 @@ def test_half_gib_budget_fits_two_512_cubed_uint16_channels():
     data = da.zeros((1, 512, 512, 512), chunks=(1, 128, 128, 128), dtype="u2")
     level = Level("fine", data, (1,)*3, (0,)*3, 128**3 * 2)
     assert plan_dynamic([level], None, (512 << 20) // 2).level is level
+
+
+def test_oblique_block_culling_matches_individual_planes():
+    from itertools import product
+    from microscopynodes.streaming.multiscale import Frustum
+
+    level = Level("ragged", da.zeros((1, 123, 81, 41), chunks=(1, 17, 15, 1), dtype="u2"),
+                  (1.,)*3, (0.,)*3, 510)
+    clip = np.array([[.02, 0, .015, -1.6], [0, .025, 0, -1.2],
+                     [-.015, 0, .02, .25], [0, 0, 0, 1]])
+    view = Frustum([clip, np.diag([.01, .02, .04, 1.])])
+    expected = []
+    for block in product(*(range(len(e)-1) for e in level.edges)):
+        lo, hi = (np.array([edge[i+d] for edge, i in zip(level.edges, block)]) for d in (0, 1))
+        if view.classify(lo, hi) >= 0:
+            expected.append(block)
+    plan = plan_view([level], view, 1 << 20)
+    assert plan.blocks == tuple(expected)
+    assert plan.lo == tuple(e[min(axis)] for e, axis in zip(level.edges, zip(*expected)))
+    assert plan.hi == tuple(e[max(axis)+1] for e, axis in zip(level.edges, zip(*expected)))

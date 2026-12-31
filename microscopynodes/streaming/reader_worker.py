@@ -58,7 +58,7 @@ def _block_keys(source, path, axes, array, registration):
 
 
 def extract_labels(plan, frame, cache, cache_limit, *, backend, detail=0, parameters=None, safety=None,
-                   cancelled=None, samples=None, stats=None):
+                   cancelled=None, samples=None, stats=None, workers=1, progress=None):
     """Run one admitted job in the reader, before offering a variable-sized result."""
     if __package__:
         from ..io.mesher import LabelMesher
@@ -71,7 +71,8 @@ def extract_labels(plan, frame, cache, cache_limit, *, backend, detail=0, parame
     if cancelled and cancelled():
         raise MeshCancelled()
     if samples is None:
-        samples = plan.read(frame, cache, cache_limit, labels=True, cancelled=cancelled)
+        samples = plan.read(frame, cache, cache_limit, labels=True, cancelled=cancelled,
+                            workers=workers, progress=progress)
         if samples is None:
             raise MeshCancelled()
 
@@ -138,7 +139,7 @@ def main():
             raise ValueError("Source chunk layout changed. Reload the dataset.")
         return Plan(level, job["lo"], job["hi"], tuple(map(tuple, job["blocks"])), job["batch_size"])
 
-    def mesh_transfer(batch, buffer):
+    def mesh_transfer(batch, buffer, progress):
         request = batch["mesh"]
         job = batch["jobs"][0]
         limit = cache_limit or job["limit"]
@@ -168,7 +169,8 @@ def main():
         stats = {}
         mesh = extract_labels(plan, job["frame"], cache, limit, backend=batch["backend"],
                               detail=batch["detail"], parameters=batch.get("parameters"), safety=safety,
-                              cancelled=cancelled, samples=samples, stats=stats)
+                              cancelled=cancelled, samples=samples, stats=stats,
+                              workers=worker_limit([job]), progress=progress)
         del samples
         layout = MeshLayout(len(mesh.vertices), len(mesh.triangles), len(mesh.quads),
                             int(mesh.oid.max(initial=0)))
@@ -198,7 +200,7 @@ def main():
                 segment.close()
         return "done"
 
-    def transfer(batch, buffer):
+    def transfer(batch, buffer, progress):
         def cancelled():
             return buffer.buf[batch["cancel_offset"]] != 0
 
@@ -228,7 +230,7 @@ def main():
             offset += values.nbytes
 
         workers = worker_limit(jobs)
-        read_plans(reads, workers=workers, cancelled=cancelled, ready_at=batch["ready_at"])
+        read_plans(reads, workers=workers, cancelled=cancelled, ready_at=batch["ready_at"], progress=progress)
 
     for line in sys.stdin.buffer:
         batch = {}
@@ -238,16 +240,23 @@ def main():
                 configure(batch["limits"])
                 continue
             buffer = SharedMemory(name=batch["buffer"], track=False)
+
+            def progress():
+                # Advance the started byte without clearing it. Cancellation uses
+                # zero to distinguish a cold interpreter from a running request.
+                index = batch["cancel_offset"] + 1
+                buffer.buf[index] = buffer.buf[index] % 255 + 1
+
             try:
                 if "mesh" in batch:
                     try:
-                        state = mesh_transfer(batch, buffer)
+                        state = mesh_transfer(batch, buffer, progress)
                     except MeshCancelled:
                         state = "cancelled"
                     except MeshComplexityExceeded:
                         state = "complexity"
                 else:
-                    transfer(batch, buffer)
+                    transfer(batch, buffer, progress)
             finally:
                 buffer.close()
             if "mesh" in batch:

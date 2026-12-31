@@ -40,24 +40,30 @@ class Holder(MiNObject):
         self.object["_MiN_cache_path"] = str(path or "")
 
     @staticmethod
-    def pack_volume_data(holder, ranges: list[np.ndarray]) -> list[int]:
-        """Write flat X-fastest voxel ranges and return their aligned vertex offsets."""
-        mesh = holder.data
+    def packed_positions(ranges, extra_vertices=0):
+        """Keep grid samples first and aligned, followed by any label vertices."""
         offsets = []
         count = 0
         for values in ranges:
             offsets.append(count)
             count += (values.size + 2) // 3
+        packed = np.zeros((count + extra_vertices, 3), dtype="f4")
+        for offset, values in zip(offsets, ranges):
+            start = offset * 3
+            packed.reshape(-1)[start:start + values.size] = values
+        return packed, offsets
+
+    @staticmethod
+    def pack_volume_data(holder, ranges: list[np.ndarray]) -> list[int]:
+        """Update grid-only holders in place."""
+        mesh = holder.data
+        packed, offsets = Holder.packed_positions(ranges)
+        count = len(packed)
         if count != len(mesh.vertices):
             if mesh.edges or mesh.polygons or mesh.shape_keys or any(
                     not attr.name.startswith(".") and attr.name not in {"position", "sharp_face"}
                     for attr in mesh.attributes):
                 raise ValueError("Cannot resize a stream holder with custom geometry or attributes")
-
-        packed = np.zeros((count, 3), dtype="f4")
-        for offset, values in zip(offsets, ranges):
-            start = offset * 3
-            packed.reshape(-1)[start:start + values.size] = values
 
         if count < len(mesh.vertices):
             mesh.clear_geometry()
@@ -74,9 +80,13 @@ class Holder(MiNObject):
             return
         mesh = self.object.data
         transform = self.SCENE_IMPORT_TRANSFORM_ATTRIBUTE
-        if (mesh.users > 1 or mesh.edges or mesh.polygons or mesh.shape_keys or
+        labels = not enabled and "_MiN_label_slot" in mesh.attributes
+        allowed = {"position", "sharp_face", transform}
+        if labels:
+            allowed.update({"oid", "_MiN_label_slot"})
+        if (mesh.users > 1 or ((mesh.edges or mesh.polygons) and not labels) or mesh.shape_keys or
                 (enabled and len(mesh.vertices) != 1) or any(
-                    not attr.name.startswith(".") and attr.name not in {"position", "sharp_face", transform}
+                    not attr.name.startswith(".") and attr.name not in allowed
                     for attr in mesh.attributes)):
             raise ValueError("Cannot switch storage on a shared or customized holder mesh")
 

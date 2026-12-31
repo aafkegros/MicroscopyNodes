@@ -50,6 +50,20 @@ def is_stream_input(node, holder) -> TypeGuard[ImportGroup]:
     return not owner.is_linked and owner.default_value == holder
 
 
+def ram_imports(holder: bpy.types.Object) -> Iterator[ImportGroup]:
+    """Inspect saved bindings without constructing databpy wrappers during UI draw."""
+    from ..blender.modifiers import get_min_gn
+    from ..nodes.geometry.utilities._import_access import is_ram
+    from .multichannel import local_name
+
+    for child in holder.children:
+        if local_name(child) is None:
+            continue
+        for node in get_min_gn(child).node_group.nodes:
+            if is_managed_import(node) and is_stream_input(node, holder) and is_ram(node):
+                yield node
+
+
 def _validate_import(node, *, mesh=False):
     """Check the live interface before adopting it, including renamed groups."""
     if not is_import_group(node):

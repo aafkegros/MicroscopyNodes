@@ -422,9 +422,7 @@ def apply_import(job: ImportJob, *, context=None, dataset=None) -> Dataset | Non
     with _preserve_selection(context):
         if dataset is None:
             dataset = Dataset._from_scene(request.scene)
-        from ..streaming.label_meshes import stage_helpers
-        with stage_helpers(request.scene, job.stream.channels if job.stream else ()) as helpers:
-            dataset._apply_batch(request, job.stream, helpers=helpers)
+        dataset._apply_batch(request, job.stream)
         # Blender now owns the attached stream and any newly bound VDB paths.
         job.stream = None
         job.reload_cache = None

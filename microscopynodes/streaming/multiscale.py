@@ -25,6 +25,19 @@ class Frustum:
         w, xyz = m[:, 3:4], m[:, :3]
         self.planes = np.concatenate((w + xyz, w - xyz), axis=1).reshape(-1, 4)
 
+    def visible_blocks(self, edges, first, stop):
+        """Test the furthest block corner against each plane in a bounded tile."""
+        visible = np.ones(stop - first, dtype=bool)
+        for plane in self.planes:
+            terms = []
+            for normal, edge, i, j in zip(plane, edges, first, stop):
+                # Same half-voxel bounds as classify(), including ragged edge blocks.
+                coords = edge[i+1:j+1] if normal >= 0 else edge[i:j]
+                terms.append(normal * (coords - .5))
+            x, y, z = terms
+            visible &= (x[:, None, None] + y[None, :, None] + z + plane[3]) >= -1e-6
+        return visible
+
     def classify(self, lower, upper):
         """Return -1 outside, 0 intersecting, or 1 fully inside the frustum."""
         normals = self.planes[:, :3]
@@ -180,11 +193,12 @@ class Plan:
     blocks: tuple
     batch_size: int = 32
 
-    def read(self, frame, cache, cache_bytes, *, labels=False, cancelled=None):
+    def read(self, frame, cache, cache_bytes, *, labels=False, cancelled=None, workers=1, progress=None):
         """Assemble XYZ samples, preserving categorical IDs before label meshing."""
         values = np.zeros(tuple(b-a for a, b in zip(self.lo, self.hi)),
                           dtype=self.level.array.dtype if labels else "f4", order="F")
-        if not read_plans([(self, frame, cache, cache_bytes, values)], cancelled=cancelled):
+        if not read_plans([(self, frame, cache, cache_bytes, values)], workers=workers,
+                          cancelled=cancelled, progress=progress):
             return None
         return values
 
@@ -202,7 +216,7 @@ def _scatter(raw, targets):
         plan.copy_block(values, index, block.transpose(plan.level.spatial_order))
 
 
-def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
+def read_plans(reads, *, workers=1, cancelled=None, ready_at=0., progress=None):
     """Read each backing block once and distribute slices to independent XYZ outputs."""
     pending: deque = deque()
     misses: dict[tuple, list] = {}
@@ -260,6 +274,8 @@ def read_plans(reads, *, workers=1, cancelled=None, ready_at=0.):
             if raw.nbytes <= limit:
                 cache.store(key, raw if raw.flags.owndata else raw.copy(), limit)
         del results
+        if progress:
+            progress()
     return True
 
 
@@ -282,20 +298,33 @@ def _candidate(level, view, budget, *, rejected=()):
         if visibility < 0:
             continue
         axis = int(np.argmax(stop-first))
-        if visibility == 0 and stop[axis]-first[axis] > 1:
+        if visibility == 0 and prod(map(int, stop-first)) > 65536:
             left, right = stop.copy(), first.copy()
             left[axis] = right[axis] = (first[axis]+stop[axis])//2
             pending.extend(((first, left), (right, stop)))
             continue
+        if visibility == 0:
+            mask = local.visible_blocks(level.edges, first, stop)
+            if not mask.any():
+                continue
+            for i, edge in enumerate(level.edges):
+                occupied = mask.any(axis=tuple(j for j in range(3) if j != i))
+                indices = np.flatnonzero(occupied) + first[i]
+                a[i], b[i] = edge[indices[0]], edge[indices[-1]+1]
         lower, upper = np.minimum(lower, a), np.maximum(upper, b)
         # Charge the dense sampled XYZ crop at the native dtype. Storage chunks
         # can span other frames/channels and are decoded separately.
         if prod(map(int, upper - lower)) * level.array.dtype.itemsize > budget:
             raise ViewBudgetExceeded(level.name)
-        # Entirely visible ranges need no more per-block plane tests.
-        blocks.extend(product(*(range(i, j) for i, j in zip(first, stop))))
+        if visibility == 0:
+            blocks.extend(zip(*[(axis + i).tolist() for axis, i in zip(mask.nonzero(), first)]))
+        else:
+            blocks.extend(product(*(range(i, j) for i, j in zip(first, stop))))
     if not blocks:
         return None
+    # A different subdivision of the same view must not trigger a new read.
+    if local and prod(len(e)-1 for e in level.edges) > 65536:
+        blocks.sort()
     # Limit concurrent decoding independently. Even a single oversized source
     # chunk can supply a small crop or many strided views.
     batch_size = max(1, min(32, min(budget, 64 << 20) // max(level.block_bytes, 1)))
