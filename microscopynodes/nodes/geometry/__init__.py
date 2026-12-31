@@ -1,6 +1,6 @@
 """Process grids, meshes and annotations in the active Geometry Nodes tree.
 
-Use `obj.import_grid()` or `obj.import_mesh()` to bind a source during an
+Use `obj.import_grid()` or `obj.import_labelmask()` to bind a source during an
 object edit. Pass output sockets to groups such as `MaskGrid` and
 `ProjectGridToMesh`. Connect the result with `obj.add_channel()`.
 """

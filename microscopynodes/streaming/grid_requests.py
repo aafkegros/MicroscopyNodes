@@ -9,7 +9,7 @@ from ..objects.channels import inclusion_control
 from ..blender.modifiers import get_min_gn
 from .multiscale import Frustum
 from ..nodes.geometry import affine as calibration
-from ..nodes.geometry.utilities._import_access import is_ram, scale_mode
+from ..nodes.geometry.utilities._import_access import applied_mesher, is_ram, scale_mode
 from ..objects.sources import binding_id, is_stream_input
 
 
@@ -24,7 +24,7 @@ class StreamRequest:
     view: Frustum | None
     visible: bool
     instance: int | str | None
-    mesh: tuple[str, int] | None = None
+    mesh: tuple[str, tuple[tuple[str, int | float], ...]] | None = None
 
     @property
     def sampling(self):
@@ -125,12 +125,9 @@ def collect(channels, *, holder, deps, render, placement, clips, offset, origin,
         instance = node.as_pointer() if node is not None else recipe
         mesh = None
         if channel.product == "label_mesh":
-            backend, detail = channel.channel.mesher, channel.channel.mesh_resolution
-            if current is not None and node not in pending:
-                if "Mesher" in current.inputs:
-                    backend = current.inputs["Mesher"].default_value
-                detail = current.inputs["resolution"].default_value
-            mesh = backend, detail
+            mesher = (applied_mesher(current) if current is not None and node not in pending
+                      else channel.channel.label_mesher())
+            mesh = mesher.backend, tuple(mesher.parameters.items())
         requests.setdefault(channel.delivery, []).append(
             StreamRequest(node, recipe, frame, mode, affine, view, visible, instance, mesh))
 

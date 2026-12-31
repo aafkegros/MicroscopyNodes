@@ -139,7 +139,7 @@ class ReaderProcess:
         size = sum(prod(shape) for shape in self.shapes) * np.dtype("f4").itemsize
         self._submit(owner, size, dict(dataset=dataset, jobs=jobs, ready_at=ready_at))
 
-    def start_mesh(self, owner, plan, *, frame, backend, detail=0, dataset=0, limit=0,
+    def start_mesh(self, owner, plan, *, frame, backend, detail=0, parameters=None, dataset=0, limit=0,
                    current=None, payload_limit=MeshSafety().payload):
         """Submit one label crop. Allocate the output only after a validated offer."""
         from .multiscale import BlockCache
@@ -154,7 +154,7 @@ class ReaderProcess:
             values = plan.read(frame, BlockCache(), 0, labels=True).ravel(order="F")
         payload_limit = min(payload_limit, MeshSafety().payload)
         transfer = _MeshTransfer(next(self._ids), backend, payload_limit, time.monotonic() + 120, current)
-        batch = dict(mesh=transfer.request, jobs=[job], backend=backend, detail=detail,
+        batch = dict(mesh=transfer.request, jobs=[job], backend=backend, detail=detail, parameters=parameters,
                      dtype=dtype.str, local=local, payload=payload_limit)
         self._submit(owner, values.nbytes if local else 0, batch, values)
         self.mesh = transfer
@@ -179,6 +179,11 @@ class ReaderProcess:
             except (KeyError, TypeError) as error:
                 raise ValueError("Malformed mesh counts") from error
             layout.validate(transfer.limit)
+            if isinstance(self.active, MeshJob):
+                count = message.get("label_count")
+                if type(count) is not int or not 0 <= count <= layout.vertices:
+                    raise ValueError("Invalid label count")
+                self.active.label_count = count
             transfer.layout = layout
             if self.active is None or (transfer.current and not transfer.current()):
                 grant = dict(mesh=transfer.request, discard=True)
@@ -395,11 +400,12 @@ def _same_view(left, right):
                     for k in ("source", "path", "axes", "channel", "stride")))
 
 
-@dataclass(frozen=True)
+@dataclass(eq=False)
 class MeshJob:
     """One extraction, shared only by equivalent consumers of the same holder."""
     client: object
     consumers: tuple
+    label_count: int = 0
 
     @property
     def current(self):
@@ -408,8 +414,8 @@ class MeshJob:
 
     def arguments(self):
         _, (key, _, _) = self.consumers[0]
-        backend, detail = key[-1]
-        return dict(frame=key[0], backend=backend, detail=detail)
+        backend, parameters = key[-1]
+        return dict(frame=key[0], backend=backend, parameters=dict(parameters))
 
 
 class ReaderPool:

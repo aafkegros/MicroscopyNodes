@@ -85,7 +85,7 @@ def _replacement_request(ds, node, source, settings: ImportSettings, *, reload=F
         raise ValueError("Choose a cache_option with update_storage() before replacing this source")
     item = SourceImport.plan(
         source, slot=slot, name=name, grid="Grid" in node.outputs,
-        mesh_resolution=settings.mesh_resolution, mesher=settings.mesher,
+        mesh_resolution=settings.mesh_resolution, mesher=settings.mesher, **settings.mesh_parameters,
         cache_option=location,
         cache_root=settings.cache_path or "",
         force_remaking_files=reload,

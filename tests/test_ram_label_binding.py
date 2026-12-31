@@ -261,3 +261,110 @@ def test_recipe_shares_opening_and_preserves_shader(sources, tmp_path):
     ds.update(model, update_settings=False)
     assert entry.shader.color_lut.color_ramp.elements[0].color[0] == pytest.approx(.42)
     assert mask.applied_settings.mesher == "zmesh"
+
+
+def test_literal_parameters_and_cache_keys(sources, tmp_path):
+    ds = micn.Dataset()
+    path = labels(tmp_path)
+    with ds.multichannel("Labels") as obj:
+        live = obj.import_labelmask(path, mesher="openvdb", adaptivity=.125)
+        cached = obj.import_labelmask(path, mesher="zmesh", reduction_factor=3, max_error=.5,
+                                      cache_option="PATH", cache_path=tmp_path)
+    assert live.resolution == "dynamic" and live.applied_settings.mesh_parameters == {"adaptivity": .125}
+    channel, = handlers.stream_for_holder(ds.holder.object).channels
+    assert "2 labels" in channel.scale_label
+    assert channel.key[-1] == ("openvdb", (("adaptivity", .125),))
+    assert cached.applied_settings.mesh_parameters == {"reduction_factor": 3, "max_error": .5}
+    assert len(list(tmp_path.rglob("*.obj"))) == 1
+    cached.node.adaptivity = .75
+    assert cached.requested_settings == cached.applied_settings
+    cached.node.max_error = 1.
+    cached.apply_settings()
+    assert len(list(tmp_path.rglob("*.obj"))) == 2
+    cached.node.max_error = .5
+    cached.apply_settings()
+    assert len(list(tmp_path.rglob("*.obj"))) == 2
+    cached.update_storage(cache_option="IN_RAM", resolution="dynamic")
+    assert cached.applied_settings.mesher == "zmesh"
+    assert cached.applied_settings.max_error == .5
+    assert live.applied_settings.adaptivity == .125
+
+
+def test_label_array_parameters(sources):
+    labels = np.zeros((2, 8, 8, 8), dtype="u2")
+    labels[:, 2:6, 2:6, 2:6] = 9
+    ds = micn.add_labels(labels, channel_axis=0, cache_option="IN_RAM", resolution=0,
+                         mesher=["openvdb", "zmesh"], adaptivity=[.25, None],
+                         reduction_factor=[None, 2], max_error=[None, .5])
+    first, second = ds.labelmask.sources.values()
+    assert first.applied_settings.mesh_parameters == {"adaptivity": .25}
+    assert second.applied_settings.mesh_parameters == {"reduction_factor": 2, "max_error": .5}
+    assert first.resolution == second.resolution == 0
+    with pytest.raises(ValueError, match="one value per channel"):
+        micn.DatasetModel.from_labels(labels, channel_axis=0, mesher=["zmesh"])
+    with pytest.raises(ValueError, match="adaptivity"):
+        micn.DatasetModel.from_labels(labels, channel_axis=0, adaptivity=1.1)
+
+
+def test_duplicate_controls_survive_reopen(sources, tmp_path):
+    from microscopynodes.blender.modifiers import get_min_gn
+
+    ds = micn.Dataset()
+    with ds.multichannel("First") as first:
+        original = first.import_labelmask(labels(tmp_path), name="Mask", mesher="openvdb", adaptivity=.125)
+    with ds.multichannel("Second") as second:
+        pass
+    get_min_gn(second.object).node_group = first.node_tree.copy()
+    duplicate = second.sources["Mask"]
+    helper = original.node.inputs["Mesh Helper"].default_value
+    assert duplicate.node.inputs["Mesh Helper"].default_value == helper
+    duplicate.node.mesher = "zmesh"
+    duplicate.node.reduction_factor = 4
+    duplicate.node.max_error = .75
+    duplicate.apply_settings()
+    assert original.node.inputs["Mesh Helper"].default_value == helper
+    assert duplicate.node.inputs["Mesh Helper"].default_value != helper
+    holder = ds.holder.object.name
+    blend = str(tmp_path / "duplicate.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=blend)
+    bpy.ops.wm.open_mainfile(filepath=blend)
+    ds = micn.Dataset.from_holder(bpy.data.objects[holder])
+    original = ds.objects["First"].sources["Mask"]
+    duplicate = ds.objects["Second"].sources["Mask"]
+    assert original.applied_settings.mesh_parameters == {"adaptivity": .125}
+    assert duplicate.applied_settings.mesh_parameters == {"reduction_factor": 4, "max_error": .75}
+    assert not handlers.restart_reader()
+    for raw in (original, duplicate):
+        assert raw.requested_settings == raw.applied_settings
+        assert raw.node.inputs["Mesh Helper"].default_value.data.polygons
+
+
+def test_label_render_waits_for_current_frame(sources, tmp_path):
+    scene = bpy.context.scene
+    scene.frame_set(0)
+    data = np.zeros((2, 8, 8, 8), "u2")
+    data[0, 2:6, 2:6, 2:6] = 4
+    data[1, 3:6, 3:6, 3:6] = 42
+    ds = micn.add_labels(data, axes_order="tzyx", cache_option="IN_RAM")
+    source, = ds.labelmask.sources.values()
+    channel, = handlers.stream_for_holder(ds.holder.object).channels
+    camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    scene.frame_start, scene.frame_end = 0, 1
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 1
+    scene.render.resolution_x = scene.render.resolution_y = 16
+    scene.render.filepath = str(tmp_path / "render-")
+    rendered = []
+
+    def capture(scene, *_):
+        helper = source.node.inputs["Mesh Helper"].default_value
+        rendered.append((scene.frame_current, helper.data.attributes["oid"].data[0].value, channel.pending))
+
+    bpy.app.handlers.render_post.append(capture)
+    try:
+        bpy.ops.render.render(animation=True)
+    finally:
+        bpy.app.handlers.render_post.remove(capture)
+    assert rendered == [(0, 4, None), (1, 42, None)]

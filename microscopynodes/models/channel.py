@@ -1,5 +1,5 @@
 """Visualization defaults and their association with a source."""
-from typing import List
+from typing import List, Literal
 
 from cmap import Colormap
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -22,6 +22,10 @@ class ChannelVizModel(BaseModel):
                     "and preserves the Blender modifier value on updates.",
     )
     labelmask: bool = Field(default=False, description="Import integer labels as meshes.")
+    mesher: Literal["openvdb", "zmesh"] | None = Field(default=None, description="Label mesher. None uses the storage default.")
+    adaptivity: float | None = Field(default=None, ge=0, le=1, description="OpenVDB adaptivity. Zero retains full detail.")
+    reduction_factor: int | None = Field(default=None, strict=True, ge=0, lt=2**31, description="Marching Cubes triangle reduction factor. Zero disables simplification.")
+    max_error: float | None = Field(default=None, ge=0, allow_inf_nan=False, description="Maximum simplification error in sampled voxels.")
     emission: bool = Field(default=True, description="Enable emission on the default shader.")
     cmap: Colormap = Field(description="Color palette for this channel. Defaults to a color based on its position.", default_factory=lambda data: default_colormap(data["ix"]))
     surf_resolution: int = Field(default=0, description="Resolution setting for mesh generation.")

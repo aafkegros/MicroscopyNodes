@@ -12,7 +12,7 @@ from .channel import ChannelModel, ChannelVizModel
 from .names import unique_channel_name
 from .source import SourceModel, spatial_affine
 from .types import (
-    Affine, CacheOption, ColormapLike, Contrast, FileCacheOption, FilePath, Image, PixelSize, Resolution,
+    Affine, CacheOption, ColormapLike, Contrast, FilePath, Image, PixelSize, Resolution,
 )
 
 
@@ -126,7 +126,7 @@ class DatasetModel(_Dataset[ChannelModel]):
         sampling. File caches default to the last available static option.
         Set volume, surface and labelmask independently. Each visualization setting
         accepts a single value or one per channel. `None` keeps the GUI default.
-        `iso_threshold` sets the normalized isovalue for enabled surfaces. Label masks require file storage.
+        `iso_threshold` sets the normalized isovalue for enabled surfaces.
         """
         from ..io.metadata import from_file
         from ..ui.preferences import addon_preferences
@@ -178,7 +178,6 @@ class DatasetModel(_Dataset[ChannelModel]):
         the channel default. Use a tuple for a shared contrast range or a list of
         exactly one range or curve per channel. `iso_threshold` sets the normalized
         isovalue for enabled surfaces.
-        For label masks choose file storage, e.g. `cache_option="TEMPORARY"`.
         """
         from ..io.arrays import array_sources
 
@@ -228,11 +227,18 @@ class DatasetModel(_Dataset[ChannelModel]):
         translate: Sequence[float] | None = None, unit: str | float = "µm",
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
-        cache_option: FileCacheOption = "TEMPORARY", cache_path: FilePath | None = None,
+        mesher: Literal["openvdb", "zmesh"] | Sequence[Literal["openvdb", "zmesh"] | None] | None = None,
+        adaptivity: float | Sequence[float | None] | None = None,
+        reduction_factor: int | Sequence[int | None] | None = None,
+        max_error: float | Sequence[float | None] | None = None,
+        resolution: Literal[0, "dynamic"] | None = None,
+        cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
     ) -> "DatasetModel":
         """Build integer labelmask meshes using temporary files by default."""
-        if cache_option == "IN_RAM":
-            raise ValueError("Label masks require file storage, not IN_RAM")
+        if resolution not in ("dynamic", None) and (type(resolution) is not int or resolution != 0):
+            raise ValueError("An array has only resolution 0")
+        if resolution == "dynamic" and cache_option != "IN_RAM":
+            raise ValueError("Dynamic resolution requires IN_RAM storage")
         if not isinstance(data, (np.ndarray, da.Array)) or data.dtype.kind not in "iub":
             raise TypeError("Labels must be an integer or boolean NumPy or Dask array")
         model = cls.from_image(
@@ -242,6 +248,9 @@ class DatasetModel(_Dataset[ChannelModel]):
         )
         model.cache_option = cache_option
         model.cache_path = str(cache_path or "")
+        model.dynamic_scale = cache_option == "IN_RAM" and resolution != 0
+        apply_visualization_settings(model, mesher=mesher, adaptivity=adaptivity,
+                                     reduction_factor=reduction_factor, max_error=max_error)
         for ch in model.channels:
             ch.viz.volume = False
             ch.viz.surface = False
@@ -293,6 +302,10 @@ def apply_visualization_settings(
     surface: bool | Sequence[bool | None] | None = None,
     iso_threshold: float | Sequence[float | None] | None = None,
     labelmask: bool | Sequence[bool | None] | None = None,
+    mesher: Literal["openvdb", "zmesh"] | Sequence[Literal["openvdb", "zmesh"] | None] | None = None,
+    adaptivity: float | Sequence[float | None] | None = None,
+    reduction_factor: int | Sequence[int | None] | None = None,
+    max_error: float | Sequence[float | None] | None = None,
     emission: bool | Sequence[bool | None] | None = None,
     colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
     contrast_limits: tuple[float, float] | Sequence[Contrast | None] | None = None,
@@ -300,6 +313,7 @@ def apply_visualization_settings(
 ) -> None:
     """Override only explicit values after resolving reader and channel defaults."""
     settings = dict(
+        mesher=mesher, adaptivity=adaptivity, reduction_factor=reduction_factor, max_error=max_error,
         volume=volume, surface=surface, iso_threshold=iso_threshold, labelmask=labelmask,
         emission=emission, colormap=colormap, contrast_limits=contrast_limits, opacity=opacity,
     )

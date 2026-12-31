@@ -94,8 +94,8 @@ def build_request(
         ds = Dataset.from_holder(holder)
         used, recipe_slots, independent = reload.reload_layout(ds)
         if update_data:
-            meshers = {graph_key(node): applied_settings(node).mesher for node in reload.dataset_imports(ds)
-                       if "Mesher" in node.inputs}
+            meshers = {graph_key(node): applied_settings(node) for node in reload.dataset_imports(ds)
+                       if "Geometry" in node.outputs and is_bound(node)}
         if independent and update_data:
             check_units(ds, config.channels[0].source)
     imports = []
@@ -108,11 +108,22 @@ def build_request(
             existing.remove(slot)
         else:
             slot = allocate_slot(source, used)
+        mesh_options = {}
+        if ch.viz.labelmask:
+            viz = ch.viz
+            previous = meshers.get(f"ch_id{slot}")
+            if previous and not viz.surf_resolution and all(
+                    value is None for value in (viz.mesher, viz.adaptivity, viz.reduction_factor, viz.max_error)):
+                mesh_options = dict(mesher=previous.mesher, mesh_resolution=previous.mesh_resolution,
+                                    **previous.mesh_parameters)
+            else:
+                mesh_options = dict(mesher=viz.mesher, mesh_resolution=viz.surf_resolution,
+                                    adaptivity=viz.adaptivity, reduction_factor=viz.reduction_factor,
+                                    max_error=viz.max_error)
         imports.append(SourceImport.plan(
             source, slot=slot, name=name, cache_option=config.cache_option, cache_root=config.cache_path,
             grid=ch.viz.volume or ch.viz.surface,
-            mesh_resolution=ch.viz.surf_resolution if ch.viz.labelmask else None,
-            mesher=meshers.get(f"ch_id{slot}") if ch.viz.labelmask else None,
+            **mesh_options,
             force_remaking_files=ch.force_remaking_files,
         ))
     batch = ImportBatch(name=config.name, channels=imports, cache_option=config.cache_option,

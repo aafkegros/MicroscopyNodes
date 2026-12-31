@@ -67,7 +67,6 @@ def prep_load(arrtype=None):
     prefs = addon_preferences(bpy.context)
     bpy.context.scene.MiN_import_scale = "AUTO_SCALE"
     bpy.context.scene.MiN_import_loc = "XY_CENTER"
-    prefs.surf_resolution = "0"
     prefs.invert_color = False
     bpy.context.scene.MiN_cache_option = "TEMPORARY"
     bpy.context.scene.MiN_cache_path = str(test_folder)

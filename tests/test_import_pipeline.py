@@ -11,7 +11,7 @@ import tifffile
 from microscopynodes import Dataset
 from microscopynodes.importing import pipeline, reload
 from microscopynodes.streaming import handlers
-from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode
+from microscopynodes.nodes.geometry.import_node import MicroscopyVolumeNode, MicroscopyLabelmaskNode
 from microscopynodes.nodes.geometry.utilities._import_access import applied_settings
 from microscopynodes.ui import operators
 from microscopynodes.ui.preferences import addon_preferences
@@ -56,7 +56,7 @@ def signature(dataset, model):
                     (dataset.labelmask, model.channels[1])]:
         group = obj.node_group
         node = group.nodes["IMPORT_" + ch.identifier]
-        assert isinstance(node, MicroscopyVolumeNode if "Grid" in node.outputs else bpy.types.GeometryNodeGroup)
+        assert isinstance(node, MicroscopyVolumeNode if "Grid" in node.outputs else MicroscopyLabelmaskNode)
         assert node.inputs["Holder"].default_value == holder
         assert all(getattr(item, "default_attribute_name", "") != f"[{ch.identifier}_SWITCH_]"
                    for item in group.interface.items_tree)
@@ -452,3 +452,68 @@ def test_surface_and_volume_request_same_grid(scene):
     assert surface.visualization[0].surface and not volume.visualization[0].surface
     channel.viz.labelmask = True
     assert set(pipeline.build_request(model).model.channels[0].products) == {"grid", "label_mesh"}
+
+
+def test_label_panel_options(scene):
+    from microscopynodes.ui.labelmask import draw_label_settings
+
+    class Panel:
+        def column(self, **kwargs):
+            return self
+
+        def prop(self, owner, prop, **kwargs):
+            drawn.append(prop)
+
+        def label(self, **kwargs):
+            pass
+
+    panel = Panel()
+    drawn = []
+    scene.MiN_channelList[1].labelmask = False
+    draw_label_settings(panel, scene, True)
+    assert not drawn
+    scene.MiN_channelList[0].labelmask = scene.MiN_channelList[1].labelmask = True
+    scene.MiN_label_mesher = "openvdb"
+    draw_label_settings(panel, scene, False)
+    assert not panel.enabled and drawn == ["MiN_label_mesher", "MiN_label_adaptivity"]
+    drawn.clear()
+    scene.MiN_label_mesher = "zmesh"
+    scene.MiN_label_reduction_factor = 0
+    draw_label_settings(panel, scene, True)
+    assert panel.enabled and drawn == ["MiN_label_mesher", "MiN_label_reduction_factor"]
+    drawn.clear()
+    scene.MiN_label_reduction_factor = 4
+    draw_label_settings(panel, scene, True)
+    assert drawn[-1] == "MiN_label_max_error"
+    scene.MiN_label_mesher = "auto"
+    scene.MiN_label_reduction_factor = 0
+
+
+def test_gui_label_parameters_and_reload(scene):
+    scene.MiN_cache_option = "IN_RAM"
+    scene.MiN_label_mesher = "openvdb"
+    scene.MiN_label_adaptivity = .25
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    ds = Dataset.from_holder(scene.MiN_reload)
+    mask, = ds.labelmask.sources.values()
+    assert mask.is_ram and mask.applied_settings.mesh_parameters == {"adaptivity": .25}
+    helper = mask.node.inputs["Mesh Helper"].default_value
+    scene.MiN_update_data = False
+    scene.MiN_label_mesher = "zmesh"
+    scene.MiN_label_reduction_factor = 4
+    scene.MiN_label_max_error = 1.5
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    assert mask.node.inputs["Mesh Helper"].default_value == helper
+    scene.MiN_update_data = True
+    scene.MiN_update_settings = False
+    assert bpy.ops.microscopynodes.load_background() == {"FINISHED"}
+    assert mask.applied_settings.mesh_parameters == {"reduction_factor": 4, "max_error": 1.5}
+    assert mask.applied_settings.mesher == "zmesh"
+    assert mask.requested_settings == mask.applied_settings
+    scene.MiN_reload = None
+    scene.MiN_label_reduction_factor = 0
+    scene.MiN_reload = ds.holder.object
+    assert scene.MiN_label_reduction_factor == 4
+    scene.MiN_label_mesher = "auto"
+    scene.MiN_label_reduction_factor = 0
+    scene.MiN_label_adaptivity = scene.MiN_label_max_error = 0

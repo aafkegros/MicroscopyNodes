@@ -13,12 +13,13 @@ from ..io.cache.generate import channel_cache_path
 from ..nodes.geometry import ActiveGridPositions
 from ..nodes.geometry.utilities._import_access import applied_settings, is_bound
 from .preferences import addon_preferences
+from .labelmask import restore_meshing, apply_meshing
 
 
 MIXED_SETTINGS = "Imports use different scales or storage. Turn off Update Data or edit individual import nodes."
 
 
-def reload_selection(holder):
+def reload_selection(holder, *, masks=None):
     """Read the panel's common file and applied data settings without opening any source."""
     from ..objects.multichannel import local_name
     from ..importing.reload import tree_imports
@@ -37,6 +38,9 @@ def reload_selection(holder):
                 current = applied_settings(node)
             except KeyError as exc:
                 raise ValueError(f"Missing import setting on {node.name}. Edit the import node directly.") from exc
+            if masks is not None and current.mesh_resolution is not None:
+                index = node.get("_MiN_recipe_channel", current.channel)
+                masks[index] = current.mesher, tuple(current.mesh_parameters.items())
             paths.add(current.path)
             settings.add((current.cache_option, current.cache_path, current.resolution))
     if not paths:
@@ -70,7 +74,8 @@ def update_reload(self, context):
     if holder is None:
         return
     try:
-        source, settings = reload_selection(holder)
+        masks = {}
+        source, settings = reload_selection(holder, masks=masks)
     except ValueError:
         # Keep the target selected so the panel can explain the ambiguity.
         return
@@ -80,6 +85,7 @@ def update_reload(self, context):
         self.MiN_input_file = source
     if settings is None:
         return
+    restore_meshing(self, masks.values())
     option, root, resolution = settings
     if option == "PATH" and root:
         self.MiN_cache_path = root
@@ -97,10 +103,11 @@ def parse_blender_ui():
     scn = bpy.context.scene
     ensure_valid_reload_object(scn)
     dataset = None
+    masks = {}
     if scn.MiN_reload is not None:
         from ..dataset import Dataset
 
-        path, settings = reload_selection(scn.MiN_reload)
+        path, settings = reload_selection(scn.MiN_reload, masks=masks)
         if path and settings is None and scn.MiN_update_data:
             raise ValueError(MIXED_SETTINGS)
         dataset = Dataset.from_holder(scn.MiN_reload)
@@ -108,7 +115,7 @@ def parse_blender_ui():
         scn.MiN_update_data = True
         scn.MiN_update_settings = True
 
-    channels = parse_channellist()
+    channels = parse_channellist(existing_masks=masks)
     scene_model = file_model(
         scn.MiN_input_file, channels, addon_preferences(),
         cache_option=scn.MiN_cache_option, cache_path=scn.MiN_cache_path,
@@ -182,7 +189,7 @@ def infer_visibility_to_channel_data(dataset, dataset_model):
 # --- Channel Model Construction --------------------------------
 # ----------------------------------------------------------------
 
-def parse_channellist() -> list[ChannelModel]:
+def parse_channellist(*, existing_masks=()) -> list[ChannelModel]:
     channel_models = []
     scn = bpy.context.scene
     if not scn.MiN_update_data and scn.MiN_reload is not None:
@@ -211,6 +218,7 @@ def parse_channellist() -> list[ChannelModel]:
             axes_order=scn.MiN_axes_order, **shared_data,
         )
         channel.viz = ch_desc.to_channelviz()
+        apply_meshing(scn, channel.viz, existing_masks)
         channel.source = channel.source.model_copy(update={"name": channel.name})
         channel.force_remaking_files = scn.MiN_remake
         channel_models.append(channel)

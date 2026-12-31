@@ -57,8 +57,8 @@ def _block_keys(source, path, axes, array, registration):
     return fallback
 
 
-def extract_labels(plan, frame, cache, cache_limit, *, backend, detail, safety=None,
-                   cancelled=None, samples=None):
+def extract_labels(plan, frame, cache, cache_limit, *, backend, detail=0, parameters=None, safety=None,
+                   cancelled=None, samples=None, stats=None):
     """Run one admitted job in the reader, before offering a variable-sized result."""
     if __package__:
         from ..io.mesher import LabelMesher
@@ -75,7 +75,10 @@ def extract_labels(plan, frame, cache, cache_limit, *, backend, detail, safety=N
         if samples is None:
             raise MeshCancelled()
 
-    mesh = LabelMesher(backend, detail).mesh(samples, safety=limits, cancelled=cancelled)
+    mesher = LabelMesher(backend, detail, **(parameters or {}))
+    mesh = mesher.mesh(samples, safety=limits, cancelled=cancelled)
+    if stats is not None:
+        stats["label_count"] = mesher.label_count
     if cancelled and cancelled():
         raise MeshCancelled()
     limits.result(len(mesh.vertices), len(mesh.triangles), len(mesh.quads))
@@ -162,13 +165,15 @@ def main():
             plan = prepare(job, job["dataset"])
             if plan.level.array.dtype.str != batch["dtype"]:
                 raise ValueError("Label dtype changed. Reload the dataset.")
+        stats = {}
         mesh = extract_labels(plan, job["frame"], cache, limit, backend=batch["backend"],
-                              detail=batch["detail"], safety=safety, cancelled=cancelled, samples=samples)
+                              detail=batch["detail"], parameters=batch.get("parameters"), safety=safety,
+                              cancelled=cancelled, samples=samples, stats=stats)
         del samples
         layout = MeshLayout(len(mesh.vertices), len(mesh.triangles), len(mesh.quads),
                             int(mesh.oid.max(initial=0)))
         layout.validate(safety.payload)
-        reply("offer", backend=batch["backend"], counts=vars(layout))
+        reply("offer", backend=batch["backend"], counts=vars(layout), **stats)
         # Controls can already be in the pipe. Always consume the grant or
         # discard, even if cancellation arrives after sending the offer.
         while True:

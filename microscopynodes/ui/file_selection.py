@@ -59,6 +59,10 @@ def change_path(self, context):
     # path or the Reload field starts an independent import.
     if not scn.MiN_input_file.strip():
         scn.property_unset("MiN_reload")
+    if not scn.MiN_reload and not scn.MiN_label_override:
+        from .preferences import addon_preferences
+        scn.MiN_label_mesher = addon_preferences(context).label_mesher
+        scn.MiN_label_override = False
     previous = {ch.ix: ch.to_channelviz() for ch in scn.MiN_channelList} if scn.MiN_reload else {}
     scn["_MiN_syncing_input_file"] = True
     try:

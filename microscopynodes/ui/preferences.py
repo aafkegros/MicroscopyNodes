@@ -1,6 +1,7 @@
 import bpy
 from bpy.props import BoolProperty, EnumProperty
 import tempfile
+from ..blender.constants import LABEL_MESHERS
 from types import SimpleNamespace
 
 ADDON_PACKAGE = __package__.rsplit(".", 1)[0]
@@ -16,12 +17,7 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
             ch = len(prefs.channels)
             channel = prefs.channels.add()
             from ..models import ChannelVizModel
-            from .channels import surf_resolution_value
-
-            viz = ChannelVizModel(
-                ix=ch,
-                surf_resolution=surf_resolution_value(prefs.surf_resolution),
-            )
+            viz = ChannelVizModel(ix=ch)
             channel.from_channelviz(viz)
         while len(prefs.channels)-1 >= prefs.n_default_channels:
             prefs.channels.remove(len(prefs.channels)-1)
@@ -82,23 +78,10 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
     
     label_mesher: EnumProperty(
         name="Labelmasking",
-        description="Mesher for file-backed label masks. Import or reload data to apply",
-        items=[
-            ("zmesh", "Marching Cubes", "Generate triangle meshes with zmesh on import or data reload"),
-            ("openvdb", "Dual Contouring", "Mesh all labels in one OpenVDB pass on import or data reload"),
-        ],
-        default="zmesh",
-    )
-    surf_resolution : bpy.props.EnumProperty(
-        name = "Meshing density of surfaces and masks",
-        items=[
-            ("0", "Actual","Takes the actual grid size, most accurate, but heavy on RAM." ,"EVENT_A", 0),
-            ("1", "Fine", "Close to actual grid meshing, but more flexible" ,"EVENT_F", 1),
-            ("2", "Medium", "Medium density mesh","EVENT_M", 2),
-            ("3", "Coarse","Coarse mesh minimizes the RAM usage of surface encoding.", "EVENT_C", 3),
-        ], 
-        description= "Coarser will be less RAM intensive",
-        default='0',
+        description="Initial meshing algorithm for new label imports",
+        # Preserve numeric values of existing file backend preferences.
+        items=[*LABEL_MESHERS[1:], LABEL_MESHERS[0]],
+        default="auto",
     )
     invert_color : bpy.props.BoolProperty(
         name="Invert Color",
@@ -123,7 +106,6 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         col.template_list("SCENE_UL_Channels", "", self, "channels", bpy.context.scene, "MiN_ch_index", rows=6,sort_lock=True)
         col = layout.column()
         # col.label(text="Transformations upon import:")
-        col.prop(self, "surf_resolution")
         row = col.row()
         row.label(text="Labelmasking:")
         row.prop(self, "label_mesher", text="")
@@ -144,8 +126,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
     except (AttributeError, KeyError, RuntimeError, TypeError):
         if DEFAULT_PREFERENCES is None:
             DEFAULT_PREFERENCES = SimpleNamespace(
-                surf_resolution="0",
-                label_mesher="zmesh",
+                label_mesher="auto",
                 invert_color=False,
                 always_show_xyz_pixel_sizes=False,
                 n_default_channels=8,

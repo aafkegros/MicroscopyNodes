@@ -22,6 +22,14 @@ class ImportSettings(NamedTuple):
     cache_path: str | None
     mesher: Literal["zmesh", "openvdb"] | None = None
     mesh_resolution: int | None = None
+    adaptivity: float | None = None
+    reduction_factor: int | None = None
+    max_error: float | None = None
+
+    @property
+    def mesh_parameters(self):
+        return {key: value for key in ("adaptivity", "reduction_factor", "max_error")
+                if (value := getattr(self, key)) is not None}
 
 
 def is_bound(node) -> bool:
@@ -75,6 +83,14 @@ def _legacy_storage(node):
     return ("PATH", str(actual)) if actual.is_absolute() and root != "/" else (None, "")
 
 
+def applied_mesher(node):
+    """Read the effective backend and parameters, including older preset-only groups."""
+    from ....io.mesher import LabelMesher
+    backend = node.inputs.get("Mesher")
+    return LabelMesher(backend.default_value if backend else "zmesh",
+                       node.inputs["resolution"].default_value, **node.get("_MiN_mesh_parameters", {}))
+
+
 def applied_settings(node) -> ImportSettings:
     """Read the binding without inspecting pending edits or constructing a wrapper."""
     inputs = node.inputs
@@ -90,10 +106,13 @@ def applied_settings(node) -> ImportSettings:
         root = node.get("_MiN_cache_root", inputs["cache_dir"].default_value) if option == "PATH" else None
     else:
         option, root = _legacy_storage(node)
-    return ImportSettings(inputs["original_path"].default_value, inputs["channel_ix"].default_value,
-                          resolution, option, root or None,
-                          inputs["Mesher"].default_value if "Mesher" in inputs and not node.get("_MiN_auto_mesher") else None,
-                          inputs["resolution"].default_value if "Geometry" in node.outputs else None)
+    settings = ImportSettings(inputs["original_path"].default_value, inputs["channel_ix"].default_value,
+                              resolution, option, root or None)
+    if "Geometry" in node.outputs:
+        mesh = applied_mesher(node)
+        settings = settings._replace(mesher=None if node.get("_MiN_auto_mesher") else mesh.backend,
+                                     mesh_resolution=mesh.mesh_resolution, **mesh.parameters)
+    return settings
 
 
 class _ImportAccess:

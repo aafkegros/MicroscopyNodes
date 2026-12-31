@@ -11,8 +11,23 @@ class LabelmaskIO(DataIO):
     MASK_TEMPLATE = _ROOT / "mask_{resolution}" / "c{channel_ix}_t{t}"
     VDB_TEMPLATE = _ROOT / "mask_openvdb_{resolution}" / MASK_TEMPLATE.name
 
-    def generate_file_constructors(self, ch):
+    def _template(self, ch):
+        """One OBJ/CSV pair per frame. Equivalent presets and literal values share a path."""
         template = self.VDB_TEMPLATE if ch.mesher == "openvdb" else self.MASK_TEMPLATE
+        mesh = ch.label_mesher()
+        if not ch.mesh_parameters:
+            return template
+        presets = range(4) if ch.mesher == "openvdb" else (mesh.reduction_factor // 30,)
+        for preset in presets:
+            if mesh.parameters == LabelMesher(ch.mesher, preset).parameters:
+                if preset == ch.mesh_resolution:
+                    return template
+                return Path(str(template).replace("{resolution}", str(preset)))
+        suffix = "_".join(f"{key}_{value}" for key, value in mesh.parameters.items())
+        return self._ROOT / f"mask_{ch.mesher}_{suffix}" / self.MASK_TEMPLATE.name
+
+    def generate_file_constructors(self, ch):
+        template = self._template(ch)
         file_constructors = []
         for t in range(ch.data.frame_start, ch.data.frame_end + 1):
             if t >= len_axis("t", ch.data.axes_order, ch.data.data.shape):
@@ -36,7 +51,7 @@ class LabelmaskIO(DataIO):
         return path.with_suffix(".obj").is_file() and path.with_suffix(".csv").is_file()
 
     def export_ch(self, ch, file_constructors):
-        mesher = LabelMesher(ch.mesher, ch.mesh_resolution)
+        mesher = ch.label_mesher()
         if ch.mesher == "openvdb":
             import bpy
             bpy.utils.expose_bundled_modules()

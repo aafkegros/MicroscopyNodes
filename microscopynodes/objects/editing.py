@@ -78,7 +78,8 @@ class _EditSession:
             self.obj.sort_channel_inputs()
 
     def queue_import(self, source: SourceModel, name: str | None, resolution: Resolution | None,
-                     cache_option: CacheOption | None, cache_path: FilePath | None, *, mesh_resolution=None):
+                     cache_option: CacheOption | None, cache_path: FilePath | None, *, mesh_resolution=None,
+                     mesher=None, adaptivity=None, reduction_factor=None, max_error=None):
         from ..importing.pipeline import _reserved_slots, allocate_slot, check_units, retry_import
 
         ds = self.dataset
@@ -87,10 +88,6 @@ class _EditSession:
 
         mesh = mesh_resolution is not None
         option = holder.get("_MiN_cache_option", "IN_RAM") if cache_option is None else cache_option
-        if mesh and option == "IN_RAM":
-            if cache_option is not None:
-                raise ValueError("Label meshes require file storage")
-            option = "TEMPORARY"
         if cache_path is None and option == "PATH":
             cache_path = holder.get("_MiN_cache_path", "")
         root = validate_storage(option, cache_path)
@@ -112,15 +109,15 @@ class _EditSession:
             slot = int(graph_key(node).removeprefix("ch_id"))
         check_units(ds, source)
         local = SourceImport.plan(source, name=name, slot=slot, cache_option=option, cache_root=root,
-                                  grid=not mesh, mesh_resolution=mesh_resolution)
+                                  grid=not mesh, mesh_resolution=mesh_resolution, mesher=mesher,
+                                  adaptivity=adaptivity, reduction_factor=reduction_factor, max_error=max_error)
         if node is None:
             node = self.obj._create_import(local, mesh=mesh)
             node.inputs["Holder"].default_value = holder
             node.inputs["original_path"].default_value = source.source
             node.inputs["channel_ix"].default_value = source.ix
-        if not mesh:
-            dynamic = in_ram and resolution in (None, "dynamic")
-            node.inputs["Scale Mode"].default_value = "Multiscale" if dynamic else "Static Scale"
+        dynamic = in_ram and resolution in (None, "dynamic")
+        node.inputs["Scale Mode"].default_value = "Multiscale" if dynamic else "Static Scale"
         self._pending[node] = local
         return node
 

@@ -7,8 +7,8 @@ its grid to multiple channels with `obj.add_channel()`.
 
 A `SourceModel` supplies its own channel and calibration. Files use reader
 calibration. Arrays accept XYZ `pixel_size`, a 4×4 `affine`, or `scale` and
-`translate` in array order. An array has only level 0. Grid imports also
-accept `"dynamic"` in RAM. Label meshes always use file storage.
+`translate` in array order. An array has only level 0. Grid and label imports
+accept `"dynamic"` in RAM.
 """
 from collections.abc import Sequence
 from dataclasses import replace
@@ -23,7 +23,7 @@ from .importing.recipes import build_channel, initialize_channel
 from .models import MeshShader, SourceModel, VolumeShader
 from .models.names import unique_channel_name
 from .models.types import (
-    Affine, CacheOption, ColormapLike, FileCacheOption, FilePath, Image, PixelSize, Resolution,
+    Affine, CacheOption, ColormapLike, FilePath, Image, PixelSize, Resolution,
 )
 
 __all__ = ["volume", "surface", "labelmask"]
@@ -47,7 +47,7 @@ def _recipe(obj, source, kind, name, shader, colormap, *, threshold=None, **opti
     # reserve the same label in both mappings, including after a custom output.
     label = None if isinstance(source, SourceModel) else name
     if kind == "labelmask":
-        raw = obj.import_mesh(source, name=label, **options)
+        raw = obj.import_labelmask(source, name=label, **options)
         socket = raw.o.geometry.socket
     else:
         raw = obj.import_grid(source, name=label, **options)
@@ -223,8 +223,10 @@ def surface(
 def labelmask(
     obj: MultiChannelObject, source: SourceModel, *,
     name: str | None = None,
-    resolution: int | None = None, mesh_resolution: int = 0,
-    cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
+    resolution: Resolution | None = None, mesh_resolution: int = 0,
+    mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+    reduction_factor: int | None = None, max_error: float | None = None,
+    cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     colormap: ColormapLike | Colormap | None = None, shader: MeshShader | None = None,
 ) -> MeshChannel: ...
 
@@ -233,8 +235,10 @@ def labelmask(
 def labelmask(
     obj: MultiChannelObject, source: FilePath, *,
     name: str | None = None, channel: int | None = None, axes_order: str | None = None,
-    resolution: int | None = None, mesh_resolution: int = 0,
-    cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
+    resolution: Resolution | None = None, mesh_resolution: int = 0,
+    mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+    reduction_factor: int | None = None, max_error: float | None = None,
+    cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     colormap: ColormapLike | Colormap | None = None, shader: MeshShader | None = None,
 ) -> MeshChannel: ...
 
@@ -243,8 +247,10 @@ def labelmask(
 def labelmask(
     obj: MultiChannelObject, source: Image, *,
     name: str | None = None, channel: int | None = None, axes_order: str | None = None,
-    resolution: Literal[0] | None = None, mesh_resolution: int = 0,
-    cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
+    resolution: Literal[0, "dynamic"] | None = None, mesh_resolution: int = 0,
+    mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+    reduction_factor: int | None = None, max_error: float | None = None,
+    cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     pixel_size: PixelSize | None = None, unit: str | float | None = None,
     colormap: ColormapLike | Colormap | None = None, shader: MeshShader | None = None,
 ) -> MeshChannel: ...
@@ -254,8 +260,10 @@ def labelmask(
 def labelmask(
     obj: MultiChannelObject, source: Image, *,
     name: str | None = None, channel: int | None = None, axes_order: str | None = None,
-    resolution: Literal[0] | None = None, mesh_resolution: int = 0,
-    cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
+    resolution: Literal[0, "dynamic"] | None = None, mesh_resolution: int = 0,
+    mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+    reduction_factor: int | None = None, max_error: float | None = None,
+    cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     affine: Affine | None = None, unit: str | float | None = None,
     colormap: ColormapLike | Colormap | None = None, shader: MeshShader | None = None,
 ) -> MeshChannel: ...
@@ -265,8 +273,10 @@ def labelmask(
 def labelmask(
     obj: MultiChannelObject, source: Image, *,
     name: str | None = None, channel: int | None = None, axes_order: str | None = None,
-    resolution: Literal[0] | None = None, mesh_resolution: int = 0,
-    cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
+    resolution: Literal[0, "dynamic"] | None = None, mesh_resolution: int = 0,
+    mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+    reduction_factor: int | None = None, max_error: float | None = None,
+    cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
     unit: str | float | None = None,
     colormap: ColormapLike | Colormap | None = None, shader: MeshShader | None = None,
@@ -276,19 +286,22 @@ def labelmask(
 def labelmask(
     obj: MultiChannelObject, source: SourceModel | FilePath | Image, *,
     name: str | None = None, channel: int | None = None, axes_order: str | None = None,
-    resolution: int | None = None, mesh_resolution: int = 0,
-    cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
+    resolution: Resolution | None = None, mesh_resolution: int = 0,
+    mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+    reduction_factor: int | None = None, max_error: float | None = None,
+    cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
     pixel_size: PixelSize | None = None, affine: Affine | None = None,
     scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
     unit: str | float | None = None, colormap: ColormapLike | Colormap | None = None,
     shader: MeshShader | None = None,
 ) -> MeshChannel:
-    """Add integer label instances colored by object ID. A RAM holder defaults to temporary files.
+    """Add integer label instances colored by object ID using the holder storage by default.
 
     Call inside an object edit. The returned channel can be wired immediately.
     Source data and automatic defaults are applied when the edit closes.
     """
     return _recipe(obj, source, "labelmask", name, shader, colormap, mesh_resolution=mesh_resolution,
+                   mesher=mesher, adaptivity=adaptivity, reduction_factor=reduction_factor, max_error=max_error,
                    channel=channel, axes_order=axes_order, resolution=resolution,
                    cache_option=cache_option, cache_path=cache_path, pixel_size=pixel_size,
                    affine=affine, scale=scale, translate=translate, unit=unit)

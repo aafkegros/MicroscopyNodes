@@ -94,6 +94,10 @@ class ChannelVizModel(BaseModel):
     emission: bool
     cmap: Colormap
     surf_resolution: int
+    mesher: Literal["openvdb", "zmesh"] | None
+    adaptivity: float | None
+    reduction_factor: int | None
+    max_error: float | None
     contrast_limits: Contrast | None
     opacity: float | None
     @property
@@ -103,6 +107,8 @@ class ChannelVizModel(BaseModel):
     def __init__(
         self, *, ix: int = 0, name: str | None = None, volume: bool = True,
         surface: bool = False, iso_threshold: float | None = None, labelmask: bool = False, emission: bool = True,
+        mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+        reduction_factor: int | None = None, max_error: float | None = None,
         cmap: ColormapLike | Colormap | None = None, surf_resolution: int = 0, contrast_limits: Contrast | None = None,
         opacity: float | None = None,
     ) -> None: ...
@@ -202,7 +208,12 @@ class DatasetModel(BaseModel):
         translate: Sequence[float] | None = None, unit: str | float = "µm",
         emission: bool | Sequence[bool | None] | None = None,
         colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
-        cache_option: FileCacheOption = "TEMPORARY", cache_path: Path | None = None,
+        mesher: Literal["openvdb", "zmesh"] | Sequence[Literal["openvdb", "zmesh"] | None] | None = None,
+        adaptivity: float | Sequence[float | None] | None = None,
+        reduction_factor: int | Sequence[int | None] | None = None,
+        max_error: float | Sequence[float | None] | None = None,
+        resolution: Literal[0, "dynamic"] | None = None,
+        cache_option: Cache = "TEMPORARY", cache_path: Path | None = None,
     ) -> DatasetModel:
         """Configure integer label data for labelmask meshes."""
         ...

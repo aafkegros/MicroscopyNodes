@@ -229,3 +229,17 @@ def test_unavailable_native_library_isolated_to_one_job(reader, tmp_path, monkey
     grid, = wait(reader.poll)
     np.testing.assert_array_equal(grid, data.astype("f4"))
     assert reader.process is process
+
+
+@pytest.mark.parametrize("backend,parameters", [
+    ("openvdb", {"adaptivity": .16}),
+    ("zmesh", {"reduction_factor": 3, "max_error": .5}),
+])
+def test_literal_worker_arguments(reader, tmp_path, backend, parameters):
+    data, plan = sample(tmp_path)
+    reader.start_mesh(object(), plan, frame=0, backend=backend, parameters=parameters)
+    actual = wait(reader.poll)
+    bpy.utils.expose_bundled_modules()
+    expected = LabelMesher(backend, **parameters).mesh(data)
+    for received, original in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(received, original)

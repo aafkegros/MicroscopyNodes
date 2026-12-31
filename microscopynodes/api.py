@@ -4,10 +4,11 @@ Use `DatasetModel` and `SourceModel` for configuration, `Dataset` for live
 Blender access and `add_image` or `add_labels` for array-axis calibration.
 """
 from collections.abc import Sequence
+from typing import Literal
 
 from cmap import Colormap
 
-from .models.types import ColormapLike, FileCacheOption, FilePath, Image
+from .models.types import ColormapLike, CacheOption, FilePath, Image
 from .models import (
     ChannelModel, ChannelVizModel, Contrast, DatasetModel, MeshShader, SceneModel, SourceModel, VolumeShader,
 )
@@ -66,7 +67,12 @@ def add_labels(
     translate: Sequence[float] | None = None, unit: str | float = "µm",
     emission: bool | Sequence[bool | None] | None = None,
     colormap: str | Colormap | Sequence[ColormapLike | Colormap | None] | None = None,
-    cache_option: FileCacheOption = "TEMPORARY", cache_path: FilePath | None = None,
+    mesher: Literal["openvdb", "zmesh"] | Sequence[Literal["openvdb", "zmesh"] | None] | None = None,
+    adaptivity: float | Sequence[float | None] | None = None,
+    reduction_factor: int | Sequence[int | None] | None = None,
+    max_error: float | Sequence[float | None] | None = None,
+    resolution: Literal[0, "dynamic"] | None = None,
+    cache_option: CacheOption = "TEMPORARY", cache_path: FilePath | None = None,
 ) -> Dataset:
     """Create a new dataset with one label mesh channel per input channel.
 
@@ -75,11 +81,16 @@ def add_labels(
     `dataset.labelmask.channels`. Set `emission` for all meshes or supply one flag per
     channel, using `None` to preserve individual defaults.
 
-    Label meshes require file storage. The default cache is temporary. Set `cache_option="PATH"`
+    Use `cache_option="IN_RAM"` for adaptive streaming or `resolution=0` to pin the input level.
+    OpenVDB accepts `adaptivity` from 0 to 1. zmesh accepts an integer `reduction_factor`
+    and `max_error` in sampled voxels. Pass one value or a sequence in channel order.
+    The default cache is temporary. Set `cache_option="PATH"`
     and `cache_path` to keep the generated files for later sessions.
     """
     return Dataset(DatasetModel.from_labels(
         data, name=name, channel_axis=channel_axis, axes_order=axes_order,
         channel_names=channel_names, scale=scale, translate=translate, unit=unit,
         emission=emission, colormap=colormap, cache_option=cache_option, cache_path=cache_path,
+        resolution=resolution, mesher=mesher, adaptivity=adaptivity,
+        reduction_factor=reduction_factor, max_error=max_error,
     ))

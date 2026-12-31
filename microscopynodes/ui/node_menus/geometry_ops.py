@@ -57,6 +57,9 @@ def _initialize_import(node):
     slot = max(_reserved_slots(dataset), default=-1) + 1
     node["_MiN_source_id"] = f"ch_id{slot}"
     node["_MiN_unloaded"] = True
+    if "Mesher" in node.inputs:
+        from ..preferences import addon_preferences
+        node.mesher = addon_preferences().label_mesher
     node.cache_option = holder.get("_MiN_cache_option", "IN_RAM")
     node.cache_path = holder.get("_MiN_cache_path", "")
     if node.cache_option != "IN_RAM":

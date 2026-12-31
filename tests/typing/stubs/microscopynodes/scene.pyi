@@ -8,7 +8,7 @@ from bpy.types import NodesModifier, Scene as BlenderScene
 from bpy.types import GeometryNodeTree, Material, Node, NodeSocket, NodeTreeInterfacePanel, NodeTreeInterfaceSocket, Object
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket, Socket
 from microscopynodes.nodes.geometry import ImportMicroscopyVolume, ImportMicroscopyMeshes
-from .models import Contrast, Affine, Image, PixelSize, Resolution, Cache, FileCacheOption, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
+from .models import Contrast, Affine, Image, PixelSize, Resolution, Cache, ChannelModel, ChannelVizModel, SourceModel, DatasetModel, Path, SceneModel
 from .shader import MeshBranch, MeshShader, VolumeBranch, VolumeShader
 
 class Scene:
@@ -125,6 +125,7 @@ class MultiChannelObject(ObjectHandle):
     @overload
     def import_grid(
         self, source: SourceModel, *, name: str | None = None, resolution: Resolution | None = None,
+        normalized: bool = True,
         cache_option: Cache | None = None, cache_path: Path | None = None,
     ) -> ImportMicroscopyVolume: ...
 
@@ -132,6 +133,7 @@ class MultiChannelObject(ObjectHandle):
     def import_grid(
         self, source: Path, *, channel: int = 0, name: str | None = None,
         axes_order: str | None = None, resolution: Resolution | None = None,
+        normalized: bool = True,
         cache_option: Cache | None = None, cache_path: Path | None = None,
     ) -> ImportMicroscopyVolume: ...
 
@@ -139,16 +141,19 @@ class MultiChannelObject(ObjectHandle):
     def import_grid(
         self, source: Image, *, channel: int = 0, name: str | None = None,
         axes_order: str | None = None, resolution: Resolution | None = None,
+        normalized: bool = True,
         cache_option: Cache | None = None, cache_path: Path | None = None,
         pixel_size: PixelSize | None = None,
         affine: Affine | None = None, scale: Sequence[float] | None = None,
         translate: Sequence[float] | None = None, unit: str | float = "µm",
     ) -> ImportMicroscopyVolume: ...
 
-    def import_mesh(
+    def import_labelmask(
         self, source: SourceModel | Path | Image, *, channel: int | None = None,
-        name: str | None = None, axes_order: str | None = None, resolution: int | None = None,
-        cache_option: FileCacheOption | None = None, cache_path: Path | None = None,
+        name: str | None = None, axes_order: str | None = None, resolution: Resolution | None = None,
+        mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+        reduction_factor: int | None = None, max_error: float | None = None,
+        cache_option: Cache | None = None, cache_path: Path | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
         unit: str | float | None = None, mesh_resolution: int = 0,

@@ -74,8 +74,8 @@ if TYPE_CHECKING:
 
     micn.SceneModel(output_scale="MICROMETER_SCALE", import_transform="XY_CENTER")
     micn.SceneModel(output_scale=1., import_transform="CENTER")  # type: ignore[arg-type]
-    micn.add_labels(image, cache_option="IN_RAM")  # type: ignore[arg-type]
-    micn.DatasetModel.from_labels(image, cache_option="IN_RAM")  # type: ignore[arg-type]
+    micn.add_labels(image, cache_option="IN_RAM")
+    micn.DatasetModel.from_labels(image, cache_option="IN_RAM")
     ds.scene.import_scale = "MICROMETER_SCALE"
     ds.scene.import_scale = "invalid"  # type: ignore[assignment]
     assert_type(ds.volume.exists, bool)
@@ -101,8 +101,9 @@ if TYPE_CHECKING:
         assert_type(micn.recipes.volume(volume, model.sources["DNA"]), micn.VolumeChannel)
         assert_type(micn.recipes.surface(volume, "signal.tif", iso_threshold=.4), micn.MeshChannel)
         assert_type(micn.recipes.labelmask(volume, np.ones((3, 4, 5))), micn.MeshChannel)
-        assert_type(volume.import_mesh("labels.tif"), mg.ImportMicroscopyMeshes)
-        volume.import_mesh("labels.tif", cache_option="IN_RAM")  # type: ignore[arg-type]
+        assert_type(volume.import_labelmask("labels.tif"), mg.ImportMicroscopyMeshes)
+        volume.import_labelmask("labels.tif", cache_option="IN_RAM", mesher="openvdb", adaptivity=.3)
+        volume.import_labelmask("labels.tif", mesher="invalid")  # type: ignore[arg-type]
         label_data = image.astype("uint16")
         dna_source = model.sources["DNA"]
         assert_type(micn.recipes.volume(volume, "signal.tif", channel=1), micn.VolumeChannel)
@@ -118,8 +119,8 @@ if TYPE_CHECKING:
         micn.recipes.volume(volume, image, pixel_size=1., affine=np.eye(4))  # type: ignore[call-overload]
         micn.recipes.surface(volume, image, affine=np.eye(4), translate=(0., 0.))  # type: ignore[call-overload]
         micn.recipes.surface(volume, image, resolution=1)  # type: ignore[call-overload]
-        micn.recipes.labelmask(volume, label_data, resolution="dynamic")  # type: ignore[call-overload]
-        micn.recipes.labelmask(volume, image, cache_option="IN_RAM")  # type: ignore[call-overload]
+        micn.recipes.labelmask(volume, label_data, resolution="dynamic")
+        micn.recipes.labelmask(volume, image, cache_option="IN_RAM", mesher="zmesh", reduction_factor=5, max_error=1.)
         volume.import_grid(model.sources["DNA"])
         volume.import_grid(model.channels[0])  # type: ignore[call-overload]
     assert_type(viz.volume_shader, micn.VolumeShader)
@@ -142,7 +143,7 @@ if TYPE_CHECKING:
         assert_type(source.update_storage(resolution=None), mg.ImportMicroscopyVolume)
     else:
         assert_type(source.o.geometry, GeometrySocket)
-        source.update_storage(resolution=None)  # type: ignore[attr-defined]
+        assert_type(source.update_storage(resolution=None), mg.ImportMicroscopyMeshes)
     assert_type(source.path, str)
     assert_type(source.affine, np.ndarray)
     assert_type(source.i.affine_xt, FloatSocket)

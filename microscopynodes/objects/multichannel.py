@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import Self, overload
+from typing import Literal, Self, overload
 
 import bpy
 from nodebpy.builder import BundleSocket, FloatSocketGrid, GeometrySocket
@@ -15,7 +15,7 @@ from .sources import Import, ImportGroup, Sources, _wrap_volume, is_managed_impo
 from ..models import MeshShader, SourceModel, VolumeShader
 from ..models.source import source_model
 from ..models.names import unique_channel_name, validate_channel_name
-from ..models.types import Affine, CacheOption, FileCacheOption, FilePath, Image, PixelSize, Resolution
+from ..models.types import Affine, CacheOption, FilePath, Image, PixelSize, Resolution
 from ..blender.layout import channel_frame
 from ..blender.modifiers import get_min_gn
 from ..blender.constants import min_keys
@@ -303,18 +303,21 @@ class MultiChannelObject(MiNObject):
         node.inputs["Normalized"].default_value = normalized
         return _wrap_volume(node)
 
-    def import_mesh(
+    def import_labelmask(
         self, source: SourceModel | FilePath | Image, *, channel: int | None = None,
-        name: str | None = None, axes_order: str | None = None, resolution: int | None = None,
-        cache_option: FileCacheOption | None = None, cache_path: FilePath | None = None,
+        name: str | None = None, axes_order: str | None = None, resolution: Resolution | None = None,
+        mesher: Literal["openvdb", "zmesh"] | None = None, adaptivity: float | None = None,
+        reduction_factor: int | None = None, max_error: float | None = None,
+        cache_option: CacheOption | None = None, cache_path: FilePath | None = None,
         pixel_size: PixelSize | None = None, affine: Affine | None = None,
         scale: Sequence[float] | None = None, translate: Sequence[float] | None = None,
         unit: str | float | None = None, mesh_resolution: int = 0,
     ) -> ImportMicroscopyMeshes:
-        """Queue a file-backed label mesh. Use `.o.geometry` to process its instances.
+        """Queue an Import Labelmask node. Use `.o.geometry` to process its instances.
 
-        Resolution selects the source level. Mesh resolution controls simplification.
-        A RAM holder defaults to temporary files for this import only.
+        Storage and sampling follow `import_grid`. Dual Contouring uses `adaptivity`
+        from 0 to 1. Marching Cubes uses `reduction_factor` and `max_error` in
+        sampled voxels. Literal values override the legacy `mesh_resolution` preset.
         """
         session = self._editing
         if type(mesh_resolution) is not int or mesh_resolution < 0:
@@ -322,7 +325,8 @@ class MultiChannelObject(MiNObject):
         model = source_model(source, channel=channel, axes_order=axes_order, resolution=resolution,
                              pixel_size=pixel_size, affine=affine, scale=scale, translate=translate, unit=unit)
         node = session.queue_import(model, name, resolution, cache_option, cache_path,
-                                    mesh_resolution=mesh_resolution)
+                                    mesh_resolution=mesh_resolution, mesher=mesher, adaptivity=adaptivity,
+                                    reduction_factor=reduction_factor, max_error=max_error)
         return ImportMicroscopyMeshes._from_node(node)
 
     @overload

@@ -63,8 +63,8 @@ class Dataset:
     Volume, surface and labelmask are independent. For a surface alone, set
     `surface=True, volume=False`. Set `iso_threshold` to a normalized isovalue
     or leave it at `None` for automatic surface extraction. The threshold
-    does not enable surfaces by itself. Label masks require a file cache such as
-    `cache_option="TEMPORARY"`. Visualization settings accept a scalar or one
+    does not enable surfaces by itself. Label masks support RAM streaming
+    and file caches. Visualization settings accept a scalar or one
     value per channel. `None` preserves the corresponding channel default.
     Lists always require exactly one entry per channel. To share a gradient,
     pass a `Colormap`. A `(low, high)` tuple shares a contrast range. For

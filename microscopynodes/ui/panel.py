@@ -7,6 +7,7 @@ from .array_options import selected_array_option
 from .file_selection import EXPERIMENTAL_NOTICE, ISSUE_URL
 from .settings import MIXED_SETTINGS, get_cache_dir, reload_selection
 from .preferences import addon_preferences
+from .labelmask import draw_label_settings
 
 def wrapped(text, width, ui_scale):
     """Lines of text that fit labels in a region of this width in pixels. Approximate: characters differ in width."""
@@ -49,9 +50,10 @@ class TIFLoadPanel(bpy.types.Panel):
             reload_object = None
         reload_object_is_valid = valid_reload_object(reload_object, scene=scn)
         mixed = False
+        masks = {}
         if reload_object_is_valid:
             try:
-                path, settings = reload_selection(reload_object)
+                path, settings = reload_selection(reload_object, masks=masks)
             except ValueError as exc:
                 layout.prop(scn, "MiN_reload", icon="OUTLINER_OB_MESH")
                 for line in wrapped(str(exc), context.region.width, context.preferences.system.ui_scale):
@@ -229,8 +231,7 @@ class TIFLoadPanel(bpy.types.Panel):
         )
         on_load_split.enabled = settings_inputs_enabled
 
-        if storage == "IN_RAM" and data_inputs_enabled and any(ch.labelmask for ch in scn.MiN_channelList):
-            box.label(text="In RAM supports volumes and surfaces only", icon="INFO")
+        draw_label_settings(box, scn, data_inputs_enabled, masks.values())
 
         if storage:
             row = layout.split(factor=0.17, align=True)

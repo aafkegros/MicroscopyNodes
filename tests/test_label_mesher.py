@@ -201,3 +201,21 @@ def test_label_mesher_preference_on_reload(tmp_path, monkeypatch):
     monkeypatch.setattr(prefs, "label_mesher", "zmesh")
     ds.update(model)
     assert template() == original
+
+
+@pytest.mark.parametrize("backend,preset,parameters", [
+    ("openvdb", 1, {"adaptivity": .05}),
+    ("zmesh", 2, {"reduction_factor": 60, "max_error": 6}),
+    ("zmesh", 0, {"reduction_factor": 0, "max_error": 22}),
+])
+def test_literal_preset_cache_reuse(tmp_path, backend, preset, parameters):
+    source = micn.SourceModel.from_array(np.ones((8, 8, 8), "u2"))
+    def cache_path(**kwargs):
+        item = SourceImport.plan(source, slot=0, name="Labels", grid=False, mesher=backend,
+                                 cache_option="PATH", **kwargs)
+        item.cache_path = str(tmp_path / "cache")
+        io = LabelmaskIO()
+        constructor, = io.generate_file_constructors(item)
+        return io._path(constructor)
+
+    assert cache_path(mesh_resolution=preset) == cache_path(mesh_resolution=0, **parameters)

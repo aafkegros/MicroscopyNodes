@@ -58,28 +58,39 @@ def _check_size(vertices, loops):
 class LabelMesher:
     """Extract one closed surface per nonzero ID, including disconnected islands."""
 
-    def __init__(self, backend: Backend, mesh_resolution: int = 0):
+    def __init__(self, backend: Backend, mesh_resolution: int = 0, *,
+                 adaptivity: float | None = None, reduction_factor: int | None = None,
+                 max_error: float | None = None):
         if backend not in ("openvdb", "zmesh"):
             raise ValueError(f"Unknown label mesher {backend!r}")
         if type(mesh_resolution) is not int or mesh_resolution < 0:
             raise ValueError("mesh_resolution must be a non-negative integer")
+        if adaptivity is not None and not 0 <= adaptivity <= 1:
+            raise ValueError("adaptivity must be between 0 and 1")
+        if reduction_factor is not None and (type(reduction_factor) is not int or not 0 <= reduction_factor < 2**31):
+            raise ValueError("reduction_factor must be a non-negative integer")
+        if max_error is not None and not 0 <= max_error <= np.finfo("f4").max:
+            raise ValueError("max_error must be finite and non-negative")
         self.backend = backend
         self.mesh_resolution = mesh_resolution
+        # Round once to Blender RNA precision so a saved node requests the same cache.
+        legacy = (0., .05, .3, .7)[min(mesh_resolution, 3)]
+        self.adaptivity = float(np.float32(legacy if adaptivity is None else adaptivity))
+        self.reduction_factor = mesh_resolution * 30 if reduction_factor is None else reduction_factor
+        self.max_error = float(np.float32(mesh_resolution * 3 if max_error is None else max_error))
 
     @property
-    def adaptivity(self) -> float:
-        return (0., 0.05, 0.3, 0.7)[min(self.mesh_resolution, 3)]
-
-    @property
-    def reduction_factor(self) -> int:
-        return self.mesh_resolution * 30
-
-    @property
-    def max_error(self) -> int:
-        return self.mesh_resolution * 3
+    def parameters(self) -> dict[str, int | float]:
+        """Only values used by the active algorithm participate in reuse."""
+        if self.backend == "openvdb":
+            return {"adaptivity": self.adaptivity}
+        if self.reduction_factor:
+            return {"reduction_factor": self.reduction_factor, "max_error": self.max_error}
+        return {"reduction_factor": 0}
 
     def mesh(self, labels_xyz: np.ndarray, *, safety: MeshSafety | None = None, cancelled=None) -> LabelMesh:
         """Combine surfaces for RAM with signed int32 indices and point IDs."""
+        self.label_count = 0
         labels = _labels(labels_xyz, ram=True)
         work = MeshWorkspace(safety, labels, self.backend, cancelled) if safety else None
         if work and work.empty:
@@ -99,6 +110,7 @@ class LabelMesher:
             triangles.append(faces + offset)
             ids.append(np.full(len(points), oid, "i4"))
             offset += len(points)
+        self.label_count = len(ids)
         if not vertices:
             return _empty()
         return LabelMesh(np.concatenate(vertices), np.concatenate(triangles),
@@ -134,6 +146,7 @@ class LabelMesher:
 
     def _openvdb(self, labels, work=None):
         boxes = _boxes(labels, work)
+        self.label_count = len(boxes)
         if not boxes:
             return _empty()
         if max(labels.shape) > 2**20:

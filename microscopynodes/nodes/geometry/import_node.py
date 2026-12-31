@@ -4,7 +4,7 @@ from typing import TypeAlias
 
 import bpy
 
-from ...blender.constants import CACHE_OPTIONS
+from ...blender.constants import CACHE_OPTIONS, LABEL_MESHERS
 from . import ImportMicroscopyVolume, ImportMicroscopyMeshes
 from .utilities._import_access import ImportSettings, applied_settings
 
@@ -112,6 +112,13 @@ class MicroscopyVolumeNode(_ImportNode, bpy.types.GeometryNodeCustomGroup):
     bl_label = group._name
 
 
+def _preset(node, context):
+    from ...io.mesher import LabelMesher
+    mesh = LabelMesher("openvdb", node.mesh_resolution)
+    node.adaptivity, node.reduction_factor, node.max_error = mesh.adaptivity, mesh.reduction_factor, mesh.max_error
+    _edited(node, context)
+
+
 class MicroscopyLabelmaskNode(_ImportNode, bpy.types.GeometryNodeCustomGroup):
     bl_idname = "MicroscopyLabelmaskNode"
     group = ImportMicroscopyMeshes
@@ -119,25 +126,35 @@ class MicroscopyLabelmaskNode(_ImportNode, bpy.types.GeometryNodeCustomGroup):
 
     mesher: bpy.props.EnumProperty(  # type: ignore[valid-type]
         name="Labelmasking", options=set(), update=_edited,
-        items=[("auto", "Auto", "Use the storage default"),
-               ("openvdb", "Dual Contouring", "OpenVDB"),
-               ("zmesh", "Marching Cubes", "zmesh")],
+        items=LABEL_MESHERS,
     )
-    mesh_resolution: bpy.props.IntProperty(  # type: ignore[valid-type]
-        name="Simplification", min=0, soft_max=3, options=set(), update=_edited,
-    )
+    mesh_resolution: bpy.props.IntProperty(min=0, options={'HIDDEN'}, update=_preset)  # type: ignore[valid-type]
+    adaptivity: bpy.props.FloatProperty(name="Adaptivity", min=0, max=1, options=set(), update=_edited)  # type: ignore[valid-type]
+    reduction_factor: bpy.props.IntProperty(name="Reduction Factor", min=0, options=set(), update=_edited)  # type: ignore[valid-type]
+    max_error: bpy.props.FloatProperty(name="Max Error", min=0, options=set(), update=_edited,  # type: ignore[valid-type]
+                                       description="Maximum error in sampled voxels")
 
     @property
     def requested_settings(self) -> ImportSettings:
+        from ...importing.preparation import default_mesher
+        from ...io.mesher import LabelMesher
+        backend = None if self.mesher == "auto" else self.mesher
+        mesh = LabelMesher(backend or default_mesher(self.cache_option), self.mesh_resolution,
+                           **{key: getattr(self, key) for key in ("adaptivity", "reduction_factor", "max_error")
+                              if self.is_property_set(key)})
         return super().requested_settings._replace(
-            mesher=None if self.mesher == "auto" else self.mesher, mesh_resolution=self.mesh_resolution,
+            mesher=backend, mesh_resolution=self.mesh_resolution, **mesh.parameters,
         )
 
     def bound(self, source):
         self["_MiN_auto_mesher"] = source.auto_mesher
+        self["_MiN_mesh_parameters"] = source.label_mesher().parameters
         super().bound(source)
         self.mesher = self.applied_settings.mesher or "auto"
-        self.mesh_resolution = self.applied_settings.mesh_resolution
+        if self.mesh_resolution != source.mesh_resolution:
+            self.mesh_resolution = source.mesh_resolution
+        for key, value in self.applied_settings.mesh_parameters.items():
+            setattr(self, key, value)
 
 
 CustomImport: TypeAlias = MicroscopyVolumeNode | MicroscopyLabelmaskNode

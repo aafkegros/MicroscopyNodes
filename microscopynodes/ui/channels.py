@@ -67,7 +67,7 @@ class ChannelDescriptor(bpy.types.PropertyGroup):
     volume : bpy.props.BoolProperty(description="Load data as volume", default=True, update=update_func )
     emission : bpy.props.BoolProperty(description="Volume data emits light on load\n(off is recommended for EM)", default=True, update=update_func )
     surface : bpy.props.BoolProperty(description="Load isosurface object.\nAlso useful for binary masks", default=False, update=update_func )
-    labelmask : bpy.props.BoolProperty(description="Do not use on regular images.\nLoads separate values in the mask as separate mesh objects", default=False, update=update_func )
+    labelmask : bpy.props.BoolProperty(description="Label Mask: create one mesh instance per nonzero integer ID", default=False, update=update_func )
     surf_resolution : bpy.props.IntProperty(default=0, min=0, max=3, update=update_func)
     # -- internal --
     cmap : bpy.props.EnumProperty(

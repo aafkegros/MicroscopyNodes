@@ -41,7 +41,7 @@ def test_mixed_recipes_one_job(sources, monkeypatch):
     assert signal.shader.opacity == pytest.approx(.42)
     assert signal.shader._node("Histogram")
     assert objects.shader._node("remap_oid").inputs["# Objects"].default_value == 2
-    assert len(handlers.stream_for_holder(ds.holder.object).channels) == 2
+    assert len(handlers.stream_for_holder(ds.holder.object).channels) == 3
     objects.import_node.update_source(labels)
     assert objects.import_node.is_bound
     assert not ds.volume.exists and not ds.surface.exists and not ds.labelmask.exists
@@ -69,15 +69,15 @@ def test_recipe_example(example):
     assert graph.channels["Nuclei"].import_node.is_bound
 
 
-def test_import_mesh_storage(sources, tmp_path):
+def test_import_labelmask_storage(sources, tmp_path):
     ds = micn.Dataset()
     labels = np.zeros((8, 8, 8), dtype="uint16")
     labels[2:6, 2:6, 2:6] = 1
     with ds.multichannel("Objects") as obj:
-        with pytest.raises(ValueError, match="file storage"):
-            obj.import_mesh(labels, cache_option="IN_RAM")
-        raw = obj.import_mesh(labels, name="Raw", cache_option="PATH", cache_path=tmp_path)
+        live = obj.import_labelmask(labels, cache_option="IN_RAM", mesher="openvdb", adaptivity=.25)
+        raw = obj.import_labelmask(labels, name="Raw", cache_option="PATH", cache_path=tmp_path)
         output = obj.add_channel("Instances", mesh=raw.o.geometry)
+    assert live.is_ram and live.applied_settings.adaptivity == .25
     assert output.import_node.node == raw.node
     assert raw.is_bound
     assert raw.node["_MiN_location"] == "PATH"

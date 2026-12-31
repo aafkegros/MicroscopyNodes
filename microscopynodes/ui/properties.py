@@ -13,7 +13,7 @@ from bpy.props import (
     StringProperty,
 )
 
-from ..blender.constants import CACHE_OPTIONS
+from ..blender.constants import CACHE_OPTIONS, LABEL_MESHERS
 from ..blender.scene_scale import register_import_scale_property, update_import_scale
 from ..importing.reload import poll_holder
 from .array_options import ArrayOption, default_scale, get_array_options
@@ -206,6 +206,15 @@ def register_scene_props():
         update=update_load_with_mask,
     )
 
+    def edit_meshing(scene, context):
+        scene.MiN_label_override = True
+
+    bpy.types.Scene.MiN_label_override = BoolProperty(options={"HIDDEN"})
+    bpy.types.Scene.MiN_label_mesher = EnumProperty(name="Labelmasking", items=LABEL_MESHERS, update=edit_meshing)
+    bpy.types.Scene.MiN_label_adaptivity = FloatProperty(name="Adaptivity", min=0, max=1, update=edit_meshing)
+    bpy.types.Scene.MiN_label_reduction_factor = IntProperty(name="Reduction Factor", min=0, update=edit_meshing)
+    bpy.types.Scene.MiN_label_max_error = FloatProperty(
+        name="Max Error", min=0, description="Maximum error in sampled voxels", update=edit_meshing)
     bpy.types.Scene.MiN_ram_status = StringProperty(options={"SKIP_SAVE"})
     bpy.types.Scene.MiN_progress_str = StringProperty(
         name="",
@@ -272,6 +281,8 @@ def unregister_scene_props():
     if _subscribe_selection in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_subscribe_selection)
     for prop in (
+        "MiN_label_override", "MiN_label_mesher", "MiN_label_adaptivity",
+        "MiN_label_reduction_factor", "MiN_label_max_error",
         "MiN_array_options",
         "MiN_channelList",
         "MiN_cache_option",

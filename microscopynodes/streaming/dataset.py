@@ -282,7 +282,7 @@ def recover_channels(nodes, previous, *, retry=False):
                                          resolution=reference_level(node), axes_order=node.get("_MiN_axes"))
             item = SourceImport.plan(data, slot=int(graph_key(node)[5:]), name=node.label,
                                      grid=product == "grid", mesh_resolution=settings.mesh_resolution,
-                                     mesher=settings.mesher)
+                                     mesher=settings.mesher, **settings.mesh_parameters)
             item.binding_id = key
             channels.append(ChannelStream.from_source(item, settings.resolution == "dynamic", options, product))
         except Exception as exc:
@@ -651,7 +651,13 @@ class StreamingDataset:
                 # Seed the recipe once. A later crop must not change shader ranges.
                 channel.channel.products["label_mesh"] = ram_import(
                     channel.channel.data, channel.mode, {"max": int(result.oid.max(initial=1))})
-            channel.scale_label = channel.next_label
+            reason = ""
+            if channel.rejected:
+                reason = " · mesh safety limit"
+            elif channel.mode == "Multiscale" and plan.level is not channel.levels[0]:
+                reason = " · streaming data budget"
+            unit = "label" if job.label_count == 1 else "labels"
+            channel.scale_label = f"{channel.next_label} · {job.label_count} {unit}{reason}"
 
     def _pump_meshes(self, interactive, render_graph, projection):
         pool = handlers.pool
@@ -662,6 +668,7 @@ class StreamingDataset:
             for channel in self.channels:
                 if channel.product == "label_mesh" and channel.pending and channel.pending[2] is None:
                     channel.set_selection((), None)
+                    channel.scale_label = channel.next_label
                     channel.pending = channel.values = None
                     channel.inputs_dirty = True
                     if self.holder_uid is None:

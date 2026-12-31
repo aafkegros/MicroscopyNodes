@@ -87,7 +87,7 @@ def check_graph_api():
         assert variants(recipes, name) == variants(stubs, name), name
     graph = member(parse(EXT / "objects/multichannel.py"), "MultiChannelObject")
     graph_stub = member(parse(STUBS / "scene.pyi"), "MultiChannelObject")
-    for name in ("import_grid", "import_mesh", "add_channel", "replace_channel"):
+    for name in ("import_grid", "import_labelmask", "add_channel", "replace_channel"):
         assert variants(graph, name) == variants(graph_stub, name), name
 
 

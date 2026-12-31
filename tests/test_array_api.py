@@ -170,13 +170,13 @@ def test_adapter_emission(sources, add, factory, representation):
     assert channels["B"].shader.emission
 
 
-def test_label_export_and_ram_rejection(sources):
+def test_label_export_and_ram(sources):
     data = np.zeros((8, 8, 8), dtype="u2")
     data[2:6, 2:6, 2:6] = 4
     with pytest.raises(TypeError, match="integer"):
         micn.add_labels(data.astype(float))
-    with pytest.raises(ValueError, match="IN_RAM"):
-        micn.add_labels(data, cache_option="IN_RAM")
+    live = micn.add_labels(data, cache_option="IN_RAM")
+    assert next(iter(live.labelmask.sources.values())).is_ram
     ds = micn.add_labels(data, channel_names=["Objects"], colormap="viridis")
     assert ds.holder.object["_MiN_cache_option"] == "TEMPORARY"
     assert ds.labelmask.exists and not ds.volume.exists and not ds.surface.exists

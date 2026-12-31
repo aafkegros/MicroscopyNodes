@@ -19,7 +19,7 @@ class LocalFileProcess:
         try:
             (self.job_dir / "request.json").write_text(
                 dataset_model.model_dump_json(include={"channels": {"__all__": {
-                    "slot": True, "name": True, "mesh_resolution": True, "mesher": True,
+                    "slot": True, "name": True, "mesh_resolution": True, "mesher": True, "mesh_parameters": True,
                     "data": {"source", "internal_path", "unit", "ix", "dataset_resolution",
                              "axes_order", "source_axes_order", "frame_start", "frame_end", "mask_path", "min_rescale_xyz"},
                     "cache_path": True, "force_remaking_files": True,

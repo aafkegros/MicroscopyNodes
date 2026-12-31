@@ -186,18 +186,8 @@ def draw_import(node, context, layout):
         layout.prop(node, "resolution")
     layout.prop(node, "cache_option")
     if "Mesher" in node.inputs:
-        from ...io.mesher import LabelMesher
-        from ...importing.preparation import default_mesher
-        layout.prop(node, "mesher")
-        layout.prop(node, "mesh_resolution")
-        backend = node.requested_settings.mesher or default_mesher(node.cache_option)
-        mesher = LabelMesher(backend, node.mesh_resolution)
-        if backend == "openvdb":
-            layout.label(text=f"Dual Contouring · Adaptivity {mesher.adaptivity:g}")
-        else:
-            layout.label(text=f"Marching Cubes · Reduction Factor {mesher.reduction_factor}")
-            if mesher.reduction_factor:
-                layout.label(text=f"Max Error {mesher.max_error} voxels")
+        from ..labelmask import draw_meshing
+        draw_meshing(layout, node, node.cache_option)
     layout.prop(node, "show_storage", emboss=False,
                 icon="TRIA_DOWN" if node.show_storage else "TRIA_RIGHT")
     if node.show_storage:
