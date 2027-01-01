@@ -478,10 +478,11 @@ def test_joint_reads_interleave_channels_skip_hits_and_bound_tasks(monkeypatch):
 
 
 @pytest.mark.parametrize("channels", [1, 2, 4, 8])
-def test_reader_concurrency_is_shared_across_channels(channels):
+def test_reader_concurrency_is_shared_across_channels(channels, monkeypatch):
     from microscopynodes.streaming.reader_worker import worker_limit
 
-    for source, expected in (("https://example.org/a.zarr", 16), ("s3://bucket/a.zarr", 16),
+    monkeypatch.setattr("os.process_cpu_count", lambda: 10)
+    for source, expected in (("https://example.org/a.zarr", 32), ("s3://bucket/a.zarr", 32),
                              ("/data/a.zarr", 4)):
         jobs = [{"channel": i, "source": source} for i in range(channels)]
         assert worker_limit(jobs) == expected

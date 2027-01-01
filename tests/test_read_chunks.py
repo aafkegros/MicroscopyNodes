@@ -79,3 +79,16 @@ def test_grouped_zarr_preview(tmp_path, version):
         assert np.count_nonzero(result) == 1
     finally:
         pool.close()
+
+
+def test_remote_thin_blocks():
+    shape = (7, 231, 356, 378)
+    chunks = (64, 1, 64, 64)
+    assert read_chunks(shape, chunks, 2, "czyx") == chunks
+    assert read_chunks(shape, chunks, 2, "czyx", remote=True) == (64, 8, 64, 64)
+    assert read_chunks(shape, chunks, 4, "czyx", remote=True) == (64, 4, 64, 64)
+    assert read_chunks(shape, chunks, 2, "czyx", remote=True, max_chunks=2) == (64, 2, 64, 64)
+    assert read_chunks(shape, chunks, 2, "czyx", remote=True, shards=(64, 8, 64, 64)) == chunks
+    assert read_chunks((100, 100, 100), (16, 16, 16), 1, "xyz", remote=True) == (16, 16, 16)
+    assert read_chunks((80, 2, 120, 110, 40), (1, 1, 64, 64, 1), 2,
+                       "tcyxz", remote=True) == (1, 1, 64, 64, 8)

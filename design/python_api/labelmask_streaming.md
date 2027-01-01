@@ -54,3 +54,24 @@ python design/python_api/labelmask_streaming.py /tmp/dino pan.csv --pan
 ```
 
 Local compressed Zarr copies use CZYX blocks of 1 × 32 × 64 × 64. Timers wrap the real reader process and Blender helper construction. Decode includes cache lookup, decompression and assembly. Mesh includes safety and preparation plus the two native stages. The CSV separates OpenVDB mask insertion or zmesh indexing (native_ms) from polygon extraction or per-ID retrieval (extract_ms). OpenVDB runs surface generation inside extraction. Transfer covers the mesh offer through detached host arrays. Write covers bulk mesh construction. Evaluation forces a fresh dependency graph update after load. Load includes worker startup and graph creation, excluding that final evaluation. Stage timings overlap the load and should not be summed. Measurements were collected on macOS with standalone bpy. Single runs are sensitive to machine load.
+
+## Remote reader comparison
+
+[Benchmark](labelmask_remote.py) · [Dino rechunking utility](rechunk_dino.py)
+
+The same s2 chromosome region (Z 80–175, Y and X 128–255, 384 source chunks) was read three times per configuration in shuffled order. Each Dask read used a fresh block cache. Every result matched the cached original exactly. These are elapsed read times, excluding metadata, meshing and Blender. Connections and server caches may be warm.
+
+| Method | Concurrency | Crop median (s) | Full s2 (s) |
+| --- | ---: | ---: | ---: |
+| Current Dask block reader | 16 | 1.82 | 31.43 |
+| Dask block reader | 32 | 1.16 | 23.49 |
+| Direct Zarr selection | 10 | 1.82 | |
+| Direct Zarr selection | 16 | 1.27 | |
+| Direct Zarr selection | 32 | 0.90 | |
+| Direct Zarr in 32-plane slabs | 32 | 0.90 | 12.96, 13.29 |
+
+Direct reads used Zarr's async concurrency setting and a dense box. On s4 and s3, separate direct reads at concurrency 32 took 0.46 and 1.68 seconds respectively. Showing s4 while loading s2 looks promising. Each overview adds work. Limit any direct path to dense cache misses and bound both slab size and in-flight work to preserve cancellation and avoid reading culled blocks. Keep the existing path for sparse selections and cache hits.
+
+A temporary local copy containing all seven channels at s2–s4 took 20.59 seconds to write and verify. With CZYX chunks of (1, 32, 64, 64) the existing local Dask path read s2 Chromosomes in 0.265 seconds (288 chunks). The local comparison also changes storage medium and compressor. A full s0–s4 conversion was not run.
+
+Run the benchmark from the repository root with `python design/python_api/labelmask_remote.py` or add `--full`. Supply a cached XYZ array as a positional argument to verify against an independent reference. Otherwise the first run supplies the comparison values.

@@ -5,9 +5,13 @@ from math import isqrt, prod
 # limit both task overhead and the extra data read for a small view.
 TARGET_BLOCKS = 65_536
 MAX_BLOCK_BYTES = 4 * 1024**2
+# For remote, thin chunks, amortize Dask scheduling without turning small
+# pans into large reads. The existing large-array task limit still applies.
+REMOTE_BLOCK_BYTES = 512 * 1024
+REMOTE_GROUP = 8
 
 
-def read_chunks(shape, chunks, itemsize, axes, *, shards=None, max_chunks=None):
+def read_chunks(shape, chunks, itemsize, axes, *, shards=None, max_chunks=None, remote=False):
     """Grow spatial reads in whole chunks, independently for each level.
 
     The task count is a target, not a reason to drop a level. Native chunks
@@ -15,10 +19,16 @@ def read_chunks(shape, chunks, itemsize, axes, *, shards=None, max_chunks=None):
     """
     block = list(chunks)
     spatial = [i for i, axis in enumerate(axes) if axis in ("x", "y", "z")]
-    while prod((n + b - 1) // b for n, b in zip(shape, block)) > TARGET_BLOCKS:
+    while True:
+        large = prod((n + b - 1) // b for n, b in zip(shape, block)) > TARGET_BLOCKS
+        if not large and (not remote or shards or not spatial):
+            break
+        longest = max((min(shape[i], block[i]) for i in spatial), default=0)
         # Prefer growing the shortest side so a small ROI stays inexpensive.
         for i in sorted(spatial, key=block.__getitem__):
             if block[i] >= shape[i]:
+                continue
+            if not large and block[i] * 4 > longest:
                 continue
             factor = 2
             if shards:
@@ -32,7 +42,11 @@ def read_chunks(shape, chunks, itemsize, axes, *, shards=None, max_chunks=None):
             candidate[i] *= factor
             if max_chunks and prod(candidate) > max_chunks * prod(chunks):
                 continue
-            if itemsize * prod(map(min, shape, candidate)) <= MAX_BLOCK_BYTES:
+            if not large and prod(candidate) > REMOTE_GROUP * prod(chunks):
+                continue
+            # Include all decoded channels and frames, even for one selected output.
+            limit = MAX_BLOCK_BYTES if large else REMOTE_BLOCK_BYTES
+            if itemsize * prod(map(min, shape, candidate)) <= limit:
                 block = candidate
                 break
         else:

@@ -16,6 +16,7 @@ import zarr
 from zarr.core.sync import sync
 
 from .chunks import read_chunks
+from .remote import RemoteStore
 
 if TYPE_CHECKING:
     import clearscale as cs
@@ -60,7 +61,8 @@ def _dask_array(array, axes):
     # Bound fan-out for unsharded stores where each chunk is a separate key.
     shards = array.shards
     chunks = read_chunks(array.shape, array.chunks, array.dtype.itemsize, axes,
-                         shards=shards, max_chunks=None if shards else 64)
+                         shards=shards, max_chunks=None if shards else 64,
+                         remote=isinstance(array.store, RemoteStore))
     return da.from_zarr(array, chunks=chunks)
 
 
@@ -103,9 +105,14 @@ class ZarrLoader:
         check_source_access(uri)
         if uri.startswith("file:"):
             uri = os.fsdecode(unquote_to_bytes(uri))
-        store = _s3_store(uri) if uri.startswith("s3://") else uri
         try:
-            return zarr.open_group(store, mode="r", **zarr_options(uri))
+            if uri.startswith("s3://"):
+                store = _s3_store(uri)
+            elif uri.startswith(("http://", "https://")):
+                store = RemoteStore.from_url(uri, read_only=True, **zarr_options(uri))
+            else:
+                store = uri
+            return zarr.open_group(store, mode="r")
         except ModuleNotFoundError as e:
             if "fsspec" not in str(e):
                 raise
@@ -201,7 +208,7 @@ def _s3_store(uri):
         import s3fs
     except ModuleNotFoundError as e:
         raise ModuleNotFoundError(f"s3 zarr requires s3fs ({_fsspec_info()})") from e
-    return s3fs.S3Map(root=uri, s3=s3fs.S3FileSystem(anon=True), check=False)
+    return RemoteStore.from_url(uri, storage_options={"anon": True}, read_only=True)
 
 
 def _fsspec_info():

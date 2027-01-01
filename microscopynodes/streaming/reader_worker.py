@@ -8,7 +8,11 @@ import sys
 def worker_limit(jobs):
     """One remote channel can have enough independent chunks to fill the pool."""
     if any(job["source"].startswith(("https://", "http://", "s3://")) for job in jobs):
-        return 16
+        if __package__:
+            from ..io.readers.remote import remote_limit
+        else:
+            from readers.remote import remote_limit
+        return remote_limit()
     return 4
 
 
