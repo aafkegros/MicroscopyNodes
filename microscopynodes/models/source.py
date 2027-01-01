@@ -91,6 +91,7 @@ class SourceModel(BaseModel):
     _source_choices: tuple = PrivateAttr(default=())
     _source_levels: tuple = PrivateAttr(default=())
     _source_chunk_bytes: int = PrivateAttr(default=0)
+    _storage_chunks: tuple[int, ...] | None = PrivateAttr(default=None)
     _source_array_cache: Any = PrivateAttr(default=None)
     _data_cache: Any = PrivateAttr(default=None) # check if necessary?
     _mask_cache: Any = PrivateAttr(default=None)

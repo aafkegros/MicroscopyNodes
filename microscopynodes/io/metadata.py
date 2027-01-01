@@ -42,6 +42,7 @@ def calibrated_data(channel_data, axes_order=None, *, pixel_size=None, **overrid
     result = type(channel_data).model_validate(data, context={"source_array": cache})
     if cache is not None:
         result._source_chunk_bytes = channel_data._source_chunk_bytes
+        result._storage_chunks = channel_data._storage_chunks
     return result
 
 

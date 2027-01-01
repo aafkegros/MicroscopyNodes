@@ -78,9 +78,11 @@ class ZarrLoader:
         from ..arrays import SourceLevel
 
         metadata = metadata or self.metadata(input_file)
-        return [
-            SourceLevel.from_array(
-                _dask_array(option["array"], axes_order or metadata["axes_order"]),
+        levels = []
+        for option in metadata["options"]:
+            array = option["array"]
+            level = SourceLevel.from_array(
+                _dask_array(array, axes_order or metadata["axes_order"]),
                 name=f"{Path(str(input_file)).name}:{option['path']}",
                 source=input_file,
                 axes_order=axes_order or metadata["axes_order"],
@@ -90,8 +92,12 @@ class ZarrLoader:
                 dataset_resolution=option["identifier"],
                 internal_path=option["path"],
             )
-            for option in metadata["options"]
-        ]
+            # One logical Dask read may fetch many individual storage keys.
+            if array.shards is None:
+                for source in level.sources:
+                    source._storage_chunks = array.chunks
+            levels.append(level)
+        return levels
 
     def metadata(self, input_file):
         file_globals, options = self.parse_zattrs(input_file)

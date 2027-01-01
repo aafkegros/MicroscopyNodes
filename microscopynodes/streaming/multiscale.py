@@ -74,6 +74,7 @@ class Level:
     axes: str = "txyz"
     # Supplied by the file reader. Local batches share only an identical array object.
     block_key: Callable[[tuple], tuple] | None = None
+    storage_chunks: tuple[int, ...] | None = None
 
     def __post_init__(self):
         # Dask supports ragged chunks, including interior chunks after slicing.
@@ -162,7 +163,8 @@ class Level:
         return cls(name, source, step,
                    tuple(relative[:3, 3]),
                    data._source_chunk_bytes or prod(source.chunksize) * source.dtype.itemsize,
-                   dict(source=data.source, path=data.internal_path, axes=axes, channel=data.ix, stride=stride), axes=axes)
+                   dict(source=data.source, path=data.internal_path, axes=axes, channel=data.ix, stride=stride),
+                   axes=axes, storage_chunks=data._storage_chunks)
 
 
 class BlockCache:
@@ -192,6 +194,26 @@ class Plan:
     hi: tuple
     blocks: tuple
     batch_size: int = 32
+
+    @property
+    def sample_bytes(self) -> int:
+        return prod(b-a for a, b in zip(self.lo, self.hi)) * self.level.array.dtype.itemsize
+
+    @property
+    def estimated_reads(self) -> int:
+        """Cold reads for a native plan. Grouped blocks align to whole storage chunks."""
+        level = self.level
+        if not level.storage_chunks or level.stride != (1, 1, 1):
+            return len(self.blocks)
+        chunks = dict(zip(level.axes, level.storage_chunks, strict=True))
+        counts = []
+        for axis, edges in zip("xyz", level.edges):
+            size = chunks.get(axis, 1)
+            counts.append(np.diff((edges + size - 1) // size))
+        if len(self.blocks) == prod(map(len, counts)):
+            return prod(int(axis.sum()) for axis in counts)
+        x, y, z = (axis.tolist() for axis in counts)
+        return sum(x[i] * y[j] * z[k] for i, j, k in self.blocks)
 
     def read(self, frame, cache, cache_bytes, *, labels=False, cancelled=None, workers=1, progress=None):
         """Assemble XYZ samples, preserving categorical IDs before label meshing."""
@@ -365,3 +387,39 @@ def plan_dynamic(levels, view, budget, *, rejected=()):
         except ViewBudgetExceeded:
             factor *= 2
     raise ViewBudgetExceeded("No visible level fits. Increase the Streaming Data Budget or narrow the view.")
+
+
+_PREVIEW_BYTES = 8 << 20
+_PREVIEW_READS = 256
+
+
+def plan_preview(levels: list[Level], view: Frustum | None, budget: int, *,
+                 target: Plan | None, rejected=()) -> Plan | None:
+    """Choose one cheap overview for a Dynamic target, or None to load it directly.
+
+    Levels are finest first, as in plan_dynamic. Only native data is eligible.
+    This decision is independent of the product and never changes the target.
+    """
+    if target is None or target.level.stride != (1, 1, 1):
+        return None
+    source = (target.level.source or {}).get("source", "")
+    remote = str(source).startswith(("https://", "http://", "s3://"))
+
+    def cost(plan):
+        samples = plan.sample_bytes / _PREVIEW_BYTES
+        return max(samples, plan.estimated_reads / _PREVIEW_READS) if remote else samples
+
+    target_cost = cost(target)
+    if target_cost <= 1:
+        return None
+    target_spacing = prod(target.level.step)
+    for level in levels:
+        if level.stride != (1, 1, 1) or prod(level.step) <= target_spacing:
+            continue
+        try:
+            preview = _candidate(level, view, min(budget, _PREVIEW_BYTES), rejected=rejected)
+        except ViewBudgetExceeded:
+            continue
+        if preview is not None and cost(preview) <= min(1., target_cost / 4):
+            return preview
+    return None
