@@ -170,14 +170,23 @@ class ChannelStream:
     def staging(self):
         return self.preview or bool(self.navigation_until)
 
-    def _navigation_plan(self, target, view, budget):
-        """Keep coverage across pans without repeatedly moving the preview crop."""
-        if (target.level.name, target.blocks) == self.key[1:3]:
+    def _navigation_plan(self, target, view, budget, *, new_frame):
+        """Preview the new timepoint within its crop, or keep coverage across a pan."""
+        if not new_frame and (target.level.name, target.blocks) == self.key[1:3]:
             return target
-        overview = plan_preview(self.levels, None, budget, target=target, rejected=self.rejected)
+        # Only pans use a stable full overview. Scrubbing respects the current
+        # frustum and slice, even when the previous frame covered the same blocks.
+        overview = plan_preview(self.levels, view if new_frame else None, budget,
+                                target=target, rejected=self.rejected)
         if overview is None:
             return target
+        if self.preview:
+            # Scrubbing during initial refinement must not lock in a coarse peak.
+            overview.intermediate = True
+            return overview
         self.navigation_until = time.monotonic() + .15
+        if new_frame:
+            return overview
         # A resident crop can still cover the new view, even at another scale.
         level = next((level for level in self.levels if level.name == self.key[1]), None)
         if level is not None and level.step == self.step:
@@ -232,22 +241,22 @@ class ChannelStream:
         else:
             try:
                 plan = self._select(self.mode, view, budget)
-                if preview and progressive and self.mode == "Multiscale":
-                    overview = plan_preview(self.levels, view, budget, target=plan, rejected=self.rejected)
-                    if overview is not None:
-                        plan = overview
-                        self.preview = True
-                elif progressive and self.preview and self.mode == "Multiscale":
-                    plan = plan_refinement(self.levels, view, budget, resident_step=self.step,
-                                           target=plan, rejected=self.rejected)
-                elif (progressive and pan and self.mode == "Multiscale" and plan
-                      and self.key and self.key[0] == frame and not addon_preferences().ram_slice_cube):
-                    # A full overview must never bypass the user's slice restriction.
-                    plan = self._navigation_plan(plan, view, budget)
-                    if plan is None:
-                        self.pending = self.staged_result = None
-                        self.last_view = state
-                        return
+                if progressive and self.mode == "Multiscale" and plan:
+                    new_frame = bool(self.key and self.key[0] != frame)
+                    if preview:
+                        overview = plan_preview(self.levels, view, budget, target=plan, rejected=self.rejected)
+                        if overview is not None:
+                            plan = overview
+                            self.preview = True
+                    elif self.preview and not new_frame:
+                        plan = plan_refinement(self.levels, view, budget, resident_step=self.step,
+                                               target=plan, rejected=self.rejected)
+                    elif new_frame or (pan and self.key and not addon_preferences().ram_slice_cube):
+                        plan = self._navigation_plan(plan, view, budget, new_frame=new_frame)
+                        if plan is None:
+                            self.pending = self.staged_result = None
+                            self.last_view = state
+                            return
             except ViewBudgetExceeded as exc:
                 self.error = ("Label mesh too complex. Choose a coarser scale or narrow the view."
                               if self.rejected else str(exc))
@@ -800,7 +809,7 @@ class StreamingDataset:
         reason = ""
         if channel.rejected:
             reason = " · mesh safety limit"
-        elif channel.mode == "Multiscale" and plan.level is not channel.levels[0] and not channel.preview:
+        elif channel.mode == "Multiscale" and plan.level is not channel.levels[0] and not channel.staging:
             reason = " · streaming data budget"
         unit = "label" if label_count == 1 else "labels"
         channel.next_label = f"{channel.next_label} · {label_count} {unit}{reason}"

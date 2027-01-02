@@ -142,6 +142,17 @@ def interactive_request(tmp_path, monkeypatch, request):
         group.create_array(f"s{i}", data=data, chunks=data.shape)
         scales[0]["datasets"].append(dict(path=f"s{i}", coordinateTransformations=[
             dict(type="scale", scale=[1, *([2**i] * 3)])]))
+    if getattr(request, "param", None) == "time":
+        scene.frame_set(0)
+        scales[0]["axes"].insert(0, dict(name="t", type="time", unit="second"))
+        for item in scales[0]["datasets"]:
+            name = item["path"]
+            data = group[name][:]
+            frames = np.stack([data, data, data])
+            for t, frame in enumerate(frames):
+                frame[1][frame[1] > 0] = 10 + t
+            group.create_array(name, data=frames, chunks=(1, *data.shape), overwrite=True)
+            item["coordinateTransformations"][0]["scale"].insert(0, 1)
     group.attrs["multiscales"] = scales
     scene.MiN_input_file = str(path)
     scene.MiN_selected_array_option = "DYNAMIC"
@@ -755,3 +766,59 @@ def test_modal_ram_log(interactive_request, monkeypatch, mode, expected):
     finally:
         job.close()
         bpy.context.scene.MiN_progress_str = ""
+
+
+@pytest.mark.parametrize("interactive_request", ["time"], indirect=True)
+@pytest.mark.parametrize("mode", ["PROGRESSIVE", "SINGLE", "switch", "scrub", "sync", "initial", "render"])
+def test_timepoint_resolution(interactive_request, mode, monkeypatch):
+    from microscopynodes.streaming import dataset
+
+    scene = bpy.context.scene
+    ds, stream = attach_preview(interactive_request)
+    grid, mask = stream.channels
+    if mode != "initial":
+        wait_until(lambda: handlers._poll() and not grid.preview)
+    start = "s1" if mode == "initial" else "s0"
+    assert grid.key[:2] == mask.key[:2] == (0, start)
+    prefs = addon_preferences()
+    if mode == "SINGLE":
+        monkeypatch.setattr(prefs, "ram_loading", "SINGLE")
+    pack = dataset.pack_samples
+    commits = []
+
+    def track(holder, channels, offline):
+        pack(holder, channels, offline)
+        assert grid.key[:2] == mask.key[:2]
+        assert grid.scale == (7 if mode == "initial" and grid.key[1] == "s1" else 240)
+        assert holder.data.attributes["oid"].data[0].value == 10 + grid.key[0]
+        commits.append(grid.key[:2])
+
+    monkeypatch.setattr(dataset, "pack_samples", track)
+    scene.frame_set(1)
+    handlers._poll()
+    kind = "target · t=1 · s0" if mode == "SINGLE" else "preview · t=1 · s1"
+    for channel in stream.channels:
+        assert f"t=0 · {start}" in channel.loading_status().splitlines()[0]
+        assert f"Loading {kind}" in channel.loading_status()
+    if mode == "scrub":
+        wait_until(lambda: handlers._poll() and grid.staged_result is not None)
+        scene.frame_set(2)
+        handlers._poll()
+        assert "Loading preview · t=2" in grid.loading_status()
+    elif mode == "switch":
+        monkeypatch.setattr(prefs, "ram_loading", "SINGLE")
+    elif mode == "sync":
+        wait_until(lambda: stream.refresh(interactive=False))
+    elif mode == "render":
+        scene.camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+        scene.collection.objects.link(scene.camera)
+        scene.render.engine = "CYCLES"
+        scene.cycles.samples = 1
+        scene.render.resolution_x = scene.render.resolution_y = 16
+        bpy.ops.render.render()
+        assert commits == [(1, "s0")]
+    frame = 2 if mode == "scrub" else 1
+    wait_until(lambda: handlers._poll() and commits and commits[-1] == (frame, "s0"))
+    levels = ["s1", "s0"] if mode in ("PROGRESSIVE", "scrub", "initial") else ["s0"]
+    assert commits == [(frame, level) for level in levels]
+    assert all(c.loading_status().startswith(f"Final · t={frame} · s0") for c in stream.channels)

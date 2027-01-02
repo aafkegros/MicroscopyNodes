@@ -12,6 +12,7 @@ Blender owns the applied geometry, offsets, mesh slots, affine, input controls, 
 | --- | --- |
 | New interactive Dynamic RAM import, Progressive | Start at a cheap overview if worthwhile, then advance one native level per update |
 | Navigation in an attached Dynamic RAM dataset, Progressive | Keep covered samples or finish one inexpensive overview, then load the settled target directly |
+| New timepoint in an attached Dynamic RAM dataset, Progressive Resolution | Preview the requested timepoint inside the current crop when worthwhile, then load its target |
 | Fixed level, synchronous Python, background or render | Wait for the requested result |
 | Explicit data replacement, append or restart | Retain usable geometry until replacement succeeds |
 | Reopen a saved scene | Show the saved holder, resume on explicit Restart RAM Reader |
@@ -101,6 +102,12 @@ The panel and the storage foldouts of Import Microscopy Volume and Import Labelm
 For an interactive pan with an established Dynamic result, derive the new target from Blender on each view change. When a full native overview meets the existing preview cost and budget limits, keep the current crop if it still covers the view. Otherwise request that overview once across overlapping moves. A full overview can include offscreen data, so skip this optimization when slice culling is enabled. Cheap targets and pyramids without a sufficiently cheap overview use the ordinary path.
 
 After 150 ms without another move, finish any pending overview and go directly to the latest target. The deadline lives only in the streaming session. Switching to Target Resolution Only or making a synchronous request bypasses the wait. Navigation shares the existing staged grid and mesh delivery and keeps the established normalization peak. It never writes visualization controls.
+
+### Timeline scrubbing
+
+Use the evaluated holder timing and each source’s frame bounds. A new source timepoint invalidates spatial coverage even when all visible blocks have the same coordinates. Select one cheap native preview of that timepoint within the current frustum and slice. Use the same 150 ms settling delay as a pan, then go directly to the target. The delay starts with the request, so a slow overview can refine immediately after it arrives. Keep the existing debounce and supersede obsolete work as the user scrubs. The previous timepoint can remain visible until a replacement is ready.
+
+If the initial import is still refining, a new preview stays provisional and continues through eligible native levels so the first target can establish the normalization peak. Subsequent timepoint changes preserve that peak. Target Resolution Only, synchronous reads and renders go directly to the requested target. The log shows source timepoints separately for displayed and incoming samples.
 
 ### Pan comparison
 
