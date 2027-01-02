@@ -1,5 +1,7 @@
 # Microscopy Nodes Python API
 
+See [remaining work](remaining_work.md) for the current priorities, documentation handoff and deferred investigations.
+
 Blender owns the scene. The Python API wraps its objects and nodes. Read the [ownership rules](implementation.md#ownership-rules-for-phase-4-and-later) and [ten workflow examples](workflows.md) for supported calls and limits.
 
 The [folder reorganization plan](folder_reorganization.md) maps current dependencies and sequences the internal moves before the Markdown reference.

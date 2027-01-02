@@ -4,6 +4,8 @@
 
 ## Decision
 
+All five phases are complete. Interactive timeline changes use the same latest-request behavior during playback and manual scrubbing. See [Timeline scrubbing](#timeline-scrubbing) for its playback limit.
+
 An interactive **new** RAM dataset in Dynamic mode may show an inexpensive native preview and then refine through each eligible native level to the current target. The first useful view should include all enabled products, including grids, surfaces and labelmasks. The cost of the preview is extra work. Measure time to first interaction and time to the target separately.
 
 Blender owns the applied geometry, offsets, mesh slots, affine, input controls, shaders and requested scale mode. Keep pending work in the existing streaming session. Never write a preview resolution back to the Scale menu, create a second dataset or duplicate the graph. Use the existing Dask reader, decoded block cache, shared input budget, mesh safety checks and holder. The shared RAM Loading switch below the budget defaults to **Progressive Resolution**. **Target Resolution Only** goes directly to the current target and bypasses any remaining intermediate levels during refinement. Both modes respect Dynamic resolution, culling and the shared budget. Fixed-scale imports remain fixed.
@@ -41,7 +43,7 @@ One full-view run on [FIBSEM_dino_masks.zarr](https://s3.embl.de/microscopynodes
 | s4 preview | 32 | 232 | 232 | 0.50 s | 0.42 s |
 | s2 target | 1,044 | 8,316 | 8,316 | 14.57 s | 14.39 s |
 
-s3 fits the byte limit but would require 1,044 reads. The read ceiling therefore selects s4. Each pyramid level has separate storage keys, so the preview adds work before the final result. This experiment measures the opportunity for an earlier first view. End-to-end responsiveness still needs testing after integration.
+s3 fits the byte limit but would require 1,044 reads. The read ceiling therefore selects s4. Each pyramid level has separate storage keys, so the preview adds work before the final result. The [remote mixed load](#remote-mixed-load) measures end-to-end responsiveness after integration.
 
 ## Phase 2. First interactive commit and refinement
 
@@ -108,6 +110,12 @@ After 150 ms without another move, finish any pending overview and go directly t
 Use the evaluated holder timing and each source’s frame bounds. A new source timepoint invalidates spatial coverage even when all visible blocks have the same coordinates. Select one cheap native preview of that timepoint within the current frustum and slice. Use the same 150 ms settling delay as a pan, then go directly to the target. The delay starts with the request, so a slow overview can refine immediately after it arrives. Keep the existing debounce and supersede obsolete work as the user scrubs. The previous timepoint can remain visible until a replacement is ready.
 
 If the initial import is still refining, a new preview stays provisional and continues through eligible native levels so the first target can establish the normalization peak. Subsequent timepoint changes preserve that peak. Target Resolution Only, synchronous reads and renders go directly to the requested target. The log shows source timepoints separately for displayed and incoming samples.
+
+### Playback limit
+
+During interactive playback, a change of source timepoint supersedes an unfinished read or mesh. Repeated changes can leave the last committed timepoint visible for the entire playback. Uncached grid reads have a 40 ms debounce before loading, and reading and meshing take additional time. The 150 ms settling delay governs refinement after a preview is requested.
+
+In a standalone Blender check using the four-level time-series fixture, 60 changes at 30 Hz alternated between t=1 and t=2 after loading t=0. Both the volume and labelmask stayed at t=0 for the two seconds of simulated playback. Both reached t=2 at s0 about 0.21 s after stopping. This measures a small local example with manually driven timer ticks. It does not predict a universal playback frame rate.
 
 ### Pan comparison
 
