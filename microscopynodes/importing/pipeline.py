@@ -284,6 +284,7 @@ def _prepare_ram(job, context, *, modal):
     # Placement and animation must span the whole edit, including the file subset.
     return job.stream.begin_load(
         request.holder, model, interactive=modal, pending_imports=pending, recipes=planned,
+        preview=modal and request.holder is None and model.dynamic_scale and not bpy.app.background,
         append=request.append or bool(request.independent),
     )
 

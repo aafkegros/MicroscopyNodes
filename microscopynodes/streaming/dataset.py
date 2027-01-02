@@ -16,7 +16,7 @@ from ..blender.keyframes import (
 from ..blender.modifiers import get_min_gn
 from ..models.units import unit_label_from_value
 from .multiscale import (
-    Level, ViewBudgetExceeded, plan_dynamic, plan_view,
+    Level, ViewBudgetExceeded, plan_dynamic, plan_preview, plan_refinement, plan_view,
 )
 from ..io.cache.artifacts import ChannelImportModel
 from ..io.histogram import HISTOGRAM_SAMPLE_SIZE, NR_HIST_BINS, normalize_volume, volume_metadata
@@ -74,6 +74,10 @@ class ChannelStream:
         self.view = None
         self.visible = True
         self.pending = None
+        # Temporary until the first full view commits. Keep pending identity
+        # alongside any completed result waiting for sibling deliveries.
+        self.preview = False
+        self.staged_result = None
         self.vertex_offset = self.mesh_slot = 0
         self.step = (1.,)*3
         self.origin = (0.,)*3
@@ -135,12 +139,14 @@ class ChannelStream:
         staged.nodes = []
         staged.requests = self.requests.copy()
         staged.inputs_dirty = False
-        staged.pending = staged.last_view = staged.values = None
+        staged.pending = staged.last_view = staged.values = staged.staged_result = None
+        staged.preview = False
         return staged
 
     def bind(self, requests, attached):
-        if self.pending and not {r.instance for r in self.requests}.intersection(r.instance for r in requests):
-            self.pending = self.last_view = None
+        if (self.pending or self.staged_result) and not {r.instance for r in self.requests}.intersection(
+                r.instance for r in requests):
+            self.pending = self.last_view = self.staged_result = None
         self.enabled = bool(requests)
         self.visible = self.enabled and requests[0].visible
         self.view = requests[0].view if requests else None
@@ -164,10 +170,19 @@ class ChannelStream:
             return
         key, budget, plan = pending
         self.rejected.add((plan.level.name, plan.level.stride))
+        if plan.intermediate:
+            # Stop refining this mesh at its last safe level for the current view.
+            for level in self.levels:
+                if level is plan.level:
+                    break
+                self.rejected.add((level.name, level.stride))
         self.pending = None
-        self.plan(self.view, key[0], budget, retry=True)
+        initial = self.preview and self.key is None
+        self.plan(self.view, key[0], budget, retry=True, preview=initial, progressive=initial)
+        if self.pending is None and not self.error and self.scale_label:
+            self.scale_label = f"{self.next_label} · mesh safety limit"
 
-    def plan(self, view, frame, budget, *, retry=False):
+    def plan(self, view, frame, budget, *, retry=False, preview=False, progressive=False):
         """Keep pending work when a pan still selects the same blocks."""
         crop = _clip_key(view)
         mesh = self.requests[0].mesh if self.visible and self.product == "label_mesh" else None
@@ -177,12 +192,22 @@ class ChannelStream:
         elif not retry:
             return
         self.error = None
+        if preview:
+            self.preview = False
         plan = None
         if not self.visible:
             self.refine = None
         else:
             try:
                 plan = self._select(self.mode, view, budget)
+                if preview and progressive and self.mode == "Multiscale":
+                    overview = plan_preview(self.levels, view, budget, target=plan, rejected=self.rejected)
+                    if overview is not None:
+                        plan = overview
+                        self.preview = True
+                elif progressive and self.preview and self.mode == "Multiscale":
+                    plan = plan_refinement(self.levels, view, budget, resident_step=self.step,
+                                           target=plan, rejected=self.rejected)
             except ViewBudgetExceeded as exc:
                 self.error = ("Label mesh too complex. Choose a coarser scale or narrow the view."
                               if self.rejected else str(exc))
@@ -195,18 +220,33 @@ class ChannelStream:
         if mesh and plan:
             key += (plan.level.stride, plan.lo, plan.hi, mesh)
         self.last_view = state
+        # A view change can promote the in-flight level to the final target
+        # without changing any blocks. Reuse its transfer and update its role.
+        current = self.staged_result[0] if self.staged_result else self.pending
+        if current and current[:2] == (key, budget):
+            if plan is not None:
+                current[2].intermediate = plan.intermediate
+            return
+        self.staged_result = None
         if self.key == key:
             self.pending = None
-        elif self.pending is None or self.pending[:2] != (key, budget):
-            # Small pans within the same blocks do not invalidate useful work.
+        else:
             self.pending = (key, budget, plan)
             self.ready_at = time.monotonic() + 0.04 if plan else 0.
+
+    @property
+    def normalization_peak(self):
+        # The overview can miss the brightest voxel or even the entire signal.
+        return None if self.preview else self.scale
 
     def normalize(self, values):
         if values is None:
             values = np.zeros((1, 1, 1), dtype="f4")
+            if self.preview and self.key:
+                # A hidden or culled delivery supplies no new calibration.
+                return values, self.scale, None, False
         sample = not bpy.app.background and values.size > HISTOGRAM_SAMPLE_SIZE
-        peak, metadata = normalize_volume(values, self.scale, sample=sample)
+        peak, metadata = normalize_volume(values, self.normalization_peak, sample=sample)
         return values, peak, metadata, sample
 
     def apply(self, key, plan, normalized):
@@ -217,7 +257,7 @@ class ChannelStream:
             self.channel.products["grid"] = ram_import(self.channel.data, self.mode, metadata)
             self.metadata_dirty = True
         self.values = values.ravel(order="F")
-        if metadata and sample and self.scale:
+        if metadata and sample and self.scale and not self.preview:
             self.refine = (self.values, -1. if values.min() < 0 else 0.)
         self.shape = values.shape
 
@@ -230,9 +270,13 @@ class ChannelStream:
             self.origin = (0., 0., 0.)
 
         self.key = key
-        self.next_label = _scale_label(self.channel.data, plan.level) if plan else "culled"
-        if plan and "t" in self.channel.data.axes_order:
-            self.next_label = f"t={key[0]} · {self.next_label}"
+        self.next_label = self.selection_label(key, plan)
+
+    def selection_label(self, key, plan):
+        if plan is None:
+            return "culled"
+        label = _scale_label(self.channel.data, plan.level)
+        return f"t={key[0]} · {label}" if "t" in self.channel.data.axes_order else label
 
     def apply_inputs(self, nodes=None):
         if nodes is None:
@@ -301,6 +345,7 @@ class StreamingDataset:
         self._staging_holder = None
         self._pending_imports = {}
         self._recipes = ()
+        self._preview_load = False
         self.slice_cube = None
         self.dataset_origin = model.dataset_origin_world if origin is None else origin
         self.registration = next(handlers.registrations)
@@ -321,7 +366,8 @@ class StreamingDataset:
         if not self.channels:
             raise ValueError("Enable a volume, surface or label mask for In RAM")
 
-    def begin_load(self, holder, model, *, interactive=True, pending_imports=(), recipes=(), append=False):
+    def begin_load(self, holder, model, *, interactive=True, pending_imports=(), recipes=(), append=False,
+                   preview=False):
         """Plan without changing an existing holder or creating a placeholder."""
         # A blank Dataset already has a holder, but its transform and frame
         # input are placeholders until the first batch is applied.
@@ -336,6 +382,7 @@ class StreamingDataset:
             if channel.binding in modes:
                 channel.mode = modes[channel.binding]
         self._recipes = recipes
+        self._preview_load = preview
         if holder is None or (append and Holder.DATASET_INPUT_SCALE not in holder):
             self.holder = None
             from ..scene import Scene
@@ -362,12 +409,16 @@ class StreamingDataset:
         self.scene_uid = self.scene.session_uid
         self.holder_uid = self.holder.session_uid
         self.needs_rebind = False
+        self._preview_load = False
         self._bind_nodes(dataset)
         # Reopening starts from the saved sockets. Write offsets only after
         # the first complete frame has replaced the saved samples.
         if not resume:
             for channel in self.channels:
                 channel.apply_inputs()
+                if channel.preview:
+                    # Even an unchanged view must now select its normal target.
+                    channel.last_view = None
         handlers.register(self)
         self.holder["_MiN_stream_id"] = self.registration
 
@@ -440,6 +491,7 @@ class StreamingDataset:
                     # Only the source descriptor and immutable levels are shared.
                     original = prior or siblings[0]
                     channel = original.for_replacement()
+                    channel.preview = original.preview
                     channel.refine = None
             assert channel is not None
             if channel.scale != key[1]:
@@ -478,7 +530,8 @@ class StreamingDataset:
             channel.requests = []
             channel.pending = channel.last_view = channel.key = None
             channel.refine = channel.values = channel.scale_label = None
-            channel.scale = channel.error = None
+            channel.scale = channel.error = channel.staged_result = None
+            channel.preview = False
         self.needs_rebind = False
         return True
 
@@ -500,6 +553,8 @@ class StreamingDataset:
             if frame.value != self.frame_offset:
                 frame.value = self.frame_offset
         for channel in self.channels:
+            if channel.metadata_dirty and channel.nodes:
+                self._refresh_histogram(channel)
             channel.apply_inputs()
             if channel.product == "label_mesh":
                 channel.values = None
@@ -510,7 +565,7 @@ class StreamingDataset:
                 channel.values = None
 
     def refine_histogram(self):
-        # Run at lower priority than visible reads. No network access or ramp edits.
+        # Run at lower priority than visible reads. No network access.
         pool = handlers.pool
         channel = next((c for c in self.channels if c.refine is not None), None)
         if pool.owner is self and self.reader.active is not channel:
@@ -533,12 +588,17 @@ class StreamingDataset:
         pool.release_grid(self)
         channel.refine = None
         meta = volume_metadata(hist, lower, 1., channel.scale)
-        ch = channel.channel
-        ch.products["grid"].metadata = meta
+        channel.channel.products["grid"].metadata = meta
+        for node in channel.nodes:
+            apply_volume_metadata(node, meta)
+        self._refresh_histogram(channel)
+
+    def _refresh_histogram(self, channel):
+        """Refresh only the data display. Blender owns ramps and thresholds after creation."""
         from ..importing import recipes
         from ..dataset import Dataset
         for obj in Dataset._from_scene(self.scene, self.holder).objects.values():
-            recipes.refresh_histogram(obj, ch, channel.nodes)
+            recipes.refresh_histogram(obj, channel.channel, channel.nodes)
 
     def _pending_groups(self, product="grid"):
         """Share a dense output only for the same sampling and normalization."""
@@ -550,7 +610,7 @@ class StreamingDataset:
             if plan is None:
                 groups[(channel,)] = [channel]
             else:
-                sample = (channel._sampling(plan.level), key, plan.lo, plan.hi, channel.scale)
+                sample = (channel._sampling(plan.level), key, plan.lo, plan.hi, channel.normalization_peak)
                 groups.setdefault(sample, []).append(channel)
         return groups.values()
 
@@ -585,12 +645,25 @@ class StreamingDataset:
                     for group, key, plan, values in staged]
         for group, key, plan, normalized in prepared:
             for stream in group:
-                stream.apply(key, plan, normalized)
+                if stream.preview and self.holder_uid is not None and plan is not None:
+                    stream.staged_result = (stream.pending, normalized)
+                else:
+                    stream.apply(key, plan, normalized)
                 stream.pending = None
         return True
 
     def loading_status(self):
         scale = handlers._loaded_scale(self.channels)
+        targets = []
+        for channel in self.channels:
+            request = channel.pending
+            if channel.staged_result is not None:
+                request = channel.staged_result[0]
+            if channel.preview and request and request[2] is not None:
+                key, _, plan = request
+                targets.append(channel.selection_label(key, plan))
+        if targets:
+            return f"Loading {', '.join(dict.fromkeys(targets))} · Showing {scale}"
         for channel in self.channels:
             if channel.pending and channel.pending[0] and "t" in channel.channel.data.axes_order:
                 requested = channel.pending[0][0]
@@ -615,10 +688,13 @@ class StreamingDataset:
             self.prepare_view(render_graph, projection=projection)
             budget = handlers.budget_for(self)
         self.last_budget = budget
+        progressive = (interactive and render_graph is None
+                       and addon_preferences().ram_loading == "PROGRESSIVE")
         for channel in self.channels:
             previous_view = channel.last_view
             frame = channel.requests[0].frame if channel.requests else None
-            channel.plan(channel.view, frame, budget)
+            channel.plan(channel.view, frame, budget, preview=self._preview_load,
+                         progressive=progressive, retry=channel.preview and not progressive)
             if previous_view != channel.last_view:
                 self.fast_until = time.monotonic() + .5
         if self in handlers.pool.mesh_queue or any(c.product == "label_mesh" for c in self.channels):
@@ -637,20 +713,48 @@ class StreamingDataset:
             if isinstance(result, Exception):
                 channel.error = str(result)
                 continue
+            if channel.preview and self.holder_uid is not None:
+                channel.staged_result = (pending, (result, job.label_count))
+            else:
+                self._apply_mesh(channel, pending, result, job.label_count)
+
+    def _apply_mesh(self, channel, pending, result, label_count):
+        key, _, plan = pending
+        channel.set_selection(key, plan)
+        channel.values = result
+        if self.holder_uid is None:
+            # Seed the recipe once. A later crop must not change shader ranges.
+            channel.channel.products["label_mesh"] = ram_import(
+                channel.channel.data, channel.mode, {"max": int(result.oid.max(initial=1))})
+        reason = ""
+        if channel.rejected:
+            reason = " · mesh safety limit"
+        elif channel.mode == "Multiscale" and plan.level is not channel.levels[0] and not channel.preview:
+            reason = " · streaming data budget"
+        unit = "label" if label_count == 1 else "labels"
+        channel.scale_label = f"{channel.next_label} · {label_count} {unit}{reason}"
+
+    def _finish_previews(self):
+        # A grid may finish several ticks before a sibling mesh. Keep the resident
+        # offsets, dimensions and keys intact until the whole batch succeeds.
+        failed = any(c.error for c in self.channels if c.preview)
+        for channel in self.channels:
+            if not channel.preview:
+                continue
+            staged = channel.staged_result
+            channel.staged_result = None
+            channel.preview = False
+            if staged is None or failed:
+                continue
+            pending, result = staged
             key, _, plan = pending
-            channel.set_selection(key, plan)
-            channel.values = result
-            if self.holder_uid is None:
-                # Seed the recipe once. A later crop must not change shader ranges.
-                channel.channel.products["label_mesh"] = ram_import(
-                    channel.channel.data, channel.mode, {"max": int(result.oid.max(initial=1))})
-            reason = ""
-            if channel.rejected:
-                reason = " · mesh safety limit"
-            elif channel.mode == "Multiscale" and plan.level is not channel.levels[0]:
-                reason = " · streaming data budget"
-            unit = "label" if job.label_count == 1 else "labels"
-            channel.scale_label = f"{channel.next_label} · {job.label_count} {unit}{reason}"
+            if plan.intermediate:
+                channel.preview = True
+                channel.last_view = None  # Recompute from Blender after this holder update.
+            if channel.product == "grid":
+                channel.apply(key, plan, result)
+            else:
+                self._apply_mesh(channel, pending, *result)
 
     def _pump_meshes(self, interactive, render_graph, projection):
         pool = handlers.pool
@@ -686,6 +790,11 @@ class StreamingDataset:
             if not self._pump_meshes(interactive, render_graph, projection):
                 return False
         if self.holder_uid is not None:
+            if any(c.preview for c in self.channels):
+                if not self._current(render_graph, projection) or any(
+                        c.preview and c.last_view is None for c in self.channels):
+                    return False
+                self._finish_previews()
             self.store_volume_data()
             for channel in self.channels:
                 # A new consumer can join a resident range without another read.

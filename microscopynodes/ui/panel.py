@@ -237,7 +237,8 @@ class TIFLoadPanel(bpy.types.Panel):
             row = layout.split(factor=0.17, align=True)
             row.label(text="Cache:")
             if storage == "IN_RAM":
-                settings = row.row(align=True)
+                ram = row.column(align=True)
+                settings = ram.row(align=True)
                 controls = settings.row(align=True)
                 controls.enabled = data_inputs_enabled
                 controls.prop(prefs, "ram_limit_mib")
@@ -246,6 +247,7 @@ class TIFLoadPanel(bpy.types.Panel):
                     restart = settings.row(align=True)
                     restart.alert = stopped
                     restart.operator("microscopynodes.restart_reader", text="", icon="FILE_REFRESH")
+                ram.row(align=True).prop(prefs, "ram_loading", expand=True)
                 if wm.MiN_load_running:
                     layout.label(text="Loading…")
                 elif stopped:

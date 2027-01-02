@@ -194,6 +194,7 @@ class Plan:
     hi: tuple
     blocks: tuple
     batch_size: int = 32
+    intermediate: bool = False  # Host scheduling only. The reader handles one level.
 
     @property
     def sample_bytes(self) -> int:
@@ -423,3 +424,21 @@ def plan_preview(levels: list[Level], view: Frustum | None, budget: int, *,
         if preview is not None and cost(preview) <= min(1., target_cost / 4):
             return preview
     return None
+
+
+def plan_refinement(levels, view, budget, *, resident_step, target, rejected=()):
+    """Take one native step toward the current target, or use the target directly."""
+    if target is None or target.level.stride != (1, 1, 1):
+        return target
+    finest, resident = prod(target.level.step), prod(resident_step)
+    for level in reversed(levels):
+        if level.stride != (1, 1, 1) or not finest < prod(level.step) < resident:
+            continue
+        try:
+            plan = _candidate(level, view, budget, rejected=rejected)
+        except ViewBudgetExceeded:
+            continue
+        if plan is not None:
+            plan.intermediate = True
+            return plan
+    return target

@@ -69,7 +69,6 @@ def apply_volume_metadata(node, metadata):
     node.inputs["VDB Minimum"].default_value = metadata["vdb_min"]
     node.inputs["VDB Maximum"].default_value = metadata["vdb_max"]
     node.inputs["Original Maximum"].default_value = metadata["data_max"]
-    node.inputs["Grid Name"].default_value = "data"
 
 
 def prepared_product(node: bpy.types.Node, source: SourceImport):
@@ -116,6 +115,7 @@ def bind_grid_data(node, artifact):
     """Switch storage without changing the instance's affine, label or display controls."""
     inputs = {"Source": "VDB", "Scale Mode": "Static Scale", **artifact.constructors[0]}
     node.inputs["Scale Mode"].hide = artifact.file_backed
+    node.inputs["Grid Name"].default_value = "data"
     apply_volume_metadata(node, artifact.metadata)
     _write_import_inputs(node, inputs)
 

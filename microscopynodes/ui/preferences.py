@@ -60,6 +60,14 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
         name="Streaming Data Budget (MiB)", default=512, min=1, soft_max=8192,
         description="Shared size of uncompressed samples at their native dtype. The decoded cache uses up to 25% extra. Processing and Blender geometry use additional memory",
     )
+    ram_loading: EnumProperty(
+        name="RAM Loading",
+        items=[
+            ("PROGRESSIVE", "Progressive", "Show a quick overview when available and refine through each native scale"),
+            ("SINGLE", "Single Scale", "Load the current target directly. Dynamic resolution still follows the view and budget"),
+        ],
+        default="PROGRESSIVE",
+    )
     ram_slice_cube: BoolProperty(
         name="Cull by Slice Cube", default=False,
         description="Only read chunks intersecting each dataset's Slice Cube, in addition to view culling",
@@ -132,7 +140,7 @@ def addon_preferences(context: bpy.types.Context | None = None):
                 n_default_channels=8,
                 rescale_trigger_gib=1.0,
                 slice_cube_mode="SHADER",
-                ram_limit_mib=512, ram_view="AUTO", ram_slice_cube=False,
+                ram_limit_mib=512, ram_loading="PROGRESSIVE", ram_view="AUTO", ram_slice_cube=False,
                 channels=[default_channel(ix) for ix in range(8)],
             )
         return DEFAULT_PREFERENCES

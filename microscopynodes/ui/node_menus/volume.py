@@ -152,6 +152,7 @@ def _storage(node, context, layout):
         prefs = addon_preferences(context)
         if isinstance(prefs, bpy.types.AddonPreferences):
             layout.prop(prefs, "ram_limit_mib")
+            layout.row(align=True).prop(prefs, "ram_loading", expand=True)
             layout.prop(prefs, "ram_view", text="Shared culling")
             layout.prop(prefs, "ram_slice_cube", text="Shared slice culling")
         else:
