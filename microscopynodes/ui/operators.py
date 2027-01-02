@@ -112,6 +112,16 @@ class ImportOperator:
         report_load_error(self, context, error)
         return {'CANCELLED'}
 
+    def _show_progress(self, context):
+        if self.job.stream is not None:
+            progress = self.job.stream.loading_status() or "Preparing RAM data…"
+        elif self.job.worker is not None:
+            progress = self.job.worker.progress()
+        else:
+            return
+        if progress is not None and context.scene.MiN_progress_str != progress:
+            context.scene.MiN_progress_str = progress
+
     def modal(self, context, event):
         if (context.window_manager.MiN_cancel_load_requested or event.type in {'RIGHTMOUSE', 'ESC'}
                 or context.scene != self.job.request.scene):
@@ -125,12 +135,9 @@ class ImportOperator:
         try:
             if bpy.app.is_job_running("RENDER"):
                 return {'RUNNING_MODAL'}
-            if self.job.worker is not None:
-                progress = self.job.worker.progress()
-                if progress is not None:
-                    context.scene.MiN_progress_str = progress
             if self.job.poll(context):
                 return self._finish(context)
+            self._show_progress(context)
             if self.job.stream is not None and self.job.stream.reader.timed_out(self.load_deadline):
                 raise TimeoutError("Timed out loading the initial volume data")
             return {'RUNNING_MODAL'}
@@ -149,6 +156,7 @@ class ImportOperator:
             self.job = prepare_data(request, context=context, modal=not bpy.app.background)
             if self.job.ready:
                 return self._finish(context)
+            self._show_progress(context)
             ram = self.job.stream is not None
             self.load_deadline = time.monotonic() + 120
             wm.MiN_cancel_load_requested = False

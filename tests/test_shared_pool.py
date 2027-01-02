@@ -8,24 +8,26 @@ import tifffile
 
 from microscopynodes.streaming.dataset import _scale_label
 from microscopynodes.streaming.handlers import (
-    _budgets, _loaded_scale, _poll, pool, _refresh_scene, _streams, stop_streams,
+    _budgets, _channel_lines, _poll, pool, _refresh_scene, _streams, stop_streams,
 )
 from microscopynodes.ui.preferences import addon_preferences
 
 
-def test_loaded_scale():
+def test_channel_lines():
     data = SimpleNamespace(affine_matrix=np.diag([0.1, 0.1, 0.5, 1]), unit=1e-6)
     level = SimpleNamespace(source={"path": "s1"}, step=(2, 2, 1))
     a, b = [SimpleNamespace(enabled=True, channel=SimpleNamespace(name=name, data=SimpleNamespace(source="one.tif")), scale_label=_scale_label(data, level))
             for name in ("DNA", "GFP")]
-    assert _loaded_scale([a, b]) == "s1 · 0.2 × 0.2 × 0.5 µm"
+    for channel in (a, b):
+        channel.loading_status = lambda c=channel, **kwargs: c.scale_label
+    assert _channel_lines([a, b]) == "s1 · 0.2 × 0.2 × 0.5 µm"
     b.scale_label = _scale_label(data, SimpleNamespace(source={"path": "s1"}, step=(4, 4, 2)))
-    assert _loaded_scale([a, b]) == "DNA: s1 · 0.2 × 0.2 × 0.5 µm, GFP: s1 · 0.4 × 0.4 × 1 µm"
+    assert _channel_lines([a, b]) == "DNA · s1 · 0.2 × 0.2 × 0.5 µm\nGFP · s1 · 0.4 × 0.4 × 1 µm"
     b.channel.data.source = "two.tif"
-    assert _loaded_scale([a, b]).splitlines() == [
+    assert _channel_lines([a, b]).splitlines() == [
         f"one.tif · {a.scale_label}", f"two.tif · {b.scale_label}"]
     a.scale_label = "culled"
-    assert _loaded_scale([a]) == "culled"
+    assert _channel_lines([a]) == "culled"
 
 
 def test_dataset_shares_split_by_channel(monkeypatch):
@@ -68,7 +70,7 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         assert len(_streams) == 10
         assert all(s.last_budget == (1 << 20) // 10 for s in _streams)
         assert all(s.channels[0].shape == (32, 32, 16) for s in _streams)
-        assert _loaded_scale(_streams[0].channels) == "t=0 · 2 × 2 × 2 µm"
+        assert _channel_lines(_streams[0].channels) == "Final · t=0 · 2 × 2 × 2 µm"
         assert len({id(s.reader) for s in _streams}) == 1
 
         def request(stream, frame):
@@ -80,7 +82,8 @@ def test_ten_files_share_budget_and_worker(tmp_path, monkeypatch):
         for stream in _streams:
             request(stream, 1)
         _refresh_scene(scene, budget_only=True)
-        assert scene.MiN_ram_status.startswith("Loading t=1 · Showing t=0 · ")
+        assert scene.MiN_ram_status.startswith("Showing · t=0 · ")
+        assert "\nLoading target · t=1 · " in scene.MiN_ram_status
         process = pool.reader.process
         assert pool.owner is _streams[0] and len(pool.waiting) == 9
         request(_streams[1], 2)
@@ -146,7 +149,7 @@ def test_stream_survives_undo_redo(tmp_path):
         for operation in (bpy.ops.ed.undo, bpy.ops.ed.redo):
             assert operation() == {"FINISHED"}
             assert _poll() is not None
-            assert stream.scene.MiN_ram_status == _loaded_scale(stream.channels)
+            assert stream.scene.MiN_ram_status == _channel_lines(stream.channels)
             assert stream.channels[0].key
             assert stream.channels[0].nodes[0].inputs["Holder"].default_value == stream.holder
         bpy.data.objects.remove(stream.holder, do_unlink=True)

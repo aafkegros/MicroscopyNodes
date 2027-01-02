@@ -74,8 +74,8 @@ class ChannelStream:
         self.view = None
         self.visible = True
         self.pending = None
-        # Temporary until the first full view commits. Keep pending identity
-        # alongside any completed result waiting for sibling deliveries.
+        # Navigation shares staging with initial previews but keeps the calibrated peak.
+        self.navigation_until = 0.
         self.preview = False
         self.staged_result = None
         self.vertex_offset = self.mesh_slot = 0
@@ -140,6 +140,8 @@ class ChannelStream:
         staged.requests = self.requests.copy()
         staged.inputs_dirty = False
         staged.pending = staged.last_view = staged.values = staged.staged_result = None
+        staged.scale = self.normalization_peak
+        staged.navigation_until = 0.
         staged.preview = False
         return staged
 
@@ -164,6 +166,29 @@ class ChannelStream:
         levels = self.levels if mode == "Multiscale" else [self.static_level]
         return select(levels, view, budget, rejected=self.rejected)
 
+    @property
+    def staging(self):
+        return self.preview or bool(self.navigation_until)
+
+    def _navigation_plan(self, target, view, budget):
+        """Keep coverage across pans without repeatedly moving the preview crop."""
+        if (target.level.name, target.blocks) == self.key[1:3]:
+            return target
+        overview = plan_preview(self.levels, None, budget, target=target, rejected=self.rejected)
+        if overview is None:
+            return target
+        self.navigation_until = time.monotonic() + .15
+        # A resident crop can still cover the new view, even at another scale.
+        level = next((level for level in self.levels if level.name == self.key[1]), None)
+        if level is not None and level.step == self.step:
+            try:
+                visible = target if level is target.level else plan_view([level], view, budget)
+            except ViewBudgetExceeded:
+                return overview
+            if visible and set(visible.blocks).issubset(self.key[2]):
+                return None  # Hold the current geometry until the view settles.
+        return overview
+
     def reject_mesh(self, pending):
         """Handle a mesh complexity refusal only for the still-current generation."""
         if pending is not self.pending or self.product != "label_mesh":
@@ -186,11 +211,18 @@ class ChannelStream:
         """Keep pending work when a pan still selects the same blocks."""
         crop = _clip_key(view)
         mesh = self.requests[0].mesh if self.visible and self.product == "label_mesh" else None
-        state = (self.mode, frame, budget, crop, mesh) if self.visible else ()
-        if state != self.last_view:
+        state = (self.mode, frame, budget, mesh, crop) if self.visible else ()
+        previous = self.last_view
+        pan = (crop and previous and previous != state and previous[:-1] == state[:-1])
+        if state != previous:
             self.rejected.clear()
         elif not retry:
-            return
+            # Finish an in-flight overview before refining a stationary view.
+            if not self.navigation_until:
+                return
+            if progressive and (self.pending or self.staged_result or time.monotonic() < self.navigation_until):
+                return
+        self.navigation_until = 0.
         self.error = None
         if preview:
             self.preview = False
@@ -208,6 +240,14 @@ class ChannelStream:
                 elif progressive and self.preview and self.mode == "Multiscale":
                     plan = plan_refinement(self.levels, view, budget, resident_step=self.step,
                                            target=plan, rejected=self.rejected)
+                elif (progressive and pan and self.mode == "Multiscale" and plan
+                      and self.key and self.key[0] == frame and not addon_preferences().ram_slice_cube):
+                    # A full overview must never bypass the user's slice restriction.
+                    plan = self._navigation_plan(plan, view, budget)
+                    if plan is None:
+                        self.pending = self.staged_result = None
+                        self.last_view = state
+                        return
             except ViewBudgetExceeded as exc:
                 self.error = ("Label mesh too complex. Choose a coarser scale or narrow the view."
                               if self.rejected else str(exc))
@@ -216,6 +256,12 @@ class ChannelStream:
                     self.pending = None
                     self.last_view = state
                     return
+        # Undo and offline reopening can restore a coarse preview. When the
+        # first delivery is finer, establish its peak from the new samples.
+        if self.key is None and self.nodes and self.product == "grid" and plan:
+            saved_step = self.nodes[0].inputs["Voxel Size"].default_value
+            if np.prod(plan.level.step) < np.prod(saved_step) and not np.allclose(plan.level.step, saved_step):
+                self.scale = None
         key = (frame, plan.level.name, plan.blocks) if plan else ()
         if mesh and plan:
             key += (plan.level.stride, plan.lo, plan.hi, mesh)
@@ -277,6 +323,41 @@ class ChannelStream:
             return "culled"
         label = _scale_label(self.channel.data, plan.level)
         return f"t={key[0]} · {label}" if "t" in self.channel.data.axes_order else label
+
+    def loading_status(self, *, initial=False, interrupted=False):
+        """Describe the packed result separately from work awaiting a holder update."""
+        shown = self.scale_label
+        if not self.enabled:
+            return "Excluded"
+        if self.error:
+            return f"Showing · {shown}" if shown else "Load failed"
+
+        request = self.staged_result[0] if self.staged_result else self.pending
+        if request and request[2] is not None:
+            key, _, plan = request
+            preview = plan.intermediate or self.navigation_until or (initial and self.preview)
+            kind = "preview" if preview else "target"
+            action = f"Loading {kind} · {self.selection_label(key, plan)}"
+        elif self.values is not None:
+            kind = "preview" if self.preview else "target"
+            action = f"Preparing {kind} · {self.next_label}"
+        elif initial:
+            return ""  # Unchanged input retained during an append or replacement.
+        elif request:
+            action = "Culling…"
+        elif self.staging:
+            action = "Refinement pending"
+        elif shown:
+            if shown == "culled":
+                return "Culled"
+            return f"Showing · {shown}" if interrupted else f"Final · {shown}"
+        else:
+            return ""
+
+        if not shown or initial:
+            return action
+        label = "Showing preview" if self.preview else "Showing"
+        return f"{label} · {shown}\n{action}"
 
     def apply_inputs(self, nodes=None):
         if nodes is None:
@@ -553,13 +634,13 @@ class StreamingDataset:
             if frame.value != self.frame_offset:
                 frame.value = self.frame_offset
         for channel in self.channels:
-            if channel.metadata_dirty and channel.nodes:
-                self._refresh_histogram(channel)
-            channel.apply_inputs()
-            if channel.product == "label_mesh":
-                channel.values = None
-            elif channel.values is not None:
-                if channel.key:  # A cleared grid can still have a budget error.
+            # A staged replacement binds its consumers only during attach().
+            if channel.nodes:
+                if channel.metadata_dirty:
+                    self._refresh_histogram(channel)
+                channel.apply_inputs()
+            if channel.values is not None:
+                if channel.product == "grid" and channel.key:  # A cleared grid can still have a budget error.
                     channel.error = None
                 channel.scale_label = channel.next_label
                 channel.values = None
@@ -645,30 +726,20 @@ class StreamingDataset:
                     for group, key, plan, values in staged]
         for group, key, plan, normalized in prepared:
             for stream in group:
-                if stream.preview and self.holder_uid is not None and plan is not None:
+                if stream.staging and self.holder_uid is not None and plan is not None:
                     stream.staged_result = (stream.pending, normalized)
                 else:
                     stream.apply(key, plan, normalized)
                 stream.pending = None
         return True
 
-    def loading_status(self):
-        scale = handlers._loaded_scale(self.channels)
-        targets = []
-        for channel in self.channels:
-            request = channel.pending
-            if channel.staged_result is not None:
-                request = channel.staged_result[0]
-            if channel.preview and request and request[2] is not None:
-                key, _, plan = request
-                targets.append(channel.selection_label(key, plan))
-        if targets:
-            return f"Loading {', '.join(dict.fromkeys(targets))} · Showing {scale}"
-        for channel in self.channels:
-            if channel.pending and channel.pending[0] and "t" in channel.channel.data.axes_order:
-                requested = channel.pending[0][0]
-                return f"Loading t={requested} · Showing {scale}" if scale else f"Loading t={requested}"
-        return f"Loading… {scale}".rstrip()
+    def loading_status(self, channel=None):
+        # A failed sibling can prevent an entire staged batch from committing.
+        interrupted = any(c.error for c in self.channels)
+        initial = self.holder_uid is None
+        if channel is not None:
+            return channel.loading_status(initial=initial, interrupted=interrupted)
+        return handlers._channel_lines(self.channels, initial=initial, interrupted=interrupted)
 
     def _read_now(self, render_graph, projection):
         """Renders and background imports must finish before Blender continues."""
@@ -713,7 +784,7 @@ class StreamingDataset:
             if isinstance(result, Exception):
                 channel.error = str(result)
                 continue
-            if channel.preview and self.holder_uid is not None:
+            if channel.staging and self.holder_uid is not None:
                 channel.staged_result = (pending, (result, job.label_count))
             else:
                 self._apply_mesh(channel, pending, result, job.label_count)
@@ -732,18 +803,20 @@ class StreamingDataset:
         elif channel.mode == "Multiscale" and plan.level is not channel.levels[0] and not channel.preview:
             reason = " · streaming data budget"
         unit = "label" if label_count == 1 else "labels"
-        channel.scale_label = f"{channel.next_label} · {label_count} {unit}{reason}"
+        channel.next_label = f"{channel.next_label} · {label_count} {unit}{reason}"
 
     def _finish_previews(self):
         # A grid may finish several ticks before a sibling mesh. Keep the resident
         # offsets, dimensions and keys intact until the whole batch succeeds.
-        failed = any(c.error for c in self.channels if c.preview)
+        failed = any(c.error for c in self.channels if c.staging)
         for channel in self.channels:
-            if not channel.preview:
+            if not channel.staging:
                 continue
             staged = channel.staged_result
             channel.staged_result = None
             channel.preview = False
+            if failed:
+                channel.navigation_until = 0.
             if staged is None or failed:
                 continue
             pending, result = staged
@@ -790,7 +863,7 @@ class StreamingDataset:
             if not self._pump_meshes(interactive, render_graph, projection):
                 return False
         if self.holder_uid is not None:
-            if any(c.preview for c in self.channels):
+            if any(c.staging for c in self.channels):
                 if not self._current(render_graph, projection) or any(
                         c.preview and c.last_view is None for c in self.channels):
                     return False
@@ -803,7 +876,7 @@ class StreamingDataset:
         elif interactive:
             # Recheck the final placement and animation when the holder is attached.
             self.last_budget = None
-        return True
+        return not any(c.navigation_until for c in self.channels)
 
     def _poll_reads(self, render_graph, projection):
         pool = handlers.pool

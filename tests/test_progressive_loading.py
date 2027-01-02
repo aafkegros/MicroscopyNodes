@@ -10,8 +10,7 @@ from microscopynodes.io.metadata import calibrated_data
 from microscopynodes.io.readers.zarr import RemoteStore, ZarrLoader
 from microscopynodes.streaming import handlers
 from microscopynodes.streaming.multiscale import Frustum, Level, plan_dynamic, plan_preview, plan_refinement, plan_view
-
-from .test_ram_reload import reload_scene
+from microscopynodes.ui.preferences import addon_preferences
 
 REMOTE = "https://example.invalid/thin.zarr"
 BUDGET = 64 << 20
@@ -107,18 +106,23 @@ def test_remote_unknown_layout_requires_fourfold_improvement(reads, eligible):
 
 
 @pytest.fixture
-def interactive_request(tmp_path, monkeypatch, reload_scene):
+def interactive_request(tmp_path, monkeypatch, request):
     from types import SimpleNamespace
     from microscopynodes.streaming import dataset, multiscale
     from microscopynodes.ui.operators import gui_request
     from .test_ram_label_pyramids import pyramid
 
-    scene, prefs = reload_scene
+    # A clean scene also isolates save/reopen, restart and history checks.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene, prefs = bpy.context.scene, addon_preferences()
+    scene.MiN_cache_option = "IN_RAM"
+    scene.MiN_cache_path = str(tmp_path)
+    monkeypatch.setattr(prefs, "ram_view", "NONE")
     # Keep real Blender nodes, a real reader process and a small four-level pyramid.
     # Drive the GUI timer manually in background pytest.
     app = SimpleNamespace(background=False, handlers=bpy.app.handlers, timers=bpy.app.timers,
                           is_job_running=bpy.app.is_job_running)
-    ui = SimpleNamespace(app=app, context=bpy.context, data=bpy.data)
+    ui = SimpleNamespace(app=app, context=bpy.context, data=bpy.data, path=bpy.path)
     monkeypatch.setattr(dataset, "bpy", ui)
     monkeypatch.setattr(pipeline, "bpy", ui)
     monkeypatch.setattr(handlers, "bpy", ui)
@@ -129,6 +133,8 @@ def interactive_request(tmp_path, monkeypatch, reload_scene):
     # The overview misses the bright signal and has a different distribution.
     group = zarr.open_group(path, mode="r+")
     group["s0"][0] = np.broadcast_to(np.array([0, 10, 40, 80, 120, 240], "u1"), (96, 96, 16, 6)).reshape((96,)*3)
+    if getattr(request, "param", None) == "pan":
+        group.create_array("s0", data=group["s0"][:], chunks=(1, 96, 96, 24), overwrite=True)
     scales = group.attrs["multiscales"]
     for i, size in [(2, 24), (3, 12)]:
         data = np.zeros((2, size, size, size), dtype="u1")
@@ -142,7 +148,10 @@ def interactive_request(tmp_path, monkeypatch, reload_scene):
     for ch in scene.MiN_channelList:
         ch.volume = ch.surface = ch.ix == 0
         ch.labelmask = ch.ix == 1
-    return gui_request(bpy.context)
+    try:
+        yield gui_request(bpy.context)
+    finally:
+        handlers.stop_streams()
 
 
 def wait_until(done):
@@ -189,7 +198,9 @@ def test_preview_attachment_and_refinement(interactive_request, monkeypatch):
     def refined():
         handlers._poll()
         if len(commits) == 1:
-            assert "Loading s0" in scene.MiN_ram_status and "s1" in scene.MiN_ram_status.partition("Showing ")[2]
+            assert "Showing preview · s1" in scene.MiN_ram_status
+            assert "Loading target · s0" in scene.MiN_ram_status
+            assert "Final" not in scene.MiN_ram_status
             assert grid.key[1] == mask.key[1] == "s1"
             return False
         return True
@@ -200,6 +211,7 @@ def test_preview_attachment_and_refinement(interactive_request, monkeypatch):
     assert tuple(mask.nodes[0].inputs["Voxel Size"].default_value) == (1.,)*3
     assert all(c.mode == "Multiscale" and not c.error for c in stream.channels)
     assert "s1" not in scene.MiN_ram_status
+    assert "Final · s0" in scene.MiN_ram_status
 
 
 @pytest.mark.parametrize("mode", ["synchronous", "background", "fixed", "single"])
@@ -207,13 +219,14 @@ def test_direct_target(interactive_request, mode, monkeypatch):
     if mode == "background":
         monkeypatch.setattr(pipeline.bpy.app, "background", True)
     elif mode == "single":
-        from microscopynodes.ui.preferences import addon_preferences
         monkeypatch.setattr(addon_preferences(), "ram_loading", "SINGLE")
         assert interactive_request.model.dynamic_scale
     elif mode == "fixed":
         interactive_request.model.dynamic_scale = False
     job = pipeline.prepare_data(interactive_request, modal=mode != "synchronous")
     try:
+        if mode == "single":
+            assert job.stream.loading_status().startswith("Loading target · s0")
         wait_until(lambda: job.poll(bpy.context))
         assert all(c.key[1] == "s0" and not c.preview for c in job.stream.channels)
     finally:
@@ -242,6 +255,8 @@ def test_failed_mesh_retains_entire_preview(interactive_request, monkeypatch):
         handlers._poll()
     assert "test refinement failure" in bpy.context.scene.MiN_progress_str
     assert len(failures) == 1
+    assert "Final" not in stream.loading_status()
+    assert stream.loading_status(grid).startswith("Showing · s1")
     assert ds.holder.object.data == original
     assert grid.key[1] == mask.key[1] == "s1"
     assert grid.nodes[0].inputs["Size X"].default_value == 48
@@ -249,7 +264,6 @@ def test_failed_mesh_retains_entire_preview(interactive_request, monkeypatch):
 
 
 def test_preview_becomes_target_when_budget_changes(interactive_request, monkeypatch):
-    from microscopynodes.ui.preferences import addon_preferences
 
     ds, stream = attach_preview(interactive_request)
     original = ds.holder.object.data
@@ -415,7 +429,6 @@ def test_late_ramp_edit_and_driver(interactive_request):
 @pytest.mark.parametrize("change", ["none", "budget", "synchronous", "single"])
 def test_progressive_native_steps(interactive_request, monkeypatch, change):
     from microscopynodes.streaming import multiscale
-    from microscopynodes.ui.preferences import addon_preferences
 
     monkeypatch.setattr(multiscale, "_PREVIEW_BYTES", 2048)
     ds, stream = attach_preview(interactive_request)
@@ -474,3 +487,271 @@ def test_intermediate_mesh_limit_keeps_safe_level(interactive_request, monkeypat
     assert grid.key[1] == "s0" and mask.key[1] == "s3"
     assert ds.holder.object.data.polygons
     assert "mesh safety limit" in mask.scale_label
+
+
+def test_cancel_before_preview(interactive_request):
+    before = set(bpy.context.scene.objects)
+    job = pipeline.prepare_data(interactive_request, modal=True)
+    stream = job.stream
+    try:
+        assert all(c.preview for c in stream.channels)
+        assert not job.ready
+    finally:
+        job.close()
+    assert not handlers._streams and set(bpy.context.scene.objects) == before
+    assert not handlers.pool.tickets and not handlers.pool.mesh_queue
+    assert handlers.pool.reader.process is None
+
+
+def test_preview_offline_reopen_and_restart(interactive_request, tmp_path):
+    from pathlib import Path
+    from microscopynodes import Dataset
+
+    ds, stream = attach_preview(interactive_request)
+    holder = ds.holder.object
+    name = holder.name
+    counts = len(holder.data.vertices), len(holder.data.polygons)
+    path = Path(stream.channels[0].channel.data.source)
+    blend = str(tmp_path / "preview.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=blend, copy=True, relative_remap=False)
+    offline = path.rename(tmp_path / "offline.zarr")
+    bpy.ops.wm.open_mainfile(filepath=blend, load_ui=False)
+    restored = Dataset.from_holder(bpy.data.objects[name])
+    holder = restored.holder.object
+    assert not handlers._streams and handlers.pool.reader.process is None
+    assert (len(holder.data.vertices), len(holder.data.polygons)) == counts
+    node = next(iter(restored.volume.sources.values())).node
+    assert node.inputs["Size X"].default_value == 48
+    assert node.inputs["Original Maximum"].default_value == 7
+    offline.rename(path)
+    assert not handlers.restart_reader()
+    resumed = handlers.stream_for_holder(holder)
+    wait_until(lambda: handlers._poll() and all(c.key for c in resumed.channels))
+    assert len(resumed.channels) == 2 and all(c.key[1] == "s0" for c in resumed.channels)
+    assert node.inputs["Size X"].default_value == 96
+    assert node.inputs["Original Maximum"].default_value == 240
+
+
+def test_preview_undo_redo_and_delete(interactive_request):
+    ds, stream = attach_preview(interactive_request)
+    bpy.ops.ed.undo_push(message="Preview")
+    ds.holder.object.location.x += 1
+    bpy.ops.ed.undo_push(message="Moved")
+    for operation in (bpy.ops.ed.undo, bpy.ops.ed.redo):
+        assert operation() == {"FINISHED"}
+        wait_until(lambda: handlers._poll() and all(c.key for c in stream.channels))
+        assert all(c.key[1] == "s0" and not c.error for c in stream.channels)
+        assert stream.channels[0].nodes[0].inputs["Original Maximum"].default_value == 240
+    bpy.data.objects.remove(stream.holder, do_unlink=True)
+    assert handlers._poll() is None
+    assert not handlers.pool.tickets and not handlers.pool.mesh_queue
+
+
+def test_render_during_preview(interactive_request, monkeypatch):
+    from microscopynodes.streaming import multiscale
+
+    monkeypatch.setattr(multiscale, "_PREVIEW_BYTES", 2048)
+    scene = bpy.context.scene
+    scene.camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(scene.camera)
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 1
+    scene.render.resolution_x = scene.render.resolution_y = 16
+    _, stream = attach_preview(interactive_request)
+    assert all(c.pending[2].level.name == "s2" for c in stream.channels)
+    rendered = []
+
+    def capture(*_):
+        rendered.append([(c.key[1], c.preview, c.pending) for c in stream.channels])
+
+    bpy.app.handlers.render_post.append(capture)
+    try:
+        bpy.ops.render.render()
+    finally:
+        bpy.app.handlers.render_post.remove(capture)
+    assert rendered == [[("s0", False, None)] * 2]
+    assert stream.channels[0].nodes[0].inputs["Original Maximum"].default_value == 240
+
+
+def test_replace_source_during_preview(interactive_request):
+    ds, previous = attach_preview(interactive_request)
+    volume = next(iter(ds.volume.sources.values()))
+    volume.update_source(np.full((8, 8, 8), 33, "u1"), axes_order="zyx")
+    current = handlers.stream_for_holder(ds.holder.object)
+    assert previous not in handlers._streams and previous not in handlers.pool.tickets
+    assert volume.node.inputs["Size X"].default_value == 8
+    assert volume.node.inputs["Original Maximum"].default_value == 33
+    surface = next(iter(ds.surface.sources.values()))
+    assert surface.node.inputs["Size X"].default_value == 96
+    assert surface.node.inputs["Original Maximum"].default_value == 240
+    finish_refinement(current)
+    assert volume.node.inputs["Original Maximum"].default_value == 33
+
+
+def test_mixed_storage_preview(interactive_request, tmp_path):
+    from microscopynodes.io.cache.generate import channel_cache_path, prepare_channel_files
+
+    grid, _ = interactive_request.model.channels
+    grid.cache_option = "PATH"
+    grid.cache_root = str(tmp_path)
+    grid.cache_path = channel_cache_path("PATH", grid.cache_root, grid.data.source)
+    prepare_channel_files(grid)
+    ds, stream = attach_preview(interactive_request)
+    mask, = stream.channels
+    assert mask.product == "label_mesh" and mask.key[1] == "s1"
+    volume = next(iter(ds.volume.sources.values()))
+    files = list(tmp_path.rglob("*.vdb"))
+    assert files and volume.cache_option == "PATH"
+    timestamps = [p.stat().st_mtime_ns for p in files]
+    finish_refinement(stream)
+    assert mask.key[1] == "s0"
+    assert volume.cache_option == "PATH" and volume.node.inputs["Holder"].default_value == stream.holder
+    assert timestamps == [p.stat().st_mtime_ns for p in files]
+
+
+def test_two_holders_independent_targets(interactive_request, tmp_path, monkeypatch):
+    from microscopynodes import SourceModel
+    from microscopynodes.ui.operators import gui_request
+    from .test_ram_label_pyramids import pyramid
+
+    monkeypatch.setattr(addon_preferences(), "ram_limit_mib", 4)
+    monkeypatch.setattr("microscopynodes.streaming.multiscale._PREVIEW_BYTES", 216 << 10)
+    wider = pyramid(tmp_path / "wide.zarr", "u2")
+    interactive_request.model.channels[1].data = SourceModel.from_file(wider, channel=1)
+    _, first = attach_preview(interactive_request)
+    bpy.context.scene.MiN_reload = None
+    job = pipeline.prepare_data(gui_request(bpy.context), modal=True)
+    second = job.stream
+
+    def ready():
+        handlers._poll()
+        return job.poll(bpy.context)
+
+    try:
+        wait_until(ready)
+        pipeline.apply_import(job)
+    finally:
+        job.close()
+    finish_refinement(second)
+    wait_until(lambda: handlers._poll() and not any(c.pending for c in first.channels))
+    assert first.holder != second.holder
+    assert first.last_budget == second.last_budget == 1 << 20
+    assert [c.key[1] for c in first.channels] == ["s0", "s1"]
+    assert [c.key[1] for c in second.channels] == ["s0", "s0"]
+    assert all(not c.error for s in (first, second) for c in s.channels)
+
+
+def test_failed_grid_read_stops_refinement(interactive_request, monkeypatch):
+    ds, stream = attach_preview(interactive_request)
+    original = ds.holder.object.data
+    failures = []
+
+    def fail(client):
+        failures.append(client)
+        raise RuntimeError("grid unavailable")
+
+    monkeypatch.setattr(handlers.pool, "poll", fail)
+    for _ in range(5):
+        handlers._poll()
+    assert failures == [stream]
+    assert "grid unavailable" in bpy.context.scene.MiN_progress_str
+    assert ds.holder.object.data == original
+    assert all(c.key[1] == "s1" and c.pending is None and c.staged_result is None for c in stream.channels)
+
+
+def test_navigation_supersedes_staged_grid(interactive_request, monkeypatch):
+    from mathutils import Matrix
+    from microscopynodes.streaming import viewport
+
+    ds, stream = attach_preview(interactive_request)
+    grid, mask = stream.channels
+    wait_until(lambda: handlers._poll() and grid.staged_result is not None)
+    old = mask.pending
+    assert old is not None
+    monkeypatch.setattr(addon_preferences(), "ram_view", "AUTO")
+    monkeypatch.setattr(viewport, "_viewport_projection", lambda _: Matrix.Translation((1e6, 0, 0)))
+    wait_until(lambda: handlers._poll() and all(c.key == () for c in stream.channels))
+    assert not ds.holder.object.data.polygons and grid.staged_result is None
+    assert mask.pending is not old and not grid.error and not mask.error
+    monkeypatch.setattr(addon_preferences(), "ram_view", "NONE")
+    wait_until(lambda: handlers._poll() and all(c.key for c in stream.channels))
+    assert grid.key[1] == mask.key[1] == "s0"
+    assert ds.holder.object.data.polygons
+
+
+@pytest.mark.parametrize("interactive_request", ["pan"], indirect=True)
+@pytest.mark.parametrize("mode", ["PROGRESSIVE", "SINGLE", "switch", "sync", "slice"])
+def test_pan_loading_mode(interactive_request, monkeypatch, mode):
+    from mathutils import Matrix
+    from microscopynodes.nodes.geometry import affine
+    from microscopynodes.streaming import dataset, viewport
+
+    ds, stream = attach_preview(interactive_request)
+    grid, mask = stream.channels
+    wait_until(lambda: handlers._poll() and not grid.preview)
+    bpy.context.view_layer.update()
+    world = ds.volume.object.matrix_world @ Matrix(affine.read(grid.nodes[0]))
+
+    def pan(x):
+        return Matrix.Diagonal((1/19, 1/60, 1/60, 1)) @ Matrix.Translation((-x, -48, -48)) @ world.inverted()
+
+    prefs = addon_preferences()
+    monkeypatch.setattr(prefs, "ram_view", "AUTO")
+    monkeypatch.setattr(prefs, "ram_loading", "SINGLE" if mode == "SINGLE" else "PROGRESSIVE")
+    projection = pan(24)
+    monkeypatch.setattr(viewport, "_viewport_projection", lambda _: projection)
+    wait_until(lambda: stream.refresh(interactive=False))
+    assert len(grid.key[2]) == 2
+    shader = next(iter(ds.volume.channels.values())).shader
+    shader.contrast_limits = (.15, .66)
+    settings = grid.scale, shader.contrast_limits
+    commits = []
+    pack = dataset.pack_samples
+
+    def track(holder, channels, offline):
+        pack(holder, channels, offline)
+        assert grid.key[:3] == mask.key[:3]
+        assert settings == (grid.scale, shader.contrast_limits)
+        commits.append(grid.key[1])
+
+    monkeypatch.setattr(dataset, "pack_samples", track)
+    projection = pan(25)
+    handlers._poll()
+    assert not grid.pending and not mask.pending
+    if mode == "slice":
+        monkeypatch.setattr(prefs, "ram_slice_cube", True)
+    projection = pan(71)
+    handlers._poll()
+    first = grid.pending
+    kind = "target" if mode in ("SINGLE", "slice") else "preview"
+    assert f"Loading {kind}" in grid.loading_status()
+    assert f"Loading {kind}" in mask.loading_status()
+    assert first[0][1] == ("s0" if mode in ("SINGLE", "slice") else "s1")
+    projection = pan(72)
+    handlers._poll()
+    assert grid.pending is first
+    if mode == "sync":
+        wait_until(lambda: stream.refresh(interactive=False))
+    if mode == "switch":
+        monkeypatch.setattr(prefs, "ram_loading", "SINGLE")
+    wait_until(lambda: handlers._poll() and commits and commits[-1] == "s0")
+    assert commits == (["s1", "s0"] if mode == "PROGRESSIVE" else ["s0"])
+    assert grid.origin[0] == 48
+    assert all(c.loading_status().startswith("Final · s0") for c in (grid, mask))
+
+
+@pytest.mark.parametrize("mode, expected", [("PROGRESSIVE", "preview · s1"), ("SINGLE", "target · s0")])
+def test_modal_ram_log(interactive_request, monkeypatch, mode, expected):
+    from types import SimpleNamespace
+    from microscopynodes.ui.operators import ImportOperator
+
+    monkeypatch.setattr(addon_preferences(), "ram_loading", mode)
+    job = pipeline.prepare_data(interactive_request, modal=True)
+    try:
+        ImportOperator._show_progress(SimpleNamespace(job=job), bpy.context)
+        assert bpy.context.scene.MiN_progress_str.startswith(f"Loading {expected}")
+        assert "Showing" not in bpy.context.scene.MiN_progress_str
+        assert "Final" not in bpy.context.scene.MiN_progress_str
+    finally:
+        job.close()
+        bpy.context.scene.MiN_progress_str = ""

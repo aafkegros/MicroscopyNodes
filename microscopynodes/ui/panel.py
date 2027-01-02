@@ -176,16 +176,25 @@ class TIFLoadPanel(bpy.types.Panel):
             actions.operator("microscopynodes.copy_load_message", text="Copy Error", icon="COPYDOWN")
             if experimental_error:
                 actions.operator("wm.url_open", text="Open GitHub Issue", icon="URL").url = ISSUE_URL
-        elif "\n" in message:
-            for line in wrapped(message, context.region.width, context.preferences.system.ui_scale):
+        elif wm.MiN_load_running or "\n" in message:
+            for line in wrapped(message or "Loading…", context.region.width, context.preferences.system.ui_scale):
                 action.label(text=line)
             if not wm.MiN_load_running:
                 action.operator("microscopynodes.copy_load_message", text="Copy Log", icon="COPYDOWN")
-        else:
+        elif message or not scn.MiN_ram_status:
             status = action.row(align=True)
             status.prop(scn, 'MiN_progress_str', emboss=False)
             if message and not wm.MiN_load_running:
                 status.operator("microscopynodes.copy_load_message", text="", icon="COPYDOWN")
+
+        if stopped:
+            action.label(text="RAM reader stopped · Restart next to slice culling", icon="ERROR")
+        elif not wm.MiN_load_running and scn.MiN_ram_status:
+            for line in scn.MiN_ram_status.splitlines():
+                icon = "CHECKMARK" if line.startswith("Final · ") else "NONE"
+                for part in wrapped(line, context.region.width, context.preferences.system.ui_scale):
+                    action.label(text=part, icon=icon)
+                    icon = "NONE"
 
         box = layout.box()
         on_load_split = box.split(factor=0.17, align=True)
@@ -247,16 +256,7 @@ class TIFLoadPanel(bpy.types.Panel):
                     restart = settings.row(align=True)
                     restart.alert = stopped
                     restart.operator("microscopynodes.restart_reader", text="", icon="FILE_REFRESH")
-                ram.row(align=True).prop(prefs, "ram_loading", expand=True)
-                if wm.MiN_load_running:
-                    layout.label(text="Loading…")
-                elif stopped:
-                    layout.label(text="RAM reader stopped · Restart above", icon="ERROR")
-                elif scn.MiN_ram_status:
-                    status = scn.MiN_ram_status
-                    icon = 'TIME' if status.startswith("Loading") else 'CHECKMARK'
-                    for line in status.splitlines():
-                        layout.label(text=line, icon=icon)
+                ram.column(align=True).prop(prefs, "ram_loading", expand=True)
             elif storage == "PATH":
                 row.prop(scn, "MiN_cache_path", text="")
             elif storage == "WITH_PROJECT" and not bpy.data.is_saved:

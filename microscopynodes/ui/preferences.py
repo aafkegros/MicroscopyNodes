@@ -63,8 +63,8 @@ class MicroscopyNodesPreferences(bpy.types.AddonPreferences):
     ram_loading: EnumProperty(
         name="RAM Loading",
         items=[
-            ("PROGRESSIVE", "Progressive", "Show a quick overview when available and refine through each native scale"),
-            ("SINGLE", "Single Scale", "Load the current target directly. Dynamic resolution still follows the view and budget"),
+            ("PROGRESSIVE", "Progressive Resolution", "Show an inexpensive overview during Dynamic loading and navigation, then refine. Shared by all RAM imports"),
+            ("SINGLE", "Target Resolution Only", "Skip previews for all RAM imports. Dynamic resolution still follows the view and budget"),
         ],
         default="PROGRESSIVE",
     )

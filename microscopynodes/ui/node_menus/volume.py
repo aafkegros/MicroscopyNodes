@@ -1,5 +1,6 @@
 """Controls and explicit jobs for one volume or label import in the Geometry Nodes editor."""
 from time import monotonic
+from textwrap import wrap
 
 import bpy
 from bpy.app.handlers import persistent
@@ -152,7 +153,7 @@ def _storage(node, context, layout):
         prefs = addon_preferences(context)
         if isinstance(prefs, bpy.types.AddonPreferences):
             layout.prop(prefs, "ram_limit_mib")
-            layout.row(align=True).prop(prefs, "ram_loading", expand=True)
+            layout.column(align=True).prop(prefs, "ram_loading", expand=True)
             layout.prop(prefs, "ram_view", text="Shared culling")
             layout.prop(prefs, "ram_slice_cube", text="Shared slice culling")
         else:
@@ -193,6 +194,8 @@ def draw_import(node, context, layout):
                 icon="TRIA_DOWN" if node.show_storage else "TRIA_RIGHT")
     if node.show_storage:
         _storage(node, context, layout)
+    replacing = (context.window_manager.MiN_load_running
+                 and MIN_OT_Apply_Import.running_node == node.as_pointer())
     if is_ram(node):
         stream = handlers.stream_for_holder(node.inputs["Holder"].default_value)
         if not stream:
@@ -203,8 +206,12 @@ def draw_import(node, context, layout):
                 layout.operator("microscopynodes.restart_reader", icon="FILE_REFRESH")
             for c in stream.channels:
                 if node in c.nodes:
-                    if c.scale_label:
-                        layout.label(text=f"Loaded: {c.scale_label}")
+                    status = stream.loading_status(c)
+                    if replacing or handlers.reader_stopped():
+                        status = f"Showing · {c.scale_label}" if c.scale_label else ""
+                    for line in status.splitlines():
+                        for part in wrap(line, max(20, int((node.width - 24) / 7.5))):
+                            layout.label(text=part)
                     if c.error:
                         layout.label(text=c.error, icon="ERROR")
                     break
@@ -214,8 +221,10 @@ def draw_import(node, context, layout):
         if not node.import_error:
             layout.label(text="Add inside a dataset object", icon="INFO")
     elif context.window_manager.MiN_load_running:
-        if MIN_OT_Apply_Import.running_node == node.as_pointer():
-            layout.label(text=context.scene.MiN_progress_str or "Loading…", icon="TIME")
+        if replacing:
+            for line in (context.scene.MiN_progress_str or "Loading…").splitlines():
+                for part in wrap(line, max(20, int((node.width - 44) / 7.5))):
+                    layout.label(text=part, icon="TIME")
             layout.operator("microscopynodes.cancel_load", text="Cancel", icon="CANCEL")
     elif node.file_path and node.requested_settings != node.applied_settings:
         if is_bound(node):

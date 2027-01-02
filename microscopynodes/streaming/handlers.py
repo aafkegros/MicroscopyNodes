@@ -224,22 +224,20 @@ def _frame_changed(scene, depsgraph=None):
     # after Blender finishes changing frames, including for instant cache hits.
 
 
-def _loaded_scale(channels):
-    """Report the applied levels, even while the next view is pending."""
-    sources: dict[str, list] = {}
-    for c in channels:
-        if c.enabled:
-            sources.setdefault(c.channel.data.source, []).append(c)
-    return source_lines({source: _source_scale(group) for source, group in sources.items()})
-
-
-def _source_scale(channels):
-    if all(c.scale_label is None for c in channels):
-        return ""
-    levels = [c.scale_label or "…" for c in channels]
-    if len(set(levels)) == 1:
-        return levels[0]
-    return ", ".join(f"{c.channel.name}: {level}" for c, level in zip(channels, levels))
+def _channel_lines(channels, *, initial=False, interrupted=False):
+    """Collapse identical deliveries and keep different sources and channels identifiable."""
+    sources = {}
+    for channel in channels:
+        if channel.enabled:
+            status = channel.loading_status(initial=initial, interrupted=interrupted)
+            if status:
+                sources.setdefault(channel.channel.data.source, []).append((channel.channel.name, status))
+    messages = {}
+    for source, rows in sources.items():
+        statuses = {status for _, status in rows}
+        messages[source] = rows[0][1] if len(statuses) == 1 else "\n".join(
+            f"{name} · {status}" for name, status in rows)
+    return source_lines(messages)
 
 
 def _refresh_failed(stream, error):
@@ -346,10 +344,10 @@ def _update_status(scene):
         message = "Reader exited · retrying…"
     elif pool.reader.stopped and channels:
         message = "Reader stopped · restart next to slice culling"
-    elif loading:
-        message = selected.loading_status() if selected else "Loading…"
+    elif selected:
+        message = selected.loading_status()
     else:
-        message = _loaded_scale(selected.channels) if selected else ""
+        message = "Loading…" if loading else ""
     if scene.MiN_ram_status != message:
         scene.MiN_ram_status = message
 
